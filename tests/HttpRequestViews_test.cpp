@@ -22,6 +22,7 @@
 #include "AllocCounter.hpp"
 #include "DeviceConfig.hpp"
 #include "HttpServer.hpp"
+#include "TimezoneConfig.hpp"
 #include "OtaUpdater.hpp"
 #include "RequestsHandler.hpp"
 
@@ -412,17 +413,77 @@ TEST(HttpRequestViews, AdminAndOtaStatusBodiesAreByteIdenticalToTheOldSerializer
 	const std::string anon = b.serve(Bench::request("GET", "/api/admin/status", "Host: 127.0.0.1\r\n"));
 	ASSERT_EQ(statusOf(anon), 200);
 	EXPECT_EQ(bodyOf(anon), "{\"provisioned\":true,\"needsSetup\":false,\"authenticated\":false,\"role\":\"\","
-		"\"ownerProvisioned\":" + owner + ",\"sessionRemainingSec\":0}");
+		"\"ownerProvisioned\":" + owner + ",\"sessionRemainingSec\":0,\"csrf\":\"\"}");
 
-	// Authenticated as owner: the same shape, the remaining seconds a number.
+	// Authenticated as owner: the same shape, the remaining seconds a number, and
+	// (phone-central) the session's CSRF token, which the static page no longer carries.
 	const std::string authed = bodyOf(b.serve(Bench::request("GET", "/api/admin/status", b.goodHeaders())));
 	const std::string head = "{\"provisioned\":true,\"needsSetup\":false,\"authenticated\":true,\"role\":\"owner\","
 		"\"ownerProvisioned\":" + owner + ",\"sessionRemainingSec\":";
 	ASSERT_EQ(authed.compare(0, head.size(), head), 0) << authed;
-	ASSERT_GT(authed.size(), head.size() + 1);
-	EXPECT_EQ(authed.back(), '}');
-	for (size_t i = head.size(); i + 1 < authed.size(); ++i)
+	const std::string tail = ",\"csrf\":\"" + b.csrf + "\"}";
+	ASSERT_FALSE(b.csrf.empty());
+	ASSERT_GT(authed.size(), head.size() + tail.size());
+	EXPECT_EQ(authed.compare(authed.size() - tail.size(), tail.size(), tail), 0) << authed;
+	for (size_t i = head.size(); i < authed.size() - tail.size(); ++i)
 		EXPECT_TRUE(authed[i] >= '0' && authed[i] <= '9') << authed;
+}
+
+// phone-central: the dashboard's time zone. Stored as a validated IANA name and
+// echoed by /api/status (with the board's epoch) for the browser to apply.
+TEST(HttpRequestViews, TheTimezoneRouteStoresAValidNameAndRefusesOthers)
+{
+	Bench b;
+	ASSERT_TRUE(TimezoneConfig::clear());
+	const auto put = [&](const std::string& form) {
+		return b.serve(Bench::request("PUT", "/api/timezone",
+			b.goodHeaders() + "Content-Type: application/x-www-form-urlencoded\r\n", form));
+	};
+
+	const std::string r1 = put("timezone=America%2FMexico_City");
+	ASSERT_EQ(statusOf(r1), 200) << r1;
+	EXPECT_EQ(bodyOf(r1), "{\"timezone\":\"America/Mexico_City\"}");
+	EXPECT_EQ(bodyOf(b.serve(Bench::request("GET", "/api/timezone", b.goodHeaders()))),
+	          "{\"timezone\":\"America/Mexico_City\"}");
+	const std::string status = bodyOf(b.serve(Bench::request("GET", "/api/status", "Host: 127.0.0.1\r\n")));
+	EXPECT_NE(status.find("\"timezone\":\"America/Mexico_City\""), std::string::npos) << status;
+	EXPECT_NE(status.find("\"epoch\":"), std::string::npos) << status;
+
+	for (const char* bad : {"timezone=Mexico", "timezone=America%2F%22x", "timezone=%2FEtc", "timezone=a%2Fb%2Fc%2Fd"})
+	{
+		SCOPED_TRACE(bad);
+		EXPECT_EQ(statusOf(put(bad)), 400);
+	}
+	EXPECT_EQ(TimezoneConfig::load(), "America/Mexico_City") << "a refused name leaves the stored one alone";
+
+	EXPECT_EQ(statusOf(put("timezone=")), 200) << "an empty name clears it";
+	EXPECT_EQ(TimezoneConfig::load(), "");
+
+	// Writing needs the CSRF token like every other change.
+	const std::string noCsrf = b.serve(Bench::request("PUT", "/api/timezone",
+		"Host: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nCookie: pd_session=" + b.token + "\r\n", "timezone=UTC"));
+	EXPECT_EQ(statusOf(noCsrf), 403) << noCsrf;
+	EXPECT_EQ(TimezoneConfig::load(), "");
+}
+
+TEST(HttpRequestViews, TimezoneNamesAreValidatedByShape)
+{
+	for (const char* ok : {"", "UTC", "America/Mexico_City", "America/Argentina/Buenos_Aires", "Etc/GMT+6",
+	                       "America/Port-au-Prince"})
+	{
+		EXPECT_TRUE(TimezoneConfig::isValidName(ok)) << ok;
+	}
+	for (const char* bad : {"utc", "Mexico", "/America", "America/", "America//X", "1America/X", "America/X Y",
+	                        "America/X\"", "a/b/c/d", "Etc/GMT+6\n"})
+	{
+		EXPECT_FALSE(TimezoneConfig::isValidName(bad)) << bad;
+	}
+	EXPECT_FALSE(TimezoneConfig::isValidName(std::string("America/") + std::string(TimezoneConfig::kMaxChars, 'a')));
+	char out[TimezoneConfig::kMaxChars];
+	ASSERT_TRUE(TimezoneConfig::save("Europe/Madrid"));
+	EXPECT_EQ(std::string(out, TimezoneConfig::loadInto(out)), "Europe/Madrid");
+	ASSERT_TRUE(TimezoneConfig::clear());
+	EXPECT_EQ(TimezoneConfig::loadInto(out), 0u);
 }
 
 #endif

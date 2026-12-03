@@ -696,65 +696,20 @@ TEST(EmergencyRoute, StatusReportsTheRouteWithoutASession)
 	AdminAuth::clearCredential();
 }
 
-TEST(EmergencyRoute, TheDashboardShowsTheBannerWhileTheRouteIsNone)
+TEST(EmergencyRoute, TheDashboardCarriesNoEmergencyBanners)
 {
-	// The page's JS is not host-executable; this pins the wiring instead: the
-	// banner exists, starts hidden, and fetchStatus() -- the once-a-second
-	// status poll -- is what drives it.
+	// phone-central: the redesigned dashboard drops the 911 handling UI at the
+	// operator's request (the firmware still refuses 911 with no route, as the
+	// tests around this one pin). No route banner, no E911 banner, and no
+	// leftover unverified-trunk banner either.
 	std::string page;
 	for (const auto& part : CGA_INDEX_HTML_PARTS) page.append(part.data, part.size);
 
-	const size_t banner = page.find("id=\"e911-route-banner\"");
-	ASSERT_NE(banner, std::string::npos) << "no emergency-route banner on the dashboard";
-	const size_t tagEnd = page.find('>', banner);
-	EXPECT_NE(page.substr(banner, tagEnd - banner).find("display:none"), std::string::npos)
-		<< "hidden until the board says the route is none";
-
-	const size_t poll = page.find("function fetchStatus(){");
-	ASSERT_NE(poll, std::string::npos);
-	const size_t pollEnd = page.find("\n}\n", poll);
-	EXPECT_NE(page.substr(poll, pollEnd - poll).find("applyEmergencyRoute(d)"), std::string::npos)
-		<< "the status poll must drive the banner";
-	EXPECT_NE(page.find("d.emergencyRoute===\"none\""), std::string::npos);
-}
-
-TEST(EmergencyRoute, TheDashboardHasNoTrunkRouteBannerAnymore)
-{
-	// desmo, 2026-10-08: a trunk is never a 911 route, so there is no "trunk
-	// unverified" state for the dashboard to warn about.
-	std::string page;
-	for (const auto& part : CGA_INDEX_HTML_PARTS) page.append(part.data, part.size);
-
-	EXPECT_EQ(page.find("id=\"e911-unverified-banner\""), std::string::npos)
-		<< "the unverified-trunk banner must be gone";
-	const size_t fn = page.find("function applyEmergencyRoute(d){");
-	ASSERT_NE(fn, std::string::npos);
-	const std::string body = page.substr(fn, page.find("\n}\n", fn) - fn);
-	EXPECT_EQ(body.find("trunk-unverified"), std::string::npos) << body;
-}
-
-TEST(EmergencyRoute, TheE911BannerDefersToTheRouteBannerWhileTheRouteIsNone)
-{
-	// BigDog's be57113: a fresh board showed both banners at once, "911 still
-	// routes out" (e911Configured false) beside "emergency calling is not
-	// configured" (route none), which contradict each other. applyE911() hides
-	// its banner while the route is none, and the status poll drives both.
-	std::string page;
-	for (const auto& part : CGA_INDEX_HTML_PARTS) page.append(part.data, part.size);
-
-	const size_t fn = page.find("function applyE911(");
-	ASSERT_NE(fn, std::string::npos);
-	const size_t fnEnd = page.find('\n', fn);
-	const std::string body = page.substr(fn, fnEnd - fn);
-	EXPECT_NE(body.find("e911-banner"), std::string::npos) << body;
-	EXPECT_NE(body.find("d.emergencyRoute===\"none\""), std::string::npos)
-		<< "the E911 banner must stand down while the route banner is up:\n" << body;
-
-	const size_t poll = page.find("function fetchStatus(){");
-	ASSERT_NE(poll, std::string::npos);
-	const std::string pollBody = page.substr(poll, page.find("\n}\n", poll) - poll);
-	EXPECT_NE(pollBody.find("applyE911(d)"), std::string::npos);
-	EXPECT_NE(pollBody.find("applyEmergencyRoute(d)"), std::string::npos);
+	for (const char* gone : {"id=\"e911-route-banner\"", "id=\"e911-banner\"", "id=\"e911-unverified-banner\"",
+	                         "function applyEmergencyRoute(", "function applyE911("})
+	{
+		EXPECT_EQ(page.find(gone), std::string::npos) << gone;
+	}
 }
 
 TEST(EmergencyRoute, ALoopbackOnlyBoardSaysNoRouteEvenForAnOfferItCouldNotCarry)

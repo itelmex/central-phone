@@ -1888,6 +1888,31 @@ namespace AdminAuth
 		return "";
 	}
 
+	size_t sessionCsrfInto(std::string_view token, char (&out)[kCsrfTokenHex])
+	{
+		if (token.empty())
+		{
+			return 0;
+		}
+		AuthState& s = state();
+		std::lock_guard<std::mutex> lock(s.mutex);
+		const uint64_t now = nowMs();
+		for (auto& sess : s.sessions)
+		{
+			if (!sess.used || (sess.expiresAtMs != 0 && now >= sess.expiresAtMs))
+			{
+				continue;
+			}
+			if (constantTimeEquals(sess.token, token))
+			{
+				const size_t n = sess.csrf.size() < kCsrfTokenHex ? sess.csrf.size() : kCsrfTokenHex;
+				sess.csrf.copy(out, n);
+				return n;
+			}
+		}
+		return 0;
+	}
+
 	bool validateCsrf(std::string_view token, std::string_view csrf)
 	{
 		if (csrf.empty() || token.empty())

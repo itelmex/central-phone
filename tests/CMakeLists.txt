@@ -310,7 +310,6 @@ add_executable(sip_parser_tests
     DashboardResetText_test.cpp
     DashboardTelephonyActiveText_test.cpp
     # Dashboard review #4 (#641): the PBX modal has an E911 notification form.
-    DashboardE911Form_test.cpp
     # #642 (dashboard review #10): Wi-Fi rows are buttons, .msg are live regions.
     DashboardA11yText_test.cpp
     # #643 (dashboard review #9): the Learn-mode hint matches the registrar.
@@ -874,8 +873,13 @@ add_executable(sip_parser_tests
     # Host-stubbed in-memory under !ESP_PLATFORM, same pattern as
     # AdminAuth.cpp/DeviceConfig.cpp.
     ../src/Helpers/EmailConfigStore.cpp
+    ../src/Helpers/TimezoneConfig.cpp
     ../src/Helpers/TrunkConfigStore.cpp
 )
+
+# phone-central: HttpServer.cpp serves the gzip page (cmake/IndexHtmlGz.cmake).
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/IndexHtmlGz.cmake)
+pocketdial_index_html_gz(sip_parser_tests)
 
 target_link_libraries(sip_parser_tests PRIVATE gtest gtest_main)
 

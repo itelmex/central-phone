@@ -482,7 +482,7 @@ TEST(HttpStatusAlloc, TheStatusKeyListIsPinnedAndTheDramAccountGuardAddsOnlyItsO
 	StatusBench b;
 	std::vector<std::string> want = {
 		"ip", "port", "httpPort", "version", "httpReadDeadlineDrops", "httpPerSourceRefusals",
-		"httpStatusRefusals", "wifiCapable", "emergencyRoute", "uptime", "cdrPersistFailures", "cdrPersistSuppressed",
+		"httpStatusRefusals", "wifiCapable", "emergencyRoute", "uptime", "epoch", "timezone", "cdrPersistFailures", "cdrPersistSuppressed",
 		"cdrLoadFailures", "packetsProcessed", "packetsDropped", "msgPoolRefusals", "vpeerPoolRefusals", "repliesRefused", "e911UnknownAlertOverflow", "e911UnknownAlertSuppressed",
 		"optionsPingTruncated", "byeTruncated", "trunkForgedRegisterResponses", "trunkForgedDialogResponses",
 		"trunkRefusedDialogByes", "trunkDeprecated", "emergencyRtpReaps", "learnArpRequestsLimited", "e911Configured", "droppedInvalid",

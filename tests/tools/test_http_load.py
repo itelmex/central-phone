@@ -1101,9 +1101,11 @@ class DriftTest(unittest.TestCase):
 
     def test_the_poll_table_is_index_html_hs(self):
         html = read("src/Helpers/index_html.h")
-        interval = {"/api/status": "setInterval(fetchStatus,%d)", "/api/cdr": "setInterval(fetchCdr,%d)",
+        # phone-central: status, cdr and ota share one 1 s tick (00-core.js); the periods here are the
+        # live sections' (Overview), the busiest a dashboard gets
+        interval = {"/api/status": "(isLive()?%d:10000)", "/api/cdr": "pollAt.cdr>=%d-100",
                     "/api/admin/status": "setInterval(fetchAdminStatus,%d)",
-                    "/api/ota/status": "fetchOtaStatus();},%d)", "/api/trace": "setInterval(pollTrace,%d)",
+                    "/api/ota/status": "pollAt.ota>=%d-100", "/api/trace": "setInterval(pollTrace,%d)",
                     "/api/moh": "fetchMohStatus();},%d)"}
         self.assertEqual(sorted(interval), sorted(p for p, _, _ in hl.POLLS))
         for path, period, _ in hl.POLLS:

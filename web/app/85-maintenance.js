@@ -1,4 +1,4 @@
-/* 85-maintenance: firmware, backup, factory reset, email, syslog, crash dump, pcap. Wi-Fi: 86-wifi.js. */
+/* 85-maintenance: firmware, backup, factory reset, date and time, email, syslog, crash dump, pcap. Wi-Fi: 86-wifi.js. */
 var MNT_BODY_CAP=16384;
 var mntEmailLoaded=false;
 function mntNeed(id,owner){
@@ -258,6 +258,47 @@ setMsg("mnt-sys-msg",d.message||"Saved.","ok");
 return mntLoadSyslog();
 }).catch(mntCatch("mnt-sys-msg","Could not save"));
 }
+/* Date and time: the zone list is the browser's own (Intl), so only names it can show are offered. */
+var mntTzZones=null;
+function mntTzList(){
+if(!mntTzZones){
+try{mntTzZones=Intl.supportedValuesOf("timeZone");}catch(e){mntTzZones=[];}
+if(mntTzZones.indexOf("UTC")<0)mntTzZones=["UTC"].concat(mntTzZones);}
+return mntTzZones;
+}
+function mntTzFill(cur){
+var sel=$("mnt-tz"),zones=mntTzList();
+sel.textContent="";
+var none=mk("option");
+none.value="";
+none.textContent=I18N.t("Not set (UTC)");
+sel.append(none);
+if(cur&&zones.indexOf(cur)<0)zones=[cur].concat(zones);
+zones.forEach(z=>{var o=mk("option");o.value=z;o.textContent=z.replace(/_/g," ");sel.append(o);});
+sel.value=cur||"";
+}
+function mntLoadTz(){
+return getJson("/api/timezone").then(d=>{
+mntTzFill(d.timezone||"");
+setSt($("mnt-tz-state"),railClock.epochAt>0?"· SYNCED":"· NOT SYNCED YET");
+setMsg("mnt-tz-msg","");
+}).catch(mntCatch("mnt-tz-msg","Could not read the time zone"));
+}
+function mntTzSave(){
+if(mntBlocked("mnt-tz-msg",false))return;
+put("/api/timezone",{timezone:$("mnt-tz").value}).then(d=>{
+railClock.tz=d.timezone||"";
+railTick();
+setMsg("mnt-tz-msg","Saved.","ok");
+}).catch(mntCatch("mnt-tz-msg","Could not save"));
+}
+function mntTzHere(){
+var z="";
+try{z=Intl.DateTimeFormat().resolvedOptions().timeZone||"";}catch(e){}
+if(!z)return;
+if(!Array.prototype.some.call($("mnt-tz").options,o=>o.value===z))mntTzFill(z);
+$("mnt-tz").value=z;
+}
 function mntLoadCoredump(){
 return getJson("/api/coredump/info").then(d=>{
 mntKV("mnt-core-kv",[
@@ -294,7 +335,7 @@ mntDownload("/api/pcap","pocketdial-capture.pcap","mnt-pcap-msg");
 function mntBind(){
 [["ota-upload-btn",mntOtaUpload],["ota-reboot-btn",otaReboot],["exp-btn",mntExport],["imp-btn",mntImport],
 ["reset-btn",factoryReset],["mail-save",mntEmailSave],["mail-test-btn",mntEmailTest],
-["sys-save",mntSyslogSave],["core-refresh",mntLoadCoredump],["core-dl",mntCoreDownload],["core-erase",mntCoreErase],
+["sys-save",mntSyslogSave],["tz-save",mntTzSave],["tz-here",mntTzHere],["core-refresh",mntLoadCoredump],["core-dl",mntCoreDownload],["core-erase",mntCoreErase],
 ["pcap-btn",mntPcap]
 ].forEach(p=>{$("mnt-"+p[0]).addEventListener("click",p[1]);});
 factoryReset();
@@ -307,6 +348,7 @@ store.effect(()=>{mntRenderOta(sig.ota.get());});
 store.effect(()=>{
 var n=sig.nav.get(),a=sig.admin.get();
 if(n!=="maintenance"||!a.loggedIn||a.needsSetup)return;
+mntLoadTz();
 mntLoadSyslog();
 mntLoadEmail();
 mntLoadCoredump();

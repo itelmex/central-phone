@@ -1038,6 +1038,22 @@ R"html17(<h3>Network</h3>
 static const char PD_HTML_18[] =
 R"html18(
 </div>
+<h3>Date and time</h3>
+<p class="hint">The board sets its clock from the network (NTP) and keeps it in UTC. The time zone only changes how the dashboard shows that clock.</p>
+<dl class="kv">
+<div class="kvrow"><dt>Board clock</dt><dd id="mnt-tz-state">—</dd></div>
+</dl>
+<div class="form two">
+<div class="field">
+<label for="mnt-tz">Time zone</label>
+<select id="mnt-tz" data-needs="login" translate="no"></select>
+</div>
+</div>
+<div class="row">
+<button class="btn btn-primary" id="mnt-tz-save" data-needs="login">Save time zone</button>
+<button class="btn" id="mnt-tz-here" data-needs="login">Use this browser's zone</button>
+</div>
+<div class="msg" id="mnt-tz-msg"></div>
 <h3>Notifications</h3>
 <p class="hint">SMTP settings for alert email. Save stays off until the current settings load. A blank password, service key or CA certificate keeps the stored one.</p>
 <div class="msg" id="mnt-mail-load-msg"></div>
@@ -1272,7 +1288,7 @@ R"html18(
 </form>
 </dialog>
 <script>
-var PD_CSRF="__PD_CSRF__";
+var PD_CSRF="";
 (function(){var f=window.fetch.bind(window),q=[],n=0;
 function done(){n--;next();}
 function next(){while(n<2&&q.length){var j=q.shift();n++;
@@ -1386,7 +1402,10 @@ function setSt(el,txt,cls){if(!el)return;el.className="st"+(cls?" "+cls:"");el.t
 var ui={};
 ui.toast=(text,kind)=>{
 var err=kind==="err",warn=kind==="warn";
-var host=$(err?"toast-alert":"toast-status");
+)html18";
+
+static const char PD_HTML_19[] =
+R"html19(var host=$(err?"toast-alert":"toast-status");
 if(!host)return;
 var p=mk("p");
 p.className="toast st "+(err?"p1":warn?"p2":"");
@@ -1408,10 +1427,7 @@ while(host.children.length>4)host.removeChild(host.firstChild);
 setTimeout(gone,err?15000:warn?9000:5000);};
 function showDlg(d){
 if(d.open)return;
-)html18";
-
-static const char PD_HTML_19[] =
-R"html19(if(d.showModal)d.showModal();else d.setAttribute("open","");
+if(d.showModal)d.showModal();else d.setAttribute("open","");
 }
 var armCur=null;
 function armPaint(b,on){
@@ -1775,6 +1791,8 @@ adminState.loggedIn=!!d.authenticated;
 adminState.role=d.authenticated?(d.role||"sysop"):"";
 adminState.ownerProvisioned=!!d.ownerProvisioned;
 adminState.remain=d.sessionRemainingSec||0;
+PD_CSRF=d.authenticated&&d.csrf?d.csrf:"";
+adminState.csrf=PD_CSRF;
 if(adminState.loggedIn)adminState.expired=false;
 adminChanged();
 setupBanner(adminState.needsSetup?"Set the admin login first. Phones cannot register until you do: SIP stays off until a real admin login is set.":"");
@@ -1797,7 +1815,10 @@ if(key===lastAdminKey)return;
 lastAdminKey=key;
 sig.admin.set({loggedIn:a.loggedIn,needsSetup:a.needsSetup,role:a.role,ownerProvisioned:a.ownerProvisioned});
 poll.sync();
-if(!a.loggedIn)stopTrace();
+)html19";
+
+static const char PD_HTML_20[] =
+R"html20(if(!a.loggedIn)stopTrace();
 fetchStatus();
 fetchCdr();
 }
@@ -1821,10 +1842,7 @@ $("login-user").focus();
 function adminLogin(userId,passId,msgId){
 var user=$(userId).value,pass=$(passId).value;
 if(!user||!pass){setMsg(msgId,"Enter your username and password.","");return Promise.resolve(false);}
-)html19";
-
-static const char PD_HTML_20[] =
-R"html20(return fetch("/api/admin/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:formBody({username:user,password:pass})}).then(r=>{
+return fetch("/api/admin/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:formBody({username:user,password:pass})}).then(r=>{
 $(passId).value="";
 return r.text().then(t=>{
 var d=parseJsonOr(t);
@@ -2096,8 +2114,22 @@ var I18N_ES={
 "Base URL / FQDN": "URL base / FQDN",
 "Blank keeps the stored secret": "En blanco conserva el secreto almacenado",
 "Board date and time": "Fecha y hora de la placa",
+"Board clock": "Reloj de la placa",
+"Date and time": "Fecha y hora",
+"The board sets its clock from the network (NTP) and keeps it in UTC. The time zone only changes how the dashboard shows that clock.": "La placa toma la hora de la red (NTP) y la guarda en UTC. La zona horaria solo cambia cómo el panel muestra ese reloj.",
+"Time zone": "Zona horaria",
+"Save time zone": "Guardar zona horaria",
+"Use this browser's zone": "Usar la zona de este navegador",
+"Not set (UTC)": "Sin configurar (UTC)",
+"· SYNCED": "· SINCRONIZADO",
+"· NOT SYNCED YET": "· AÚN SIN SINCRONIZAR",
+"Could not read the time zone": "No se pudo leer la zona horaria",
+"Saved.": "Guardado.",
 "Boot / next": "Arranque / siguiente",
-"Border-element mode: calls the dial plan does not claim, including extension-to-extension, go out the selected trunk exactly as dialed. Emergency calls (911, 933) are classified first. A changed route takes effect on next reboot.": "Modo de elemento de borde: las llamadas que el plan de marcación no reclama, incluidas las de extensión a extensión, salen por la troncal seleccionada exactamente como se marcaron. Las llamadas de emergencia (911, 933) se clasifican primero. Un cambio de ruta surte efecto en el siguiente reinicio.",
+)html20";
+
+static const char PD_HTML_21[] =
+R"html21("Border-element mode: calls the dial plan does not claim, including extension-to-extension, go out the selected trunk exactly as dialed. Emergency calls (911, 933) are classified first. A changed route takes effect on next reboot.": "Modo de elemento de borde: las llamadas que el plan de marcación no reclama, incluidas las de extensión a extensión, salen por la troncal seleccionada exactamente como se marcaron. Las llamadas de emergencia (911, 933) se clasifican primero. Un cambio de ruta surte efecto en el siguiente reinicio.",
 "Busy": "Ocupado",
 "Busy and error tone": "Tono de ocupado y de error",
 "CA certificate (PEM)": "Certificado CA (PEM)",
@@ -2120,10 +2152,7 @@ var I18N_ES={
 "Carrier API slots, DID mapping and the SIP trunk. SBC mode is set in": "Ranuras de API de operador, asignación de DID y la troncal SIP. El modo SBC se configura en",
 "Change the admin username and password. Both are required.": "Cambie el nombre de usuario y la contraseña de administrador. Ambos son obligatorios.",
 "Choose a .wav file first.": "Primero elija un archivo .wav.",
-)html20";
-
-static const char PD_HTML_21[] =
-R"html21("Choose a firmware .bin file first.": "Primero elija un archivo de firmware .bin.",
+"Choose a firmware .bin file first.": "Primero elija un archivo de firmware .bin.",
 "Choose a network first.": "Primero elija una red.",
 "Choose an export file (.json) first.": "Primero elija un archivo de exportación (.json).",
 "Cisco SPA, keyed by model": "Cisco SPA, por modelo",
@@ -2313,7 +2342,10 @@ R"html21("Choose a firmware .bin file first.": "Primero elija un archivo de firm
 "Log in to view or change trunks and numbers.": "Inicie sesión para ver o cambiar troncales y números.",
 "Log in to view the call log": "Inicie sesión para ver el registro de llamadas",
 "Log out": "Cerrar sesión",
-"Log out failed: ": "Falló el cierre de sesión: ",
+)html21";
+
+static const char PD_HTML_22[] =
+R"html22("Log out failed: ": "Falló el cierre de sesión: ",
 "Logged in": "Sesión iniciada",
 "Logged in.": "Sesión iniciada.",
 "Logged out.": "Sesión cerrada.",
@@ -2341,10 +2373,7 @@ R"html21("Choose a firmware .bin file first.": "Primero elija un archivo de firm
 "Music on hold for parked callers, a preview that rings a handset, and the media transmit switch.": "Música en espera para llamantes estacionados, una vista previa que timbra un auricular, y el interruptor de transmisión de medios.",
 "Must be": "Debe ser",
 "Must match the route DN": "Debe coincidir con el Route DN",
-)html21";
-
-static const char PD_HTML_22[] =
-R"html22("NONE SET: nobody on site is notified": "NINGUNA CONFIGURADA: no se notifica a nadie en sitio",
+"NONE SET: nobody on site is notified": "NINGUNA CONFIGURADA: no se notifica a nadie en sitio",
 "Needs a SIP password, which this UI cannot set": "Requiere una contraseña SIP, que esta interfaz no puede configurar",
 "Netmask": "Máscara de red",
 "Network": "Red",
@@ -2519,7 +2548,10 @@ R"html22("NONE SET: nobody on site is notified": "NINGUNA CONFIGURADA: no se not
 "Route (telephony slot)": "Ruta (ranura de telefonía)",
 "Route point / source DN": "Punto de ruta / DN de origen",
 "Routing": "Ruteo",
-"Routing failed to start: ": "El ruteo no pudo iniciar: ",
+)html22";
+
+static const char PD_HTML_23[] =
+R"html23("Routing failed to start: ": "El ruteo no pudo iniciar: ",
 "Row actions": "Acciones de fila",
 "Rule ": "Regla ",
 "Running partition": "Partición en ejecución",
@@ -2553,10 +2585,7 @@ R"html22("NONE SET: nobody on site is notified": "NINGUNA CONFIGURADA: no se not
 "Save paging": "Guardar voceo",
 "Save rule": "Guardar regla",
 "Save slot": "Guardar ranura",
-)html22";
-
-static const char PD_HTML_23[] =
-R"html23("Save syslog target": "Guardar destino de syslog",
+"Save syslog target": "Guardar destino de syslog",
 "Saved. Takes effect the next time the access point starts.": "Guardado. Surte efecto la próxima vez que inicie el punto de acceso.",
 "Saved. The fields show what the device kept.": "Guardado. Los campos muestran lo que conservó el dispositivo.",
 "Saved. The fields show what was kept.": "Guardado. Los campos muestran lo que se conservó.",
@@ -2746,7 +2775,10 @@ R"html23("Save syslog target": "Guardar destino de syslog",
 "no signal reading": "sin lectura de señal",
 "not registered": "no registrado",
 "not set": "no configurado",
-"on a trunk rule, leave the prepend field blank. The dialed digits go out with only the strip applied. It is still saved as a rule, never a delete.": "en una regla de troncal, deje en blanco el campo de prefijo. Los dígitos marcados salen solo con el recorte aplicado. Aun así se guarda como regla, nunca como eliminación.",
+)html23";
+
+static const char PD_HTML_24[] =
+R"html24("on a trunk rule, leave the prepend field blank. The dialed digits go out with only the strip applied. It is still saved as a rule, never a delete.": "en una regla de troncal, deje en blanco el campo de prefijo. Los dígitos marcados salen solo con el recorte aplicado. Aun así se guarda como regla, nunca como eliminación.",
 "on call": "en llamada",
 "orbit ": "órbita ",
 "owner": "propietario",
@@ -2782,10 +2814,7 @@ R"html23("Save syslog target": "Guardar destino de syslog",
 "· NONE PENDING": "· NADA PENDIENTE",
 "· NOT AVAILABLE: NO SD CARD SUPPORT": "· NO DISPONIBLE: SIN SOPORTE PARA TARJETA SD",
 "· NOT SET": "· NO CONFIGURADO",
-)html23";
-
-static const char PD_HTML_24[] =
-R"html24("· NOT SUPPORTED ON THIS BUILD": "· NO SOPORTADO EN ESTA VERSIÓN",
+"· NOT SUPPORTED ON THIS BUILD": "· NO SOPORTADO EN ESTA VERSIÓN",
 "· OFF": "· APAGADO",
 "· ON, SENDING TO ": "· ENCENDIDO, ENVIANDO A ",
 "· OPEN": "· ABIERTA",
@@ -4790,6 +4819,49 @@ setMsg("mnt-sys-msg",d.message||"Saved.","ok");
 return mntLoadSyslog();
 }).catch(mntCatch("mnt-sys-msg","Could not save"));
 }
+var mntTzZones=null;
+function mntTzList(){
+if(!mntTzZones){
+try{mntTzZones=Intl.supportedValuesOf("timeZone");}catch(e){mntTzZones=[];}
+if(mntTzZones.indexOf("UTC")<0)mntTzZones=["UTC"].concat(mntTzZones);}
+return mntTzZones;
+}
+function mntTzFill(cur){
+var sel=$("mnt-tz"),zones=mntTzList();
+sel.textContent="";
+var none=mk("option");
+none.value="";
+none.textContent=I18N.t("Not set (UTC)");
+sel.append(none);
+if(cur&&zones.indexOf(cur)<0)zones=[cur].concat(zones);
+zones.forEach(z=>{var o=mk("option");o.value=z;o.textContent=z.replace(/_/g," ");sel.append(o);});
+sel.value=cur||"";
+}
+function mntLoadTz(){
+return getJson("/api/timezone").then(d=>{
+mntTzFill(d.timezone||"");
+setSt($("mnt-tz-state"),railClock.epochAt>0?"· SYNCED":"· NOT SYNCED YET");
+setMsg("mnt-tz-msg","");
+}).catch(mntCatch("mnt-tz-msg","Could not read the time zone"));
+}
+function mntTzSave(){
+if(mntBlocked("mnt-tz-msg",false))return;
+)html33";
+
+static const char PD_HTML_34[] =
+R"html34(put("/api/timezone",{timezone:$("mnt-tz").value}).then(d=>{
+railClock.tz=d.timezone||"";
+railTick();
+setMsg("mnt-tz-msg","Saved.","ok");
+}).catch(mntCatch("mnt-tz-msg","Could not save"));
+}
+function mntTzHere(){
+var z="";
+try{z=Intl.DateTimeFormat().resolvedOptions().timeZone||"";}catch(e){}
+if(!z)return;
+if(!Array.prototype.some.call($("mnt-tz").options,o=>o.value===z))mntTzFill(z);
+$("mnt-tz").value=z;
+}
 function mntLoadCoredump(){
 return getJson("/api/coredump/info").then(d=>{
 mntKV("mnt-core-kv",[
@@ -4815,10 +4887,7 @@ ui.arm($("mnt-core-erase"),"Erase dump",()=>{
 post("/api/coredump/erase","").then(()=>{
 setMsg("mnt-core-msg","Crash dump erased.","ok");
 return mntLoadCoredump();
-)html33";
-
-static const char PD_HTML_34[] =
-R"html34(}).catch(mntCatch("mnt-core-msg","Erase failed"));
+}).catch(mntCatch("mnt-core-msg","Erase failed"));
 });
 }
 function mntPcap(){
@@ -4828,7 +4897,7 @@ mntDownload("/api/pcap","pocketdial-capture.pcap","mnt-pcap-msg");
 function mntBind(){
 [["ota-upload-btn",mntOtaUpload],["ota-reboot-btn",otaReboot],["exp-btn",mntExport],["imp-btn",mntImport],
 ["reset-btn",factoryReset],["mail-save",mntEmailSave],["mail-test-btn",mntEmailTest],
-["sys-save",mntSyslogSave],["core-refresh",mntLoadCoredump],["core-dl",mntCoreDownload],["core-erase",mntCoreErase],
+["sys-save",mntSyslogSave],["tz-save",mntTzSave],["tz-here",mntTzHere],["core-refresh",mntLoadCoredump],["core-dl",mntCoreDownload],["core-erase",mntCoreErase],
 ["pcap-btn",mntPcap]
 ].forEach(p=>{$("mnt-"+p[0]).addEventListener("click",p[1]);});
 factoryReset();
@@ -4838,6 +4907,7 @@ store.effect(()=>{mntRenderOta(sig.ota.get());});
 store.effect(()=>{
 var n=sig.nav.get(),a=sig.admin.get();
 if(n!=="maintenance"||!a.loggedIn||a.needsSetup)return;
+mntLoadTz();
 mntLoadSyslog();
 mntLoadEmail();
 mntLoadCoredump();

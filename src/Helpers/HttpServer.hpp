@@ -208,7 +208,8 @@ public:
 	// 9 = /setup/trunk. csrfForTest() does only the token derivation for the same
 	// request, built the same way, so allocs(page) - allocs(token) is exactly
 	// what serving the page costs on top of looking up its token.
-	void servePageForTest(int sock, int page, const std::string& cookieHeader);
+	void servePageForTest(int sock, int page, const std::string& cookieHeader,
+	                      std::string_view ifNoneMatch = {});
 	std::string csrfForTest(const std::string& cookieHeader);
 	// What the pre-#410 path put on the wire as a 200 text/html head for a body
 	// of `len` bytes -- buildResponseHead() itself, so a test compares the
@@ -293,6 +294,7 @@ private:
 		std::string_view cookie;    // value of the Cookie: header, if present
 		std::string_view csrf;      // value of the X-CSRF: header, if present
 		std::string_view userAgent; // value of the User-Agent: header, if present (Issue #234)
+		std::string_view ifNoneMatch; // value of the If-None-Match: header, if present (page ETag)
 		// Peer address, filled from getpeername() in handleClient(). Used only as
 		// the brute-force accounting key for /api/admin/login, never for authz:
 		// a source address is trivially spoofable on the shared link (see
@@ -373,7 +375,8 @@ private:
 	// /api/coredump download (#382) and the static pages (sendStaticHtml).
 	static size_t headPieces(SendPiece* v, HeadNumbers& nums, int statusCode,
 	                   std::string_view statusText, std::string_view contentType,
-	                   size_t contentLength, std::string_view extraHeader);
+	                   size_t contentLength, std::string_view extraHeader,
+	                   bool revalidate = false);
 	// #410 phase 2: writes v[0..n) back to back as one scatter-gather sendmsg()
 	// on POSIX and lwIP, resuming after short writes via consumeSent(), which
 	// trims `v` in place: no allocation, no copy of the ranges or the bytes.
@@ -484,6 +487,10 @@ private:
 	void sendApiE911Set(int sock, const std::string& body);
 	void sendApiSbcModeGet(int sock);
 	void sendApiSbcModeSet(int sock, const std::string& body, uint8_t role);
+	// phone-central: the dashboard's time zone (TimezoneConfig). GET {"timezone":"..."};
+	// PUT form param `timezone`, an IANA name or "" to clear.
+	void sendApiTimezoneGet(int sock);
+	void sendApiTimezoneSet(int sock, const std::string& body);
 	// Issue #800: multicast paging (997). Defined only when POCKETDIAL_MULTICAST_PAGING.
 	void sendApiMulticastPagingGet(int sock);
 	void sendApiMulticastPagingSet(int sock, const std::string& body);

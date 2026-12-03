@@ -5,9 +5,10 @@
 
 Serves the page assembled from web/ (the same assembly gen_index_html.py does, with the
 build guards of a default ESP-S3 build applied) at http://<bind>:<port>/ and forwards every
-other request (/api/..., /metrics, /setup/..., ...) to the board. The session cookie, CSRF
-token and same-origin headers are carried over, so logging in and saving settings work
-exactly as on the board. The page is re-assembled on every load: edit web/, then reload.
+other request (/api/..., /metrics, /setup/..., ...) to the board. The session cookie and
+same-origin headers are carried over, so logging in and saving settings work exactly as on
+the board. The page reads its CSRF token from /api/admin/status; a board on older firmware
+that does not send it there has it added from the board's own page. The page is re-assembled on every load: edit web/, then reload.
 """
 import argparse
 import http.client
@@ -26,18 +27,9 @@ HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrad
        "proxy-authorization", "proxy-authenticate", "content-length", "content-encoding"}
 
 
-def clause_on(clause):
-    name, value, unless = clause
-    if unless is gen.ONLY:
-        return name in DEFINES
-    if unless:
-        return name not in DEFINES
-    return name in DEFINES and (DEFINES[name] != 0 if value else True)
-
-
 def build_page():
     segs = gen.assemble_segments(WEB)
-    return b"".join(b for g, b in segs if g is None or all(clause_on(c) for c in g))
+    return b"".join(b for g, b in segs if gen.guard_on(g, DEFINES, True))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -68,15 +60,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except gen.GenError as e:
             self.send_error(500, "gen_index_html: %s" % e)
             return
-        token = ""
-        if "pd_session=" in (self.headers.get("Cookie") or ""):
-            try:   # the board renders this session's token into its own page; borrow it
-                _, html = self.board_req("GET", "/")
-                m = re.search(rb'PD_CSRF="([^"]*)"', html)
-                token = m.group(1).decode() if m else ""
-            except OSError:
-                pass
-        page = page.replace(gen.MARKER, token.encode())
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -92,6 +75,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError as e:
             self.send_error(502, "board %s unreachable: %s" % (self.board, e))
             return
+        if (self.command == "GET" and self.path.split("?")[0] == "/api/admin/status" and resp.status == 200
+                and b'"csrf"' not in data and b'"authenticated":true' in data):
+            data = self.old_firmware_csrf(data)
         self.send_response(resp.status, resp.reason)
         for k, v in resp.getheaders():
             if k.lower() not in HOP:
@@ -100,6 +86,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def old_firmware_csrf(self, data):
+        """Firmware before phone-central renders the token into its page instead; borrow it."""
+        try:
+            _, html = self.board_req("GET", "/")
+            m = re.search(rb'PD_CSRF="([0-9a-f]+)"', html)
+        except OSError:
+            m = None
+        return data[:-1] + b',"csrf":"' + m.group(1) + b'"}' if m and data.endswith(b"}") else data
 
     def handle_any(self):
         if self.command == "GET" and self.path.split("?")[0] in ("/", "/index.html"):

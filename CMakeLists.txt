@@ -158,6 +158,9 @@ else()
 
     include_directories(${HELPERS_SRC_FILES} ${SIP_SRC_FILES})
     add_executable (SipServer "main.cpp" ${SIP_SRC} ${HELPERS_SRC} )
+    # phone-central: the gzip dashboard page HttpServer.cpp serves.
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/IndexHtmlGz.cmake)
+    pocketdial_index_html_gz(SipServer)
 
     # Issue #159: GoogleServiceAuth.cpp's host build signs RS256 JWTs with
     # OpenSSL (EVP_DigestSign) rather than mbedTLS -- see that file's own

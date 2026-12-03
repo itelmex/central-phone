@@ -21,6 +21,12 @@
 //      token path still allocates small strings -- that is #410's request-side
 //      phase -- but the page itself costs nothing. Mutation-checked: the old
 //      assemble-and-copy code fails this on the count.
+//
+// phone-central: "/" left this scheme. It carries no marker any more (the page
+// reads its token from /api/admin/status) and goes out as one gzip blob made
+// at build time (index_html_gz.h), with an ETag and a 304 for a browser that
+// holds it already. Its own tests are at the end of this file; the marker rules
+// above now cover the two setup pages.
 
 #include <gtest/gtest.h>
 
@@ -32,6 +38,7 @@
 #include "AllocCounter.hpp"
 #include "HttpServer.hpp"
 #include "index_html.h"
+#include "index_html_gz.h"
 
 #if defined(_WIN32) || defined(_WIN64)
 #include <WinSock2.h>
@@ -59,7 +66,6 @@ namespace
 	std::string assembleTrunk() { return std::string(PD_HTML_9, sizeof(PD_HTML_9) - 1); }
 
 	const Page kPages[] = {
-		{ 0, "/",            &assembleIndex },
 		{ 8, "/setup/email", &assembleEmail },
 		{ 9, "/setup/trunk", &assembleTrunk },
 	};
@@ -75,7 +81,8 @@ namespace
 	// Serve one page on THIS thread into a socketpair, draining the other end
 	// on a helper thread (a ~116 KB page exceeds the socket buffer, so a
 	// synchronous read-after-write would deadlock). Returns what hit the wire.
-	std::string serveAndCapture(HttpServer& server, int page, const std::string& cookie)
+	std::string serveAndCapture(HttpServer& server, int page, const std::string& cookie,
+	                            std::string_view ifNoneMatch = {})
 	{
 		int sv[2];
 		if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { ADD_FAILURE() << "socketpair"; return {}; }
@@ -89,7 +96,7 @@ namespace
 				got.append(buf, static_cast<size_t>(n));
 			}
 		});
-		server.servePageForTest(sv[0], page, cookie);
+		server.servePageForTest(sv[0], page, cookie, ifNoneMatch);
 		::shutdown(sv[0], SHUT_WR);
 		reader.join();
 		::close(sv[0]);
@@ -123,14 +130,8 @@ TEST(HttpStaticPagesPrecondition, EveryPageCarriesExactlyOneCsrfMarker)
 			<< p.name << ": the streamer (like the old find/replace) substitutes only the "
 			   "first marker, so a page needs exactly one";
 	}
-	// Per part for "/": the marker must sit whole inside ONE part. That is NOT
-	// structural -- index_html.h's parts may be re-split at any byte -- so this
-	// check is what enforces it. A straddled marker counts 1 assembled but 0 per
-	// part, and the streamer would then send it literally.
-	size_t perPart = 0;
-	for (size_t i = 0; i < CGA_INDEX_HTML_PART_COUNT; ++i)
-		perPart += countOf(std::string_view(CGA_INDEX_HTML_PARTS[i].data, CGA_INDEX_HTML_PARTS[i].size), kMarker);
-	EXPECT_EQ(perPart, 1u) << "the marker must sit whole inside one PD_HTML part";
+	// "/" carries none: it is the same for every visitor, so it can be cached.
+	EXPECT_EQ(countOf(assembleIndex(), kMarker), 0u) << "the dashboard page must not carry the marker";
 }
 
 TEST_F(HttpStaticPages, StreamedPagesAreByteIdenticalToTheOldPath)
@@ -199,6 +200,75 @@ TEST_F(HttpStaticPages, ServingAPageAllocatesNothingBeyondItsToken)
 			<< p.name << ": serving the page allocated " << pageAllocs << " times, deriving its token alone "
 			<< tokenAllocs << " -- the difference is the page being copied";
 	}
+}
+
+namespace
+{
+	const std::string_view kGz(reinterpret_cast<const char*>(PD_INDEX_GZ), sizeof(PD_INDEX_GZ));
+	const std::string kEtag = std::string("\"") + PD_INDEX_GZ_ETAG + "\"";
+
+	std::string headOf(const std::string& got)
+	{
+		const size_t sep = got.find("\r\n\r\n");
+		return sep == std::string::npos ? got : got.substr(0, sep + 2);
+	}
+}
+
+TEST_F(HttpStaticPages, TheDashboardIsOneCacheableGzipBlobWithAnEtag)
+{
+	ASSERT_GE(kGz.size(), 18u);
+	EXPECT_EQ(static_cast<unsigned char>(kGz[0]), 0x1fu);
+	EXPECT_EQ(static_cast<unsigned char>(kGz[1]), 0x8bu);
+	EXPECT_LT(kGz.size(), assembleIndex().size() / 2) << "the blob should be well under half the page";
+
+	for (const bool loggedIn : { false, true })
+	{
+		SCOPED_TRACE(loggedIn ? "logged in" : "anonymous");
+		const std::string cookie = loggedIn ? loggedInCookie() : std::string();
+		const std::string got = serveAndCapture(server, 0, cookie);
+		const std::string head = headOf(got);
+		EXPECT_EQ(head.rfind("HTTP/1.1 200 OK\r\n", 0), 0u);
+		EXPECT_NE(head.find("Content-Encoding: gzip\r\n"), std::string::npos);
+		EXPECT_NE(head.find("ETag: " + kEtag + "\r\n"), std::string::npos);
+		EXPECT_NE(head.find("Cache-Control: no-cache\r\n"), std::string::npos);
+		EXPECT_EQ(head.find("no-store"), std::string::npos) << "no-store would forbid the 304 path";
+		EXPECT_NE(head.find("Content-Security-Policy: "), std::string::npos) << "the security headers stay";
+		EXPECT_NE(head.find("Content-Length: " + std::to_string(kGz.size()) + "\r\n"), std::string::npos);
+		EXPECT_TRUE(got.substr(head.size() + 2) == kGz) << "the body is the build's blob, byte for byte";
+		if (loggedIn) AdminAuth::clearCredential();
+	}
+}
+
+TEST_F(HttpStaticPages, AMatchingIfNoneMatchGetsABodiless304)
+{
+	for (const std::string& inm : { kEtag, "W/\"x\", " + kEtag, std::string("*") })
+	{
+		SCOPED_TRACE(inm);
+		const std::string got = serveAndCapture(server, 0, "", inm);
+		EXPECT_EQ(got.rfind("HTTP/1.1 304 Not Modified\r\n", 0), 0u);
+		EXPECT_NE(got.find("ETag: " + kEtag + "\r\n"), std::string::npos);
+		EXPECT_NE(got.find("Content-Length: 0\r\n"), std::string::npos);
+		EXPECT_EQ(got.size(), headOf(got).size() + 2) << "a 304 has no body";
+	}
+	const std::string stale = serveAndCapture(server, 0, "", "\"0000000000000000\"");
+	EXPECT_EQ(stale.rfind("HTTP/1.1 200 OK\r\n", 0), 0u) << "another build's ETag gets the page";
+}
+
+TEST_F(HttpStaticPages, ServingTheDashboardAllocatesNothing)
+{
+	const std::string cookie = loggedInCookie();
+	serveAndCapture(server, 0, cookie);   // warm-up, as above
+	int sv[2];
+	ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+	std::thread reader([&] { char b[8192]; while (::recv(sv[1], b, sizeof(b), 0) > 0) {} });
+	AllocGuard guard;
+	server.servePageForTest(sv[0], 0, cookie);
+	const size_t allocs = guard.delta();
+	::shutdown(sv[0], SHUT_WR);
+	reader.join();
+	::close(sv[0]);
+	::close(sv[1]);
+	EXPECT_EQ(allocs, 0u) << "the page has no token to derive and is sent in place";
 }
 
 #endif   // POSIX host

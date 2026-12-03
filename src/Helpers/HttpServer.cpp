@@ -13,6 +13,7 @@
 #include "CdrArchive.hpp"  // Issue #194 Stage 1: SD CDR archive wipe on factory reset
 #include "AdminAuth.hpp"
 #include "TimeSync.hpp"
+#include "TimezoneConfig.hpp"
 #include "CoreDumpStore.hpp"   // Issue #382: /api/coredump*
 #include "FactoryReset.hpp"    // Issue #363: the secrets factory reset must erase
 #include "DeviceConfig.hpp"
@@ -35,6 +36,7 @@
 #include "PsramAllocator.hpp"  // Issue #466: psram::internalFallbacks() on /api/status
 #include "BootTaskSlots.hpp"   // #1126: telSweepWorker + bootSlotFailures
 #include "index_html.h"
+#include "index_html_gz.h"   // generated at build time (main/ and host CMakeLists)
 #include "IPHelper.hpp"
 #include "UrlEncode.hpp"
 #include "Syslog.hpp"        // single source of truth for urlDecode (see below)
@@ -1502,6 +1504,20 @@ void HttpServer::handleClient(int clientSock, char* readBuf, char* routeOut)
 			sendApiSbcModeGet(clientSock);
 		}
 	}
+	else if (req.method == "GET" && req.path == "/api/timezone")
+	{
+		if (requireAdmin(clientSock, req, false))
+		{
+			sendApiTimezoneGet(clientSock);
+		}
+	}
+	else if (req.method == "PUT" && req.path == "/api/timezone")
+	{
+		if (requireAdmin(clientSock, req, true))
+		{
+			sendApiTimezoneSet(clientSock, req.body);
+		}
+	}
 	else if (req.method == "PUT" && req.path == "/api/sbc-mode")
 	{
 		// Mutating: same gate as /api/dialplan and /api/telephony-config's
@@ -1861,6 +1877,7 @@ HttpServer::HttpRequest HttpServer::parseRequest(std::string_view raw)
 				else if (iequals(hName, "cookie")) slot = &req.cookie;
 				else if (iequals(hName, "x-csrf")) slot = &req.csrf;
 				else if (iequals(hName, "user-agent")) slot = &req.userAgent;
+				else if (iequals(hName, "if-none-match")) slot = &req.ifNoneMatch;
 				if (slot != nullptr) {
 					std::string_view hVal = line.substr(colon + 1);
 					while (!hVal.empty() && isSpace(hVal.front())) hVal.remove_prefix(1);
@@ -1906,10 +1923,23 @@ static constexpr char kSecurityHeaders[] =
 	"X-Content-Type-Options: nosniff\r\n"
 	"Cache-Control: no-store\r\n"
 	"Referrer-Policy: same-origin\r\n";
+// The same headers for the dashboard page (phone-central): it carries no session data
+// any more (the CSRF token arrives with /api/admin/status), so the browser may keep it,
+// but must revalidate it (If-None-Match -> 304) on every load so a firmware update is
+// picked up at once.
+static constexpr char kSecurityHeadersRevalidate[] =
+	"Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
+	"style-src 'unsafe-inline'; img-src data:; connect-src 'self'; "
+	"form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n"
+	"X-Frame-Options: DENY\r\n"
+	"X-Content-Type-Options: nosniff\r\n"
+	"Cache-Control: no-cache\r\n"
+	"Referrer-Policy: same-origin\r\n";
 
 size_t HttpServer::headPieces(SendPiece* v, HeadNumbers& nums, int statusCode,
                               std::string_view statusText, std::string_view contentType,
-                              size_t contentLength, std::string_view extraHeader)
+                              size_t contentLength, std::string_view extraHeader,
+                              bool revalidate)
 {
 	// Only the two numbers are formatted; every other range is sent from where
 	// it already lives. Byte-identical to the pre-#410 ostringstream head
@@ -1937,7 +1967,8 @@ size_t HttpServer::headPieces(SendPiece* v, HeadNumbers& nums, int statusCode,
 	add(kTypeKey, sizeof(kTypeKey) - 1);
 	add(contentType.data(), contentType.size());
 	add(nums.length, static_cast<size_t>(nl));
-	add(kSecurityHeaders, sizeof(kSecurityHeaders) - 1);
+	if (revalidate) add(kSecurityHeadersRevalidate, sizeof(kSecurityHeadersRevalidate) - 1);
+	else add(kSecurityHeaders, sizeof(kSecurityHeaders) - 1);
 	if (!extraHeader.empty())
 	{
 		add(extraHeader.data(), extraHeader.size());
@@ -2134,31 +2165,36 @@ void HttpServer::sendStaticHtml(int sock, const char* const* parts, const size_t
 
 void HttpServer::sendHtml(int sock, const HttpRequest& req)
 {
-	// index_html.h stores the page as independent const char[] parts (each
-	// its own flash-resident literal, never concatenated at compile time --
-	// see that header's comment for why) rather than one combined constant.
-	// Since #410 they are never assembled at all: sendStaticHtml() writes each
-	// part to the socket in place. Assembling them used to cost ~116 KB per load,
-	// three times over (the page, then sendResponse's two body copies).
-	const char* parts[CGA_INDEX_HTML_PART_COUNT];
-	size_t sizes[CGA_INDEX_HTML_PART_COUNT];
-	for (size_t i = 0; i < CGA_INDEX_HTML_PART_COUNT; ++i)
-	{
-		parts[i] = CGA_INDEX_HTML_PARTS[i].data;
-		sizes[i] = CGA_INDEX_HTML_PARTS[i].size;
-	}
-
-	// Bind the page to this session's CSRF token. It is rendered INTO the
-	// document rather than set as a cookie: the browser attaches cookies to
-	// same-site requests on its own, so a cookie would be forged as easily as the
-	// session itself, whereas a value a cross-origin page cannot read has to be
-	// echoed back deliberately by our own JavaScript.
+	// phone-central: the dashboard is one gzip blob made at build time from the
+	// same parts index_html.h holds, for this build's guards (index_html_gz.h,
+	// tools/gen_index_html.py --gz-out). ~70 KB instead of ~240 KB, in flash and
+	// on the wire, sent in place with no allocation. Every browser the dashboard
+	// supports takes gzip, so there is no plain fallback to keep in flash.
 	//
-	// An unauthenticated load substitutes an empty token, which is correct: there
-	// is no session yet, and the login response carries the token the page then
-	// uses without needing a reload.
-	const std::string token = AdminAuth::sessionCsrf(sessionToken(req));
-	sendStaticHtml(sock, parts, sizes, CGA_INDEX_HTML_PART_COUNT, token);
+	// The page is the same for every visitor: it no longer carries the session's
+	// CSRF token (the page reads it from /api/admin/status and the login reply),
+	// so it is cacheable. The ETag is the blob's hash; a browser that already
+	// holds this build's page gets a bodiless 304.
+	static constexpr char kEtagHeader[] = "ETag: \"" PD_INDEX_GZ_ETAG "\"";
+	static constexpr std::string_view kEtag("\"" PD_INDEX_GZ_ETAG "\"");
+	if (!req.ifNoneMatch.empty() &&
+	    (req.ifNoneMatch == "*" || req.ifNoneMatch.find(kEtag) != std::string_view::npos))
+	{
+		HeadNumbers nums;
+		SendPiece v[kHeadPieces];
+		const size_t n = headPieces(v, nums, 304, "Not Modified", "text/html; charset=utf-8", 0,
+		                            std::string_view(kEtagHeader, sizeof(kEtagHeader) - 1), true);
+		if (n != 0) sendAllPieces(sock, v, n);
+		return;
+	}
+	static constexpr char kGzHeaders[] = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"
+	                                     "ETag: \"" PD_INDEX_GZ_ETAG "\"";
+	HeadNumbers nums;
+	SendPiece v[kHeadPieces];
+	const size_t n = headPieces(v, nums, 200, "OK", "text/html; charset=utf-8", sizeof(PD_INDEX_GZ),
+	                            std::string_view(kGzHeaders, sizeof(kGzHeaders) - 1), true);
+	if (n == 0 || !sendAllPieces(sock, v, n)) return;
+	sendAllBytes(sock, reinterpret_cast<const char*>(PD_INDEX_GZ), sizeof(PD_INDEX_GZ));
 }
 
 // Helper: JSON-escape a string. Beyond the five named C0 escapes, JSON (RFC
@@ -2601,6 +2637,15 @@ void HttpServer::sendApiStatus(int sock, bool authenticated)
 		json.s("],");
 	}
 	json.s("\"uptime\":").n(uptimeSec).s(",");
+	// phone-central: the board's wall clock for the dashboard rail. epoch is 0 until SNTP
+	// has synced (TimeSync.hpp); timezone is the stored IANA name ("" = not set), which
+	// only the browser interprets (TimezoneConfig.hpp).
+	{
+		char tz[TimezoneConfig::kMaxChars];
+		const size_t tzLen = TimezoneConfig::loadInto(tz);
+		json.s("\"epoch\":").n(timesync::epochSeconds())
+		    .s(",\"timezone\":\"").e(std::string_view(tz, tzLen)).s("\",");
+	}
 #if defined(ESP_PLATFORM)
 	// Issue #496 / #509 review: frames and fragments the IPv4 input guard
 	// (Ip4InputGuard.h) dropped since boot.
@@ -4587,6 +4632,40 @@ void HttpServer::sendApiSbcModeGet(int sock)
 	sendResponse(sock, 200, "OK", "application/json", std::string_view(buf, json.len));
 }
 
+void HttpServer::sendApiTimezoneGet(int sock)
+{
+	char tz[TimezoneConfig::kMaxChars];
+	const size_t tzLen = TimezoneConfig::loadInto(tz);
+	char buf[32 + TimezoneConfig::kMaxChars * 6];   // worst case: every byte \u-escaped
+	JsonOut json{buf, sizeof(buf)};
+	json.s("{\"timezone\":\"").e(std::string_view(tz, tzLen)).s("\"}");
+	if (json.full)
+	{
+		sendResponse(sock, 500, "Internal Server Error", "application/json",
+		             "{\"error\":\"timezone response too large\"}");
+		return;
+	}
+	sendResponse(sock, 200, "OK", "application/json", std::string_view(buf, json.len));
+}
+
+void HttpServer::sendApiTimezoneSet(int sock, const std::string& body)
+{
+	const std::string name = getFormParam(body, "timezone");
+	if (!TimezoneConfig::isValidName(name))
+	{
+		sendResponse(sock, 400, "Bad Request", "application/json",
+		             "{\"error\":\"timezone must be an IANA zone name such as America/Mexico_City\"}");
+		return;
+	}
+	if (!TimezoneConfig::save(name))
+	{
+		sendResponse(sock, 500, "Internal Server Error", "application/json",
+		             "{\"error\":\"could not store the timezone\"}");
+		return;
+	}
+	sendApiTimezoneGet(sock);
+}
+
 void HttpServer::sendApiSbcModeSet(int sock, const std::string& body, uint8_t role)
 {
 	// Issue #201. Params: enabled ("1"/"true"/"on"), route (a
@@ -5922,10 +6001,17 @@ void HttpServer::sendApiAdminStatus(int sock, const HttpRequest& req)
 	// the number it displays beyond what isAuthed() itself already causes.
 	uint64_t sessionRemainingMs = 0;
 	AdminAuth::Role role = AdminAuth::Role::None;
+	// phone-central: the page is static and cacheable, so the session's CSRF token is
+	// handed out here instead of being rendered into it. Same reach as before: this
+	// is a same-origin JSON read (no CORS header anywhere), which a cross-site page
+	// can no more read than it could the page.
+	char csrf[AdminAuth::kCsrfTokenHex];
+	size_t csrfLen = 0;
 	if (authenticated)
 	{
 		sessionRemainingMs = AdminAuth::sessionRemainingMs(cookieValue(req, "pd_session"));
 		role = AdminAuth::sessionRole(cookieValue(req, "pd_session"));
+		csrfLen = AdminAuth::sessionCsrfInto(cookieValue(req, "pd_session"), csrf);
 	}
 	// Issue #173: `role`/`ownerProvisioned` let the dashboard show or hide the
 	// owner-only actions (factory reset, export-with-secrets, OTA upload) and
@@ -5956,7 +6042,8 @@ void HttpServer::sendApiAdminStatus(int sock, const HttpRequest& req)
 	    .s(",\"role\":\"").s(role == AdminAuth::Role::Owner ? "owner" :
 	                       role == AdminAuth::Role::Sysop ? "sysop" : "")
 	    .s("\",\"ownerProvisioned\":").b(AdminAuth::isOwnerProvisioned())
-	    .s(",\"sessionRemainingSec\":").n(sessionRemainingMs / 1000).s("}");
+	    .s(",\"sessionRemainingSec\":").n(sessionRemainingMs / 1000)
+	    .s(",\"csrf\":\"").e(std::string_view(csrf, csrfLen)).s("\"}");
 	if (json.full)
 	{
 		_statusRefusals.fetch_add(1, std::memory_order_relaxed);
@@ -8210,10 +8297,12 @@ void HttpServer::sendEmailSetupHtml(int sock, const HttpRequest& req)
 }
 
 #if !defined(ESP_PLATFORM) && !defined(ESP32) && !defined(ARDUINO)
-void HttpServer::servePageForTest(int sock, int page, const std::string& cookieHeader)
+void HttpServer::servePageForTest(int sock, int page, const std::string& cookieHeader,
+                                  std::string_view ifNoneMatch)
 {
 	HttpRequest req;
 	req.cookie = cookieHeader;
+	req.ifNoneMatch = ifNoneMatch;
 	if (page == 0)      sendHtml(sock, req);
 	else if (page == 8) sendEmailSetupHtml(sock, req);
 	else if (page == 9) sendTrunkSetupHtml(sock, req);

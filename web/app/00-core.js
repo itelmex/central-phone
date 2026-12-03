@@ -2,7 +2,9 @@
    Requests reject with .status and .data; .cancelled means a 409 confirm was declined. Signals: read with .get() inside store.effect(fn).
    Gate controls with data-needs="login"|"owner". poll.register(path, ms, fn, "<section>") runs only while shown; true runs always. */
 /* Swapped for the session token when served. */
-var PD_CSRF="__PD_CSRF__";
+/* phone-central: the page is static (served gzipped and cached), so it carries no token. The session's CSRF
+   token arrives with the login response and with every /api/admin/status read (fetchAdminStatus). */
+var PD_CSRF="";
 /* The board serves 3 connections and refuses a source that holds more than 2 (kMaxConnectionsPerSource, #529),
    and a 3rd request is DRAM it cannot spare. The page used to fire up to 6 GETs at once at boot and got 503s. Every
    fetch goes through a FIFO queue of 2, and a slot frees when the body has been read, not at the headers. Uploads
@@ -549,6 +551,8 @@ function fetchAdminStatus(){
   adminState.role=d.authenticated?(d.role||"sysop"):"";
   adminState.ownerProvisioned=!!d.ownerProvisioned;
   adminState.remain=d.sessionRemainingSec||0;
+  PD_CSRF=d.authenticated&&d.csrf?d.csrf:"";
+  adminState.csrf=PD_CSRF;
   if(adminState.loggedIn)adminState.expired=false;
   adminChanged();
   setupBanner(adminState.needsSetup?"Set the admin login first. Phones cannot register until you do: SIP stays off until a real admin login is set.":"");

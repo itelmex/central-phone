@@ -60,7 +60,7 @@ MANIFEST = (
     b"# comment\nindex.html\napp.css\n\napp/00-core.js\napp/10-overview.js\n\n"
     b"sections/10-overview.html\nsections/40-trunks-numbers.html\n"
 )
-CORE_JS = b'var PD_CSRF="__PD_CSRF__";\nfunction $(id){\nreturn document.getElementById(id);\n}\n'
+CORE_JS = b'var PD_CSRF="";\nfunction $(id){\nreturn document.getElementById(id);\n}\n'
 
 
 def write(root, rel, data):
@@ -126,7 +126,7 @@ class RoundTripTest(Fixture):
         self.assertIn(b"<script>\n" + CORE_JS + b"function a(){\n}\n</script>\n", spa)
         self.assertNotIn(b"<script src", spa)
         self.assertEqual(spa.count(b"<script>"), 1)
-        self.assertEqual(spa.count(MARKER), 1)
+        self.assertEqual(spa.count(MARKER), 0)
 
     def test_split_pieces_rejoin_byte_for_byte(self):
         make_web(self.web, css=self.big(600))                      # ~57 KB -> several parts
@@ -191,24 +191,6 @@ class CapTest(Fixture):
 
 
 class MarkerTest(Fixture):
-    def test_marker_not_straddled_when_it_sits_on_the_cap_boundary(self):
-        # No newline anywhere near the cut, so the split falls back to a byte offset; put the marker
-        # across every offset around the boundary and prove it never lands in two parts.
-        for off in range(gen.PART_CAP - len(MARKER) - 2, gen.PART_CAP + 2):
-            with self.subTest(offset=off):
-                filler = b"y" * off
-                core = b'var s="' + filler + MARKER + b"z" * 30 + b'";\n'
-                make_web(self.web, core=core)
-                parts = spa_parts(self.gen())
-                holders = [k for k, b in parts.items() if MARKER in b]
-                self.assertEqual(len(holders), 1)
-                self.assertEqual(parts[holders[0]].count(MARKER), 1)
-                joined = b"".join(parts[k] for k in sorted(parts))
-                self.assertEqual(joined.count(MARKER), 1)
-                for k, body in parts.items():
-                    self.assertFalse(body.endswith(MARKER[:-1]) and not MARKER in body)
-                    self.assertLessEqual(len(body), gen.PART_CAP)
-
     def test_split_parts_moves_the_cut_in_front_of_the_marker(self):
         spa = b"A" * 6 + MARKER + b"B" * 30                       # a cap of 14 would cut inside the marker
         parts = gen.split_parts(spa, cap=14)
@@ -217,12 +199,12 @@ class MarkerTest(Fixture):
         self.assertEqual([p for p in parts if MARKER in p], [p for p in parts if p.count(MARKER) == 1])
         self.assertEqual(sum(p.count(MARKER) for p in parts), 1)
 
-    def test_marker_must_appear_exactly_once(self):
-        make_web(self.web, core=b"var PD_CSRF=\"\";\n")
-        with self.assertRaisesRegex(gen.GenError, "exactly once.*found 0"):
-            self.gen()
+    def test_the_spa_carries_no_marker(self):
+        # phone-central: the page is static and cacheable; the token comes from /api/admin/status
+        make_web(self.web)
+        self.assertEqual(b"".join(spa_parts(self.gen()).values()).count(MARKER), 0)
         make_web(self.web, core=CORE_JS + b'var again="__PD_CSRF__";\n')
-        with self.assertRaisesRegex(gen.GenError, "exactly once.*found 2"):
+        with self.assertRaisesRegex(gen.GenError, "must not appear.*found 1"):
             self.gen()
 
 
@@ -400,7 +382,7 @@ class CliTest(Fixture):
         self.assertEqual(rc, 1)
 
     def test_generator_errors_exit_2_and_leave_the_header_alone(self):
-        make_web(self.web, core=b"no marker\n")
+        make_web(self.web, core=CORE_JS + b'var t="__PD_CSRF__";\n')
         rc, _, err = self.run_cli()
         self.assertEqual(rc, 2)
         self.assertIn("gen_index_html:", err)
@@ -457,7 +439,7 @@ class MinifyTest(unittest.TestCase):
         if not os.path.isdir(os.path.join(web, "app")):
             self.skipTest("web/ not present")
         spa = gen.assemble_spa(web)
-        pinned = (b"fetchStatus fetchAdminStatus fetchCdr fetchE911 applyE911 applyEmergencyRoute renderBoard "
+        pinned = (b"fetchStatus fetchAdminStatus fetchCdr renderBoard "
                   b"updateRail renderRegistrar renderWifi setMsg factoryReset startApMode holdConfigMode otaReboot")
         for name in pinned.split():                  # the page functions the C++ tests slice by name
             m = re.search(rb"^function " + name + rb"\([^)]*\)\{", spa, re.M)
@@ -466,7 +448,7 @@ class MinifyTest(unittest.TestCase):
             body = spa[m.end():end]
             self.assertNotIn(b"\nfunction ", body, name.decode())              # a body never swallows the next function
             self.assertGreater(len(body), 20, name.decode())
-        self.assertEqual(spa.count(MARKER), 1)
+        self.assertEqual(spa.count(MARKER), 0)
 
 
 class RealManifestTest(unittest.TestCase):
@@ -478,7 +460,7 @@ class RealManifestTest(unittest.TestCase):
         names = ["overview", "extensions", "devices", "trunks-numbers", "routing", "call-handling",
                  "audio", "security", "maintenance", "console"]
         nums = ["10", "20", "30", "40", "50", "60", "70", "80", "85", "90"]
-        expect = (["index.html", "app.css", "app/00-core.js"]
+        expect = (["index.html", "app.css", "app/00-core.js", "app/01-lang-es.js", "app/02-i18n.js"]
                   + ["app/%s-%s.js" % (n, s) for n, s in zip(nums, names)]
                   + ["sections/%s-%s.html" % (n, s) for n, s in zip(nums, names)])
         # the feature files split out of 40-trunks-numbers, 60-call-handling and 85-maintenance, spliced in
@@ -556,7 +538,7 @@ class GuardedPartsTest(Fixture):
         self.assertEqual(spa.count(b"<script>"), 1)
         self.assertEqual(spa.count(b"</script>"), 1)
         self.assertEqual(b"".join(b for _, b in gen.assemble_segments(self.web)), spa)
-        self.assertEqual(spa.count(MARKER), 1)
+        self.assertEqual(spa.count(MARKER), 0)
 
     def test_a_guarded_file_is_its_own_part_and_never_shares_a_literal(self):
         make_gweb(self.web)
@@ -581,7 +563,7 @@ class GuardedPartsTest(Fixture):
                           + b")html%d\";\n#endif\n" % i, out, needle)
             self.assertIn(cond + b"\t{ PD_HTML_%d, sizeof(PD_HTML_%d) - 1 },\n#endif\n" % (i, i), out, needle)
             self.assertEqual(array_ids(out).count(i), 1)
-        unguarded = [k for k, v in spa_parts(out).items() if MARKER in v][0]
+        unguarded = [k for k, v in spa_parts(out).items() if CORE_JS in v][0]
         self.assertNotIn(b"#if", out.split(b"static const char PD_HTML_%d[] =" % unguarded)[0].rsplit(b"\n", 2)[-2])
         self.assertIn(b"\t{ PD_HTML_%d, sizeof(PD_HTML_%d) - 1 },\n" % (unguarded, unguarded), out)
         self.assertNotIn(b"#if defined(HAS_WIFI) || !defined(ESP_PLATFORM)\n\t{ PD_HTML_%d," % unguarded, out)
@@ -595,19 +577,14 @@ class GuardedPartsTest(Fixture):
         self.assertLess(out.index(belt), out.index(IF_PAGING))
         self.assertEqual(out.count(b"#error"), 1)
 
-    def test_the_marker_stays_in_an_unguarded_part(self):
+    def test_the_marker_is_refused_in_guarded_files_too(self):
         make_gweb(self.web)
         out = self.gen()
-        self.assertEqual(out.count(MARKER), 3)                         # SPA once + the two standalone pages
-        i, _ = part_of(out, MARKER)
-        self.assertIn(b"\t{ PD_HTML_%d, sizeof(PD_HTML_%d) - 1 },\n" % (i, i), out)
-        for cond in (IF_WIFI, IF_PAGING):                              # no guarded wrapper opens on the marker's part
-            self.assertNotIn(cond + b"static const char PD_HTML_%d[] =" % i, out)
-            self.assertNotIn(cond + b"\t{ PD_HTML_%d," % i, out)
+        self.assertEqual(out.count(MARKER), 2)                         # the two standalone pages only
         for bad in ("wifi_js", "paging_js", "wifi_html", "paging_html"):
             with self.subTest(guarded_file_with_marker=bad):
                 make_gweb(self.web, **{bad: b"<p>x __PD_CSRF__ x</p>\n" if "html" in bad else b'var t="__PD_CSRF__";\n'})
-                with self.assertRaisesRegex(gen.GenError, "in a guarded file.*unguarded part"):
+                with self.assertRaisesRegex(gen.GenError, "must not appear"):
                     self.gen()
 
     def test_the_value_form_adds_one_error_guard_and_the_flag_form_none(self):
@@ -935,7 +912,7 @@ class UnlessTest(Fixture):
             self.assertEqual(b"wifi ui" in spa, want_wifi, env)
             self.assertEqual(b"sec-wifi" in spa, want_wifi, env)
             self.assertEqual(b"paging ui" in spa, want_paging, env)
-            self.assertEqual(spa.count(MARKER), 1, env)
+            self.assertEqual(spa.count(MARKER), 0, env)
 
 
 class OnlyTest(Fixture):
@@ -1012,7 +989,7 @@ class OnlyTest(Fixture):
             with self.subTest(rel=rel):
                 make_uweb(self.web)
                 write(self.web, rel, data)
-                with self.assertRaisesRegex(gen.GenError, "in a guarded file.*unguarded part"):
+                with self.assertRaisesRegex(gen.GenError, "must not appear"):
                     self.gen()
 
     def test_an_only_host_takes_a_guest_only_under_the_same_only_guard(self):
@@ -1101,7 +1078,7 @@ class RealGuardedSourcesTest(unittest.TestCase):
         flat = gen.assemble_spa(self.WEB)
         parts = spa_parts(out)
         self.assertEqual(b"".join(parts[k] for k in sorted(parts)), flat)
-        self.assertEqual(flat.count(MARKER), 1)
+        self.assertEqual(flat.count(MARKER), 0)
         self.assertIn(b"function renderWifi(nets){", flat)             # the host page keeps everything
         self.assertIn(b"function chLoadMulticast(){", flat)
         self.assertIn(b"function tnAddDid(){", flat)
@@ -1112,9 +1089,8 @@ class RealGuardedSourcesTest(unittest.TestCase):
         sbc = b"".join(b for g, b in gen.assemble_segments(self.WEB)
                        if g is None or g == (("POCKETDIAL_PROFILE_SBC", False, gen.ONLY),))
         self.assertIn(b"POCKET-DIAL SBC", sbc)
-        self.assertIn(b"E911 VIA 3CX", sbc)
         self.assertIn(b"SBC mode: host-tested only", sbc)
-        self.assertEqual(sbc.count(MARKER), 1)
+        self.assertEqual(sbc.count(MARKER), 0)
         for gone in (b"sec-routing", b"sec-call-handling", b"sec-audio", b"tn-did-add", b"paging-slot\">\n<",
                      b"function tnAddDid(", b"function chLoadMulticast(", b"function rtAria("):
             self.assertNotIn(gone, sbc, gone.decode())
@@ -1123,7 +1099,7 @@ class RealGuardedSourcesTest(unittest.TestCase):
             self.assertIn(kept, sbc, kept.decode())
 
     # the `@only` copy's strings: present on an SBC build, absent from every other build AND the host page
-    SBC_STRINGS = (b"POCKET-DIAL SBC", b"E911 VIA 3CX", b"SBC mode: host-tested only", b'window.PD_PRODUCT="')
+    SBC_STRINGS = (b"POCKET-DIAL SBC", b'window.PD_VERIFY="', b'window.PD_PRODUCT="')
     # what the ESP build without the profile and the host build keep in each case
     ESP = ("ESP_PLATFORM", "POCKETDIAL_MULTICAST_PAGING=1")        # the value form's belt demands PAGING on ESP
     SBC = ("POCKETDIAL_PROFILE_SBC",)
@@ -1140,11 +1116,11 @@ class RealGuardedSourcesTest(unittest.TestCase):
         out = gen.generate(self.WEB, OLD_HEADER)
         for defines, want_sbc in ((self.ESP, False), ((), False), (self.SBC, True), (self.ESP + self.SBC, True)):
             env = {d.split("=")[0]: int(d.split("=")[1]) if "=" in d else 1 for d in defines}
-            self.check_profile_page(preprocessed_spa(out, env), defines, want_sbc, 1)
+            self.check_profile_page(preprocessed_spa(out, env), defines, want_sbc, 0)
 
     def test_the_real_header_through_gxx_dash_e_carries_the_sbc_copy_on_sbc_builds_alone(self):
-        """The same four builds through the real preprocessor (g++ -E, natively or via WSL); the three
-        __PD_CSRF__ are the SPA's one plus the two standalone pages, which no guard touches."""
+        """The same four builds through the real preprocessor (g++ -E, natively or via WSL); the two
+        __PD_CSRF__ are the standalone pages', which no guard touches (the SPA has none)."""
         out = gen.generate(self.WEB, OLD_HEADER)
         with tempfile.TemporaryDirectory() as tmp:
             header = os.path.join(tmp, "index_html.h")
@@ -1154,7 +1130,53 @@ class RealGuardedSourcesTest(unittest.TestCase):
                 page = gxx_preprocess(header, defines)
                 if page is None:
                     self.skipTest("no g++ reachable (natively or through WSL)")
-                self.check_profile_page(page, defines, want_sbc, 3)
+                self.check_profile_page(page, defines, want_sbc, 2)
+
+
+class GzipPageTest(Fixture):
+    """--gz-out: the page one build serves, compressed, with checks that its guards match."""
+
+    def page(self, defines, esp):
+        import gzip
+        out = gen.generate_gz(self.web, defines, esp)
+        data = bytes(int(x) for x in re.search(rb"PD_INDEX_GZ\[\d+\] = \{\n(.*?)\};", out, re.S)
+                     .group(1).replace(b"\n", b"").split(b",") if x)
+        return out, gzip.decompress(data)
+
+    def test_the_page_is_the_runs_this_build_keeps(self):
+        make_gweb(self.web)
+        segs = gen.assemble_segments(self.web)
+        for defines, esp, want_wifi, want_paging in (({"HAS_WIFI": 1, "PAGING": 1}, True, True, True),
+                                                     ({"PAGING": 0}, True, False, False),
+                                                     ({"PAGING": 1}, True, False, True),
+                                                     ({}, False, True, True)):
+            with self.subTest(defines=defines, esp=esp):
+                _, page = self.page(defines, esp)
+                self.assertEqual(page, b"".join(b for g, b in segs if gen.guard_on(g, defines, esp)))
+                self.assertEqual(b"wifi ui" in page, want_wifi)
+                self.assertEqual(b"paging ui" in page, want_paging)
+                self.assertTrue(page.startswith(b"<!DOCTYPE html>"))
+
+    def test_every_guard_gets_a_check_and_the_output_is_reproducible(self):
+        make_gweb(self.web)
+        out, _ = self.page({"HAS_WIFI": 1, "PAGING": 1}, True)
+        self.assertIn(b"#if defined(ESP_PLATFORM) != 1\n", out)
+        self.assertIn(b"#if ((defined(HAS_WIFI)) || !defined(ESP_PLATFORM)) != 1\n", out)
+        self.assertIn(b"#if (((defined(PAGING) && (PAGING) != 0)) || !defined(ESP_PLATFORM)) != 1\n", out)
+        self.assertEqual(gen.generate_gz(self.web, {"HAS_WIFI": 1, "PAGING": 1}, True), out)
+        etag = re.search(rb'#define PD_INDEX_GZ_ETAG "([0-9a-f]{16})"', out)
+        self.assertIsNotNone(etag)
+        host, _ = self.page({}, False)
+        self.assertIn(b"#if defined(ESP_PLATFORM) != 0\n", host)
+
+    def test_the_cli_takes_a_cmake_define_list(self):
+        make_gweb(self.web)
+        dest = os.path.join(self._tmp.name, "gz", "index_html_gz.h")
+        os.makedirs(os.path.dirname(dest))
+        rc = gen.main(["--web", self.web, "--gz-out", dest, "--esp", "--defines", "HAS_WIFI;PAGING=0;X=abc"])
+        self.assertEqual(rc, 0)
+        with open(dest, "rb") as f:
+            self.assertEqual(f.read(), gen.generate_gz(self.web, {"HAS_WIFI": 1, "PAGING": 0, "X": 1}, True))
 
 
 if __name__ == "__main__":

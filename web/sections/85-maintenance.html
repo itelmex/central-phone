@@ -57,6 +57,23 @@
 
 <div id="wifi-slot"></div>
 
+<h3>Date and time</h3>
+<p class="hint">The board sets its clock from the network (NTP) and keeps it in UTC. The time zone only changes how the dashboard shows that clock.</p>
+<dl class="kv">
+  <div class="kvrow"><dt>Board clock</dt><dd id="mnt-tz-state">—</dd></div>
+</dl>
+<div class="form two">
+  <div class="field">
+    <label for="mnt-tz">Time zone</label>
+    <select id="mnt-tz" data-needs="login" translate="no"></select>
+  </div>
+</div>
+<div class="row">
+  <button class="btn btn-primary" id="mnt-tz-save" data-needs="login">Save time zone</button>
+  <button class="btn" id="mnt-tz-here" data-needs="login">Use this browser's zone</button>
+</div>
+<div class="msg" id="mnt-tz-msg"></div>
+
 <h3>Notifications</h3>
 <p class="hint">SMTP settings for alert email. Save stays off until the current settings load. A blank password, service key or CA certificate keeps the stored one.</p>
 <div class="msg" id="mnt-mail-load-msg"></div>

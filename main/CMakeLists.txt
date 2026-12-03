@@ -154,6 +154,7 @@ idf_component_register(SRCS ${MAIN_SRC}
                             "../src/Helpers/SmtpDialogue.cpp"
                             "../src/Helpers/SmtpClient.cpp"
                             "../src/Helpers/EmailConfigStore.cpp"
+                            "../src/Helpers/TimezoneConfig.cpp"
                             "../src/Helpers/TrunkConfigStore.cpp"
                             "../src/Helpers/GoogleServiceAuth.cpp"
                             "../src/SIP/SipMessagePool.cpp"
@@ -452,3 +453,8 @@ endif()
 # Issue #496 / #509 review: lwIP (linked after main) references
 # pd_ip4_input_hook; force it in so link order can never drop it.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u pd_ip4_input_hook")
+
+# phone-central: the dashboard page is served gzip-compressed (HttpServer::sendHtml), made
+# at build time from web/ for this component's guards (cmake/IndexHtmlGz.cmake).
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/IndexHtmlGz.cmake)
+pocketdial_index_html_gz(${COMPONENT_LIB} ESP)

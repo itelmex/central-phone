@@ -58,7 +58,8 @@ defaults it was not included first), so that mistake is loud, not silent.
     host is present whenever the guest is. The div's own tags stay with the host. The
     shell's <script src> list may omit guarded files; any it does list must be in manifest
     order.
-  * `__PD_CSRF__` must stay in an unguarded part (never behind `@if`, `@unless` or `@only`).
+  * the SPA carries no `__PD_CSRF__` marker (phone-central): it is served as one cacheable
+    gzip blob, and reads the session's CSRF token from /api/admin/status and the login reply.
 
 How the shell is inlined (all relative URLs; nothing external):
   * <link rel="stylesheet" href="app.css">     -> <style>...</style> at that spot
@@ -86,7 +87,7 @@ CONSTRAINTS ENFORCED (each one fails loudly, nothing is silently adjusted)
     512-byte "tight" warning is the only thing that can fire;
   * parts split at a newline when possible, never inside a UTF-8 sequence and
     never inside the CSRF marker;
-  * `__PD_CSRF__` occurs exactly once in the SPA, whole, inside one part;
+  * `__PD_CSRF__` does not occur in the SPA;
   * no source contains `)html<digits>"` (it would end a raw literal early);
   * sources are LF (CRLF is normalised on read; a bare CR is an error), UTF-8;
   * no external URL in the shell's <link>/<script>, no @import or url(http..)
@@ -464,13 +465,10 @@ def assemble_segments(web):
     unfold(None, shell)
     spa = b"".join(b for _, b in segments)
 
-    # the CSRF marker, once, and never in a guarded run (an `@only` run least of all: the host build
-    # would lose the marker with it)
-    if any(g is not None and MARKER in b for g, b in segments):
-        raise GenError("%s is in a guarded file; the CSRF marker must stay in an unguarded part" % MARKER.decode())
+    # no CSRF marker: the page is one static, cacheable gzip blob (see sendHtml)
     n = spa.count(MARKER)
-    if n != 1:
-        raise GenError("%s must appear exactly once in the SPA, found %d" % (MARKER.decode(), n))
+    if n != 0:
+        raise GenError("%s must not appear in the SPA (the page is static), found %d" % (MARKER.decode(), n))
     if re.search(rb'\)html[0-9]+"', spa):
         raise GenError("assembled SPA contains )html<digit>\"")
     return segments
@@ -599,10 +597,73 @@ def generate(web, old):
         raise GenError("internal: parts do not re-join to the SPA")
     if any(len(p) > PART_CAP for _, p in parts):
         raise GenError("internal: part over cap")
-    holders = [i for i, (_, p) in enumerate(parts) if MARKER in p]
-    if len(holders) != 1 or parts[holders[0]][1].count(MARKER) != 1 or parts[holders[0]][0] is not None:
-        raise GenError("internal: %s straddles, repeats across parts or is guarded" % MARKER.decode())
+    if any(MARKER in p for _, p in parts):
+        raise GenError("internal: %s in a part" % MARKER.decode())
     return render(head, parts, standalone)
+
+
+# ------------------------------------------------------------------ the gzip page (build time)
+# value-form macros a header defines when the build does not (PoolConfig.hpp); the generated
+# #error checks catch this table going stale
+HEADER_DEFAULTS = {"POCKETDIAL_MULTICAST_PAGING": 1}
+
+
+def guard_on(guard, defines, esp):
+    """Whether a guarded run is in the page of a build with `defines` ({NAME: int value}); the same
+    condition wrap() writes into index_html.h, evaluated here."""
+    if guard is None:
+        return True
+    if not esp and not is_strict(guard):
+        return True
+    for name, value, unless in guard:
+        have = name in defines
+        if unless is ONLY:
+            ok = have
+        elif unless:
+            ok = not have
+        else:
+            ok = have and (defines[name] != 0 if value else True)
+        if not ok:
+            return False
+    return True
+
+
+def wrapped_cond(guard):
+    cond = guard_cond(guard)
+    return cond if is_strict(guard) else "(%s) || !defined(ESP_PLATFORM)" % cond
+
+
+def generate_gz(web, defines, esp):
+    """index_html_gz.h for one build: the SPA with this build's runs, gzip -9 with a zero mtime
+    (reproducible), its ETag, and a preprocessor check per guard that fails the compile when the
+    build's real defines disagree with the ones the page was made for."""
+    import gzip
+    import hashlib
+    segments = assemble_segments(web)
+    page = b"".join(b for g, b in segments if guard_on(g, defines, esp))
+    gz = gzip.compress(page, compresslevel=9, mtime=0)
+    etag = hashlib.sha256(gz).hexdigest()[:16]
+    out = [b"// GENERATED at build time by tools/gen_index_html.py --gz-out; not in git.\n",
+           b"// The dashboard page for this build's guards, gzip-compressed (%d -> %d bytes).\n"
+           % (len(page), len(gz)),
+           b"#pragma once\n#include <cstdint>\n\n",
+           b"#if defined(ESP_PLATFORM) != %d\n#error \"index_html_gz.h was generated for a %s build\"\n#endif\n"
+           % (1 if esp else 0, b"device" if esp else b"host")]
+    seen = set()
+    for g, _ in segments:
+        if g is None or g in seen:
+            continue
+        seen.add(g)
+        cond = wrapped_cond(g).encode("ascii")
+        out.append(b"#if (%s) != %d\n#error \"index_html_gz.h: guard (%s) differs from the defines it was made "
+                   b"with; fix the defines passed to gen_index_html.py --gz-out\"\n#endif\n"
+                   % (cond, 1 if guard_on(g, defines, esp) else 0, cond.replace(b'"', b"'")))
+    out.append(b"\n#define PD_INDEX_GZ_ETAG \"%s\"\n" % etag.encode("ascii"))
+    out.append(b"static const uint8_t PD_INDEX_GZ[%d] = {\n" % len(gz))
+    for i in range(0, len(gz), 24):
+        out.append(b"".join(b"%d," % c for c in gz[i:i + 24]) + b"\n")
+    out.append(b"};\n")
+    return b"".join(out)
 
 
 # ------------------------------------------------------------------ cli
@@ -612,7 +673,38 @@ def main(argv=None):
                     help="write nothing; exit 1 if the output file would differ")
     ap.add_argument("--web", default=DEFAULT_WEB, help="source directory (default: web/)")
     ap.add_argument("--out", default=DEFAULT_OUT, help="header to read the preserved regions from and write")
+    ap.add_argument("--gz-out", metavar="FILE",
+                    help="build step: write the gzip page header for one build to FILE instead")
+    ap.add_argument("--define", action="append", default=[], metavar="NAME[=VALUE]",
+                    help="with --gz-out: a macro the build defines (repeatable; VALUE defaults to 1)")
+    ap.add_argument("--defines", default="", metavar="LIST",
+                    help="with --gz-out: a ;-separated NAME[=VALUE] list (a target's COMPILE_DEFINITIONS)")
+    ap.add_argument("--esp", action="store_true", help="with --gz-out: a device (ESP_PLATFORM) build")
     args = ap.parse_args(argv)
+
+    if args.gz_out:
+        defines = {}
+        for d in args.define + [x for x in args.defines.split(";") if x.strip()]:
+            name, _, value = d.partition("=")
+            try:
+                defines[name.strip()] = int(value, 0) if value.strip() else 1
+            except ValueError:
+                defines[name.strip()] = 1      # a non-numeric value: only defined() matters for it
+        for name, value in HEADER_DEFAULTS.items():
+            defines.setdefault(name, value)
+        try:
+            new = generate_gz(args.web, defines, args.esp)
+            old = None
+            if os.path.isfile(args.gz_out):
+                with open(args.gz_out, "rb") as f:
+                    old = f.read()
+            if old != new:                      # leave the mtime alone when nothing changed
+                with open(args.gz_out, "wb") as f:
+                    f.write(new)
+        except (GenError, OSError, ValueError) as e:
+            sys.stderr.write("gen_index_html: %s\n" % e)
+            return 2
+        return 0
 
     try:
         with open(args.out, "rb") as f:
