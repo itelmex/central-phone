@@ -703,12 +703,12 @@ jobs:
       - name: No bench probe in the image (#384)
         run: python3 tools/ci/check_no_bench_probe.py build
 
-      - name: Upload ESP32-S3 Ethernet Firmware Bundle
-        if: matrix.target-chip == 'esp32s3' && matrix.sip-transport == 'eth'
+      - name: Upload ESP32-S3 Firmware Bundle
+        if: matrix.target-chip == 'esp32s3' && (matrix.sip-transport == 'eth' || matrix.sip-transport == 'wifi')
         uses: actions/upload-artifact@v4
         with:
           if-no-files-found: error
-          name: firmware-esp32s3-eth
+          name: firmware-esp32s3-${{ matrix.sip-transport }}
           path: |
             build/SipServer.bin
             build/bootloader/bootloader.bin
