@@ -11,9 +11,19 @@ color-scheme:light;
 --border:#d9dee5;
 --text:#1d2430;
 --muted:#5d6878;
---accent:#1f6feb;
+--accent:#3557d4;
+/* phone-central: tonal palette (Material-style colour + container pairs). Each strong tone holds 4.5:1
+   on its own container and on the surface, in this theme and in the dark one below. */
+--c-blue:#1c57c9;--c-blue-s:#dde7ff;
+--c-teal:#00695c;--c-teal-s:#d3f1eb;
+--c-purple:#6f3bb5;--c-purple-s:#eee3fb;
+--c-green:#2b6e2f;--c-green-s:#dbf1dc;
+--c-orange:#a94700;--c-orange-s:#ffe5d0;
+--c-pink:#ad1457;--c-pink-s:#fde0ec;
+--amber:#f2b705;--amber-fg:#2b1f00;--amber-s:#fff0bf;--amber-t:#7a5000;
+--red:#d32f2f;--red-fg:#ffffff;
 --accent-fg:#ffffff;
---accent-soft:#e3edfd;
+--accent-soft:#e2e8ff;
 --ok:#1a7f37;
 --warn:#b35900;
 --warn-soft:#fff1de;
@@ -38,9 +48,17 @@ color-scheme:dark;
 --border:#2c3643;
 --text:#e6ebf1;
 --muted:#9aa6b4;
---accent:#4c94ff;
---accent-fg:#0b1220;
---accent-soft:#16294a;
+--accent:#8fa8ff;
+--c-blue:#a8c5ff;--c-blue-s:#1b2d50;
+--c-teal:#6fd8c8;--c-teal-s:#0f3530;
+--c-purple:#d3b2ff;--c-purple-s:#2d1f46;
+--c-green:#8ad993;--c-green-s:#16381b;
+--c-orange:#ffb781;--c-orange-s:#42250e;
+--c-pink:#ffa3c8;--c-pink-s:#45172b;
+--amber:#ffc928;--amber-fg:#241a00;--amber-s:#3d2f05;--amber-t:#ffd85c;
+--red:#ff5c5c;--red-fg:#1f0000;
+--accent-fg:#0b1430;
+--accent-soft:#1f2a55;
 --ok:#3fb950;
 --warn:#e3a03a;
 --warn-soft:#3a2a12;
@@ -341,3 +359,58 @@ table.data .btn{min-height:30px;padding:4px 10px;font-size:13px}
 @media (forced-colors:active){
   [aria-pressed='true'],[aria-current]{outline:2px solid CanvasText;outline-offset:-2px}
 }
+
+/* 9. COLOUR (phone-central): tonal accents that read in both themes */
+.pagebar{border-bottom:0;box-shadow:0 1px 0 var(--border)}
+.pagebar::after{content:'';position:absolute;left:0;right:0;bottom:-3px;height:3px;background:linear-gradient(90deg,var(--c-blue),var(--c-purple),var(--c-pink),var(--c-orange),var(--amber),var(--c-teal))}
+.pagebar .pb-title{background:linear-gradient(90deg,var(--c-blue),var(--c-purple));-webkit-background-clip:text;background-clip:text;color:transparent}
+/* alarms: amber always, filled amber with warnings, filled red when critical */
+.alarm-btn{background:var(--amber-s);border-color:var(--amber);color:var(--amber-t);font-weight:600}
+.alarm-btn:hover{background:var(--amber-s);filter:brightness(.97)}
+.alarm-btn .badge{background:var(--amber);color:var(--amber-fg)}
+.alarm-btn.warn{background:var(--amber);border-color:var(--amber);color:var(--amber-fg)}
+.alarm-btn.warn:hover{background:var(--amber)}
+.alarm-btn.warn .badge{background:var(--amber-fg);color:var(--amber)}
+.alarm-btn.crit{background:var(--red);border-color:var(--red);color:var(--red-fg)}
+.alarm-btn.crit:hover{background:var(--red)}
+.alarm-btn.crit .badge{background:var(--red-fg);color:var(--red)}
+/* language and theme: tonal pill buttons with an icon */
+#lang-btn,#theme-btn{border-radius:999px;border-color:transparent}
+#lang-btn{gap:6px;padding:6px 12px;background:var(--c-teal-s);color:var(--c-teal)}
+#lang-btn::before{content:'';flex:none;width:12px;height:12px;border:2px solid currentColor;border-radius:50%;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat,radial-gradient(ellipse 40% 60% at center,transparent 62%,currentColor 66% 84%,transparent 88%)}
+#theme-btn{background:var(--c-purple-s);color:var(--c-purple)}
+#lang-btn:hover,#theme-btn:hover{filter:brightness(.96)}
+#auth-btn{border-radius:999px}
+/* status strip: one tonal colour per reading */
+.status-strip>span{border-color:transparent}
+.status-strip>span:nth-child(1){background:var(--c-blue-s);color:var(--c-blue)}
+.status-strip>span:nth-child(2){background:var(--c-teal-s);color:var(--c-teal)}
+.status-strip>span:nth-child(3){background:var(--c-purple-s);color:var(--c-purple)}
+.status-strip>span:nth-child(4){background:var(--c-green-s);color:var(--c-green)}
+.status-strip>span:nth-child(5){background:var(--c-orange-s);color:var(--c-orange)}
+.status-strip>span .well,.status-strip>span .tz{color:inherit}
+.status-strip .tz{opacity:.8}
+/* nav: each group has its colour */
+.ng:nth-of-type(1){--g:var(--c-blue);--gs:var(--c-blue-s)}
+.ng:nth-of-type(2){--g:var(--c-green);--gs:var(--c-green-s)}
+.ng:nth-of-type(3){--g:var(--c-orange);--gs:var(--c-orange-s)}
+.ng:nth-of-type(4){--g:var(--c-purple);--gs:var(--c-purple-s)}
+.ng:nth-of-type(5){--g:var(--c-teal);--gs:var(--c-teal-s)}
+.ng .ng-t{color:var(--g,var(--muted))}
+.ng .nav a[aria-current]{background:var(--gs,var(--accent-soft));color:var(--g,var(--accent))}
+.nav a[aria-current]{box-shadow:inset 3px 0 0 currentColor}
+/* headings, tiles, stats and cards pick up the palette */
+h2{display:flex;align-items:center;gap:10px}
+h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;background:linear-gradient(var(--c-blue),var(--c-purple))}
+.tile,.stat{border-top:3px solid var(--k,var(--c-blue))}
+.tile:nth-child(6n+2),.stat:nth-child(6n+2){--k:var(--c-teal)}
+.tile:nth-child(6n+3),.stat:nth-child(6n+3){--k:var(--c-purple)}
+.tile:nth-child(6n+4),.stat:nth-child(6n+4){--k:var(--c-green)}
+.tile:nth-child(6n+5),.stat:nth-child(6n+5){--k:var(--c-orange)}
+.tile:nth-child(6n+6),.stat:nth-child(6n+6){--k:var(--c-pink)}
+.tile.p1{--k:var(--red)}
+.tile.p2{--k:var(--amber)}
+.stat .v{color:var(--k,var(--text))}
+.card{border-top:3px solid var(--accent)}
+.st.live{background:var(--c-blue-s);color:var(--c-blue)}
+.st.ok,.st.good{background:var(--c-green-s);color:var(--c-green)}

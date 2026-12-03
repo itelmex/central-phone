@@ -52,8 +52,8 @@ R"html0(<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pocket-dial</title>
 <style>
-:root{color-scheme:light;--bg:#f4f6f9;--surface:#ffffff;--surface2:#eef1f5;--border:#d9dee5;--text:#1d2430;--muted:#5d6878;--accent:#1f6feb;--accent-fg:#ffffff;--accent-soft:#e3edfd;--ok:#1a7f37;--warn:#b35900;--warn-soft:#fff1de;--err:#cf222e;--err-soft:#ffe8e8;--live:#0a84c6;--well:#f7f9fb;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--r:10px;--r-s:6px;--row:36px;--f-ui:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--f-mono:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;--chassis:var(--bg);--panel:var(--surface);--grid:var(--border);--dim:var(--muted);--p1:var(--err);--p2:var(--warn)}
-html[data-theme=dark]{color-scheme:dark;--bg:#0f141a;--surface:#171d25;--surface2:#1e2630;--border:#2c3643;--text:#e6ebf1;--muted:#9aa6b4;--accent:#4c94ff;--accent-fg:#0b1220;--accent-soft:#16294a;--ok:#3fb950;--warn:#e3a03a;--warn-soft:#3a2a12;--err:#ff6b6b;--err-soft:#3d1a1d;--live:#38bdf8;--well:#121820;--shadow:none}
+:root{color-scheme:light;--bg:#f4f6f9;--surface:#ffffff;--surface2:#eef1f5;--border:#d9dee5;--text:#1d2430;--muted:#5d6878;--accent:#3557d4;--c-blue:#1c57c9;--c-blue-s:#dde7ff;--c-teal:#00695c;--c-teal-s:#d3f1eb;--c-purple:#6f3bb5;--c-purple-s:#eee3fb;--c-green:#2b6e2f;--c-green-s:#dbf1dc;--c-orange:#a94700;--c-orange-s:#ffe5d0;--c-pink:#ad1457;--c-pink-s:#fde0ec;--amber:#f2b705;--amber-fg:#2b1f00;--amber-s:#fff0bf;--amber-t:#7a5000;--red:#d32f2f;--red-fg:#ffffff;--accent-fg:#ffffff;--accent-soft:#e2e8ff;--ok:#1a7f37;--warn:#b35900;--warn-soft:#fff1de;--err:#cf222e;--err-soft:#ffe8e8;--live:#0a84c6;--well:#f7f9fb;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--r:10px;--r-s:6px;--row:36px;--f-ui:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--f-mono:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;--chassis:var(--bg);--panel:var(--surface);--grid:var(--border);--dim:var(--muted);--p1:var(--err);--p2:var(--warn)}
+html[data-theme=dark]{color-scheme:dark;--bg:#0f141a;--surface:#171d25;--surface2:#1e2630;--border:#2c3643;--text:#e6ebf1;--muted:#9aa6b4;--accent:#8fa8ff;--c-blue:#a8c5ff;--c-blue-s:#1b2d50;--c-teal:#6fd8c8;--c-teal-s:#0f3530;--c-purple:#d3b2ff;--c-purple-s:#2d1f46;--c-green:#8ad993;--c-green-s:#16381b;--c-orange:#ffb781;--c-orange-s:#42250e;--c-pink:#ffa3c8;--c-pink-s:#45172b;--amber:#ffc928;--amber-fg:#241a00;--amber-s:#3d2f05;--amber-t:#ffd85c;--red:#ff5c5c;--red-fg:#1f0000;--accent-fg:#0b1430;--accent-soft:#1f2a55;--ok:#3fb950;--warn:#e3a03a;--warn-soft:#3a2a12;--err:#ff6b6b;--err-soft:#3d1a1d;--live:#38bdf8;--well:#121820;--shadow:none}
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
@@ -244,7 +244,10 @@ table.data .btn{min-height:30px;padding:4px 10px;font-size:13px}
 .tile .st{align-self:flex-start;text-transform:none;letter-spacing:0}
 .tile.p1{border-color:var(--err)}
 .tile.p2{border-color:var(--warn)}
-.stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+)html0";
+
+static const char PD_HTML_1[] =
+R"html1(.stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
 .stat .k{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .stat .v{text-align:left;font-size:18px;font-weight:600;overflow-wrap:anywhere}
 .rail-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:0 0 12px}
@@ -252,10 +255,7 @@ table.data .btn{min-height:30px;padding:4px 10px;font-size:13px}
 #sparkline{fill:none;stroke:var(--accent);stroke-width:1.5}
 #sparkline.live{stroke:var(--live)}
 .bay-face{position:relative}
-)html0";
-
-static const char PD_HTML_1[] =
-R"html1(.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
+.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
 #board-wrap{position:relative}
 .sigpath{display:grid;grid-template-columns:minmax(0,1fr) 3px minmax(0,1fr) 3px minmax(0,1fr);gap:8px;align-items:stretch}
 .pane{min-width:0;padding:12px 14px;background:var(--surface2);border-radius:var(--r-s)}
@@ -325,6 +325,54 @@ R"html1(.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--
 #view-setup .form{margin-top:12px}
 @media (forced-colors:active){[aria-pressed='true'],[aria-current]{outline:2px solid CanvasText;outline-offset:-2px}
 }
+.pagebar{border-bottom:0;box-shadow:0 1px 0 var(--border)}
+.pagebar::after{content:'';position:absolute;left:0;right:0;bottom:-3px;height:3px;background:linear-gradient(90deg,var(--c-blue),var(--c-purple),var(--c-pink),var(--c-orange),var(--amber),var(--c-teal))}
+.pagebar .pb-title{background:linear-gradient(90deg,var(--c-blue),var(--c-purple));-webkit-background-clip:text;background-clip:text;color:transparent}
+.alarm-btn{background:var(--amber-s);border-color:var(--amber);color:var(--amber-t);font-weight:600}
+.alarm-btn:hover{background:var(--amber-s);filter:brightness(.97)}
+.alarm-btn .badge{background:var(--amber);color:var(--amber-fg)}
+.alarm-btn.warn{background:var(--amber);border-color:var(--amber);color:var(--amber-fg)}
+.alarm-btn.warn:hover{background:var(--amber)}
+.alarm-btn.warn .badge{background:var(--amber-fg);color:var(--amber)}
+.alarm-btn.crit{background:var(--red);border-color:var(--red);color:var(--red-fg)}
+.alarm-btn.crit:hover{background:var(--red)}
+.alarm-btn.crit .badge{background:var(--red-fg);color:var(--red)}
+#lang-btn,#theme-btn{border-radius:999px;border-color:transparent}
+#lang-btn{gap:6px;padding:6px 12px;background:var(--c-teal-s);color:var(--c-teal)}
+#lang-btn::before{content:'';flex:none;width:12px;height:12px;border:2px solid currentColor;border-radius:50%;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat,radial-gradient(ellipse 40% 60% at center,transparent 62%,currentColor 66% 84%,transparent 88%)}
+#theme-btn{background:var(--c-purple-s);color:var(--c-purple)}
+#lang-btn:hover,#theme-btn:hover{filter:brightness(.96)}
+#auth-btn{border-radius:999px}
+.status-strip>span{border-color:transparent}
+.status-strip>span:nth-child(1){background:var(--c-blue-s);color:var(--c-blue)}
+.status-strip>span:nth-child(2){background:var(--c-teal-s);color:var(--c-teal)}
+.status-strip>span:nth-child(3){background:var(--c-purple-s);color:var(--c-purple)}
+.status-strip>span:nth-child(4){background:var(--c-green-s);color:var(--c-green)}
+.status-strip>span:nth-child(5){background:var(--c-orange-s);color:var(--c-orange)}
+.status-strip>span .well,.status-strip>span .tz{color:inherit}
+.status-strip .tz{opacity:.8}
+.ng:nth-of-type(1){--g:var(--c-blue);--gs:var(--c-blue-s)}
+.ng:nth-of-type(2){--g:var(--c-green);--gs:var(--c-green-s)}
+.ng:nth-of-type(3){--g:var(--c-orange);--gs:var(--c-orange-s)}
+.ng:nth-of-type(4){--g:var(--c-purple);--gs:var(--c-purple-s)}
+.ng:nth-of-type(5){--g:var(--c-teal);--gs:var(--c-teal-s)}
+.ng .ng-t{color:var(--g,var(--muted))}
+.ng .nav a[aria-current]{background:var(--gs,var(--accent-soft));color:var(--g,var(--accent))}
+.nav a[aria-current]{box-shadow:inset 3px 0 0 currentColor}
+h2{display:flex;align-items:center;gap:10px}
+h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;background:linear-gradient(var(--c-blue),var(--c-purple))}
+.tile,.stat{border-top:3px solid var(--k,var(--c-blue))}
+.tile:nth-child(6n+2),.stat:nth-child(6n+2){--k:var(--c-teal)}
+.tile:nth-child(6n+3),.stat:nth-child(6n+3){--k:var(--c-purple)}
+.tile:nth-child(6n+4),.stat:nth-child(6n+4){--k:var(--c-green)}
+.tile:nth-child(6n+5),.stat:nth-child(6n+5){--k:var(--c-orange)}
+.tile:nth-child(6n+6),.stat:nth-child(6n+6){--k:var(--c-pink)}
+.tile.p1{--k:var(--red)}
+.tile.p2{--k:var(--amber)}
+.stat .v{color:var(--k,var(--text))}
+.card{border-top:3px solid var(--accent)}
+.st.live{background:var(--c-blue-s);color:var(--c-blue)}
+.st.ok,.st.good{background:var(--c-green-s);color:var(--c-green)}
 </style>
 </head>
 <body>
@@ -336,7 +384,6 @@ R"html1(.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--
 <span class="fill"></span>
 <span class="st" id="conn" role="status"><span class="g" id="conn-g" aria-hidden="true">&middot;</span><span id="conn-txt">connecting</span></span>
 <span class="build" id="sess">SESSION: LOGGED OUT</span>
-<span class="tag" id="role" hidden></span>
 <button type="button" class="btn alarm-btn" id="alarm-btn" aria-haspopup="dialog" aria-controls="alarm-dlg"><span class="bell" aria-hidden="true">&#9888;</span><span>Alarms</span><span class="badge" id="alarm-count" hidden>0</span></button>
 <button type="button" class="btn btn-icon" id="lang-btn" title="Language / Idioma" aria-label="Language / Idioma">ES</button>
 <button type="button" class="btn btn-icon" id="theme-btn" title="Light / dark" aria-label="Light / dark">&#9681;</button>
@@ -421,7 +468,10 @@ R"html1(.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--
 <div><span class="unit" style="margin:0">rx</span></div>
 <div><span class="well" id="ov-bus-rx">—</span><span class="unit">pkts</span></div>
 <div><span class="unit" style="margin:0">drop</span></div>
-<div><span class="well" id="ov-bus-drop">—</span><span class="unit">pkts</span></div>
+)html1";
+
+static const char PD_HTML_2[] =
+R"html2(<div><span class="well" id="ov-bus-drop">—</span><span class="unit">pkts</span></div>
 </div>
 <div class="bus-w" id="bus-a" aria-hidden="true"></div>
 <div class="pane">
@@ -497,10 +547,7 @@ phones, another phone can register on the same extension.
 <div class="tabs" role="group" aria-label="Extensions and devices"><button type="button" data-sec="extensions">Extensions</button><button type="button" data-sec="devices">Devices</button></div>
 <h2>Devices</h2>
 <p class="hint">Registration, SIP PnP and zero-touch for phones on this board. State is read when you open this section; use Refresh to read it again.</p>
-)html1";
-
-static const char PD_HTML_2[] =
-R"html2(<h3 class="sect-t">Registration</h3>
+<h3 class="sect-t">Registration</h3>
 <dl class="kv">
 <div class="kvrow"><div><dt>Current mode</dt><dd id="reg-mode-cur">—</dd></div></div>
 </dl>
@@ -1628,9 +1675,10 @@ function isLive(){
 return LIVE_SECS.indexOf(nav.current)>=0;
 }
 function setOnline(ok){
-$("conn").className="st "+(ok?"":"p2");
-$("conn-g").textContent=ok?"·":"▲";
-$("conn-txt").textContent=ok?"online":"offline";
+$("conn").hidden=ok;
+$("conn").className="st p2";
+$("conn-g").textContent="▲";
+$("conn-txt").textContent="offline";
 }
 var railClock={up:0,upAt:0,epoch:0,epochAt:0,tz:""};
 function railTick(){
@@ -1804,8 +1852,7 @@ setupBanner(adminState.needsSetup?"Set the admin login first. Phones cannot regi
 function renderAdminBar(){
 var a=adminState;
 $("auth-btn").textContent=a.loggedIn?"Log out":"Log in";
-$("role").hidden=!(a.loggedIn&&a.role);
-$("role").textContent=a.role||"";
+$("sess").title=a.loggedIn&&a.role?a.role:"";
 $("sess").textContent=a.loggedIn?(a.remain>0?"SESSION: "+fmtClock(a.remain):"SESSION: ACTIVE"):(a.expired?"SESSION: EXPIRED":"SESSION: LOGGED OUT");
 }
 function adminChanged(){
@@ -1818,12 +1865,12 @@ if(key===lastAdminKey)return;
 lastAdminKey=key;
 sig.admin.set({loggedIn:a.loggedIn,needsSetup:a.needsSetup,role:a.role,ownerProvisioned:a.ownerProvisioned});
 poll.sync();
+if(!a.loggedIn)stopTrace();
+fetchStatus();
 )html19";
 
 static const char PD_HTML_20[] =
-R"html20(if(!a.loggedIn)stopTrace();
-fetchStatus();
-fetchCdr();
+R"html20(fetchCdr();
 }
 function handleAuthExpired(){
 if(!adminState.loggedIn)return;
@@ -2756,6 +2803,7 @@ R"html23("Routing failed to start: ": "El ruteo no pudo iniciar: ",
 "callers": "llamantes",
 "calls": "llamadas",
 "connecting": "conectando",
+"offline": "sin conexión",
 "converts anything else. 8 MB max; a failed upload leaves the existing clip untouched.": "convierte cualquier otra cosa. Máximo 8 MB; una subida fallida deja intacto el clip existente.",
 "datagrams": "datagramas",
 "digits, X, or a trailing *": "dígitos, X, o un * final",

@@ -369,10 +369,13 @@ function isLive(){
  return LIVE_SECS.indexOf(nav.current)>=0;
 }
 /* ---- fetchers owned by core; sections subscribe to the signals ---- */
+/* phone-central: the ticking rail clock already says the board answers, so the indicator shows only
+   while connecting and when the link is lost. */
 function setOnline(ok){
- $("conn").className="st "+(ok?"":"p2");
- $("conn-g").textContent=ok?"·":"▲";
- $("conn-txt").textContent=ok?"online":"offline";
+ $("conn").hidden=ok;
+ $("conn").className="st p2";
+ $("conn-g").textContent="▲";
+ $("conn-txt").textContent="offline";
 }
 /* phone-central: the rail clock. Uptime and the board's wall clock advance here every second from the last
    /api/status reading, so a slow poll never shows a frozen clock. "epoch" (seconds, 0 until NTP has answered)
@@ -561,8 +564,7 @@ function fetchAdminStatus(){
 function renderAdminBar(){
  var a=adminState;
  $("auth-btn").textContent=a.loggedIn?"Log out":"Log in";
- $("role").hidden=!(a.loggedIn&&a.role);
- $("role").textContent=a.role||"";
+ $("sess").title=a.loggedIn&&a.role?a.role:"";
  $("sess").textContent=a.loggedIn?(a.remain>0?"SESSION: "+fmtClock(a.remain):"SESSION: ACTIVE"):(a.expired?"SESSION: EXPIRED":"SESSION: LOGGED OUT");
 }
 function adminChanged(){
