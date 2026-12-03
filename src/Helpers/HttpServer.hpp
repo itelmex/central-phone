@@ -294,7 +294,6 @@ private:
 		std::string_view cookie;    // value of the Cookie: header, if present
 		std::string_view csrf;      // value of the X-CSRF: header, if present
 		std::string_view userAgent; // value of the User-Agent: header, if present (Issue #234)
-		std::string_view ifNoneMatch; // value of the If-None-Match: header, if present (page ETag)
 		// Peer address, filled from getpeername() in handleClient(). Used only as
 		// the brute-force accounting key for /api/admin/login, never for authz:
 		// a source address is trivially spoofable on the shared link (see
@@ -393,7 +392,9 @@ private:
 	                   size_t count, const std::string& token);
 	void sendRedirect(int sock, const std::string& location);
 	// Takes the request so the rendered page can carry this session's CSRF token.
-	void sendHtml(int sock, const HttpRequest& req);
+	// `raw` is the request as read: the page alone reads If-None-Match, from there, so
+	// HttpRequest (on handleClient's frame, the http_conn worst chain) does not grow.
+	void sendHtml(int sock, const HttpRequest& req, std::string_view raw);
 	// `authenticated` controls DISCLOSURE, not access: the endpoint always answers
 	// (the dashboard needs it to render the login form) but withholds the
 	// extension roster from an unauthenticated caller (#207).

@@ -658,7 +658,14 @@ def generate_gz(web, defines, esp):
         out.append(b"#if (%s) != %d\n#error \"index_html_gz.h: guard (%s) differs from the defines it was made "
                    b"with; fix the defines passed to gen_index_html.py --gz-out\"\n#endif\n"
                    % (cond, 1 if guard_on(g, defines, esp) else 0, cond.replace(b'"', b"'")))
-    out.append(b"\n#define PD_INDEX_GZ_ETAG \"%s\"\n" % etag.encode("ascii"))
+    e = etag.encode("ascii")
+    out.append(b"\n#define PD_INDEX_GZ_ETAG \"%s\"\n" % e)
+    # whole header texts as arrays, so HttpServer.cpp never pastes the macro into a literal
+    # (cppcheck, which runs without the build directory, cannot resolve one)
+    out.append(b"static constexpr char PD_INDEX_GZ_ETAG_QUOTED[] = \"\\\"%s\\\"\";\n" % e)
+    out.append(b"static constexpr char PD_INDEX_GZ_ETAG_HEADER[] = \"ETag: \\\"%s\\\"\";\n" % e)
+    out.append(b"static constexpr char PD_INDEX_GZ_HEADERS[] = "
+               b"\"Content-Encoding: gzip\\r\\nVary: Accept-Encoding\\r\\nETag: \\\"%s\\\"\";\n" % e)
     out.append(b"static const uint8_t PD_INDEX_GZ[%d] = {\n" % len(gz))
     for i in range(0, len(gz), 24):
         out.append(b"".join(b"%d," % c for c in gz[i:i + 24]) + b"\n")

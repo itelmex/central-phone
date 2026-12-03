@@ -36,14 +36,7 @@
 #include "PsramAllocator.hpp"  // Issue #466: psram::internalFallbacks() on /api/status
 #include "BootTaskSlots.hpp"   // #1126: telSweepWorker + bootSlotFailures
 #include "index_html.h"
-#if defined(__CPPCHECK__)
-// cppcheck runs on the sources alone, without the build directory the page is generated
-// into; a stand-in keeps the macro known. Every real build includes the generated header.
-#define PD_INDEX_GZ_ETAG "0000000000000000"
-static const uint8_t PD_INDEX_GZ[1] = {0};
-#else
 #include "index_html_gz.h"   // generated at build time (cmake/IndexHtmlGz.cmake)
-#endif
 #include "IPHelper.hpp"
 #include "UrlEncode.hpp"
 #include "Syslog.hpp"        // single source of truth for urlDecode (see below)
@@ -1174,7 +1167,7 @@ void HttpServer::handleClient(int clientSock, char* readBuf, char* routeOut)
 	// Route
 	if (req.method == "GET" && (req.path == "/" || req.path == "/index.html"))
 	{
-		sendHtml(clientSock, req);
+		sendHtml(clientSock, req, raw);
 	}
 	else if (req.method == "GET" && isProvisioningConfigPath(req.path))
 	{
@@ -1884,7 +1877,6 @@ HttpServer::HttpRequest HttpServer::parseRequest(std::string_view raw)
 				else if (iequals(hName, "cookie")) slot = &req.cookie;
 				else if (iequals(hName, "x-csrf")) slot = &req.csrf;
 				else if (iequals(hName, "user-agent")) slot = &req.userAgent;
-				else if (iequals(hName, "if-none-match")) slot = &req.ifNoneMatch;
 				if (slot != nullptr) {
 					std::string_view hVal = line.substr(colon + 1);
 					while (!hVal.empty() && isSpace(hVal.front())) hVal.remove_prefix(1);
@@ -2178,8 +2170,42 @@ void HttpServer::sendStaticHtml(int sock, const char* const* parts, const size_t
 	}
 }
 
+// The value of header `name` in the head of request `raw`, or "" (case-insensitive name).
+static std::string_view pdHeaderValue(std::string_view raw, std::string_view name)
+{
+	const size_t headEnd = raw.find("\r\n\r\n");
+	const std::string_view head = raw.substr(0, headEnd);
+	for (size_t pos = head.find("\r\n"); pos != std::string_view::npos;)
+	{
+		pos += 2;
+		const size_t end = head.find("\r\n", pos);
+		const std::string_view line = head.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
+		const size_t colon = line.find(':');
+		if (colon != std::string_view::npos)
+		{
+			std::string_view n = line.substr(0, colon);
+			while (!n.empty() && (n.back() == ' ' || n.back() == '\t')) n.remove_suffix(1);
+			bool same = n.size() == name.size();
+			for (size_t i = 0; same && i < n.size(); ++i)
+			{
+				const char a = (n[i] >= 'A' && n[i] <= 'Z') ? static_cast<char>(n[i] + 32) : n[i];
+				same = a == name[i];
+			}
+			if (same)
+			{
+				std::string_view v = line.substr(colon + 1);
+				while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+				while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.remove_suffix(1);
+				return v;
+			}
+		}
+		pos = end;
+	}
+	return {};
+}
+
 PD_ROUTE_NOINLINE
-void HttpServer::sendHtml(int sock, const HttpRequest& req)
+void HttpServer::sendHtml(int sock, const HttpRequest& req, std::string_view raw)
 {
 	// phone-central: the dashboard is one gzip blob made at build time from the
 	// same parts index_html.h holds, for this build's guards (index_html_gz.h,
@@ -2191,24 +2217,22 @@ void HttpServer::sendHtml(int sock, const HttpRequest& req)
 	// CSRF token (the page reads it from /api/admin/status and the login reply),
 	// so it is cacheable. The ETag is the blob's hash; a browser that already
 	// holds this build's page gets a bodiless 304.
-	static constexpr char kEtagHeader[] = "ETag: \"" PD_INDEX_GZ_ETAG "\"";
-	static constexpr std::string_view kEtag("\"" PD_INDEX_GZ_ETAG "\"");
-	if (!req.ifNoneMatch.empty() &&
-	    (req.ifNoneMatch == "*" || req.ifNoneMatch.find(kEtag) != std::string_view::npos))
+	(void)req;
+	const std::string_view kEtag(PD_INDEX_GZ_ETAG_QUOTED, sizeof(PD_INDEX_GZ_ETAG_QUOTED) - 1);
+	const std::string_view ifNoneMatch = pdHeaderValue(raw, "if-none-match");
+	if (!ifNoneMatch.empty() && (ifNoneMatch == "*" || ifNoneMatch.find(kEtag) != std::string_view::npos))
 	{
 		HeadNumbers nums;
 		SendPiece v[kHeadPieces];
 		const size_t n = headPieces(v, nums, 304, "Not Modified", "text/html; charset=utf-8", 0,
-		                            std::string_view(kEtagHeader, sizeof(kEtagHeader) - 1), true);
+		                            std::string_view(PD_INDEX_GZ_ETAG_HEADER, sizeof(PD_INDEX_GZ_ETAG_HEADER) - 1), true);
 		if (n != 0) sendAllPieces(sock, v, n);
 		return;
 	}
-	static constexpr char kGzHeaders[] = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n"
-	                                     "ETag: \"" PD_INDEX_GZ_ETAG "\"";
 	HeadNumbers nums;
 	SendPiece v[kHeadPieces];
 	const size_t n = headPieces(v, nums, 200, "OK", "text/html; charset=utf-8", sizeof(PD_INDEX_GZ),
-	                            std::string_view(kGzHeaders, sizeof(kGzHeaders) - 1), true);
+	                            std::string_view(PD_INDEX_GZ_HEADERS, sizeof(PD_INDEX_GZ_HEADERS) - 1), true);
 	if (n == 0 || !sendAllPieces(sock, v, n)) return;
 	sendAllBytes(sock, reinterpret_cast<const char*>(PD_INDEX_GZ), sizeof(PD_INDEX_GZ));
 }
@@ -8321,8 +8345,13 @@ void HttpServer::servePageForTest(int sock, int page, const std::string& cookieH
 {
 	HttpRequest req;
 	req.cookie = cookieHeader;
-	req.ifNoneMatch = ifNoneMatch;
-	if (page == 0)      sendHtml(sock, req);
+	char buf[256];   // no heap: the page tests count this thread's allocations
+	const int n = ifNoneMatch.empty()
+		? std::snprintf(buf, sizeof(buf), "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+		: std::snprintf(buf, sizeof(buf), "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nIf-None-Match: %.*s\r\n\r\n",
+		                static_cast<int>(ifNoneMatch.size()), ifNoneMatch.data());
+	const std::string_view raw(buf, n > 0 && static_cast<size_t>(n) < sizeof(buf) ? static_cast<size_t>(n) : 0);
+	if (page == 0)      sendHtml(sock, req, raw);
 	else if (page == 8) sendEmailSetupHtml(sock, req);
 	else if (page == 9) sendTrunkSetupHtml(sock, req);
 }
