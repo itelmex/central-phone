@@ -37,6 +37,7 @@
 #include <utility>
 #include <unordered_set>
 #include "SipServer.hpp"
+#include "TimeSync.hpp"   // phone-central: the wall clock starts on every transport
 #include "HttpServer.hpp"
 #include "FirmwareInfo.hpp"
 #include "OtaUpdater.hpp"
@@ -426,6 +427,7 @@ static bool wifi_init_sta(const char* ssid, const char* pass) {
             esp_ip4addr_ntoa(&ip_info.ip, ip_str, sizeof(ip_str));
             g_localIp = ip_str;
             ESP_LOGI(TAG, "Connected successfully! Local IP is: %s", g_localIp.c_str());
+            timesync::start();   // phone-central: the wall clock, as on Ethernet
             return true;
         }
         retries++;

@@ -18,6 +18,7 @@
 #include "esp_netif.h"
 
 #include "SipServer.hpp"
+#include "TimeSync.hpp"   // phone-central: the wall clock starts on every transport
 #include "HttpServer.hpp"
 #include "FirmwareInfo.hpp"
 #include "OtaUpdater.hpp"
@@ -100,6 +101,9 @@ static void wifi_event_handler(void* arg, esp_event_base_t event_base,
         esp_ip4addr_ntoa(&event->ip_info.ip, buf, sizeof(buf));
         s_sta_ip = buf;
         ESP_LOGI(TAG, "STA got IP: %s", buf);
+        // phone-central: start the wall clock here too (the eth build already did).
+        // Non-blocking and idempotent, so a reconnect re-entering this costs nothing.
+        timesync::start();
         if (s_sta_event_group) {
             xEventGroupSetBits(s_sta_event_group, STA_GOT_IP_BIT);
         }

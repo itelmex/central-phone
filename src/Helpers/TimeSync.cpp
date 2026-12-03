@@ -71,7 +71,11 @@ void start()
 	cfg.server_from_dhcp          = true;
 	cfg.renew_servers_after_new_IP = true;
 	cfg.index_of_first_server      = 1;   // DHCP takes slot 0, NIST keeps slot 1
+#if defined(POCKETDIAL_HAS_WIFI)
+	cfg.ip_event_to_renew          = IP_EVENT_STA_GOT_IP;
+#else
 	cfg.ip_event_to_renew          = IP_EVENT_ETH_GOT_IP;
+#endif
 #endif
 
 	const esp_err_t err = esp_netif_sntp_init(&cfg);
