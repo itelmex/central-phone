@@ -24,7 +24,9 @@
   <span class="st" id="conn" role="status"><span class="g" id="conn-g" aria-hidden="true">&middot;</span><span id="conn-txt">connecting</span></span>
   <span class="build" id="sess">SESSION: LOGGED OUT</span>
   <span class="tag" id="role" hidden></span>
-  <button type="button" class="btn" id="auth-btn">Log in</button>
+  <button type="button" class="btn btn-icon" id="lang-btn" title="Language / Idioma" aria-label="Language / Idioma">ES</button>
+  <button type="button" class="btn btn-icon" id="theme-btn" title="Light / dark" aria-label="Light / dark">&#9681;</button>
+  <button type="button" class="btn btn-primary" id="auth-btn">Log in</button>
 </header>
 
 <div class="e911" id="setup-banner" role="alert" style="display:none"></div>
@@ -39,18 +41,28 @@
 </div>
 
 <div class="app" id="app">
-  <nav class="nav" id="nav" aria-label="Sections">
+  <!-- Five groups. Group titles are <p>, not <li>: core prunes every #nav li whose section is absent. -->
+  <nav id="nav" aria-label="Sections">
     <ul class="nav">
       <li><a href="#overview" data-sec="overview"><span>Overview</span></a></li>
+    </ul>
+    <div class="ng"><p class="ng-t">Phones</p><ul class="nav">
       <li><a href="#extensions" data-sec="extensions"><span>Extensions</span></a></li>
-      <li><a href="#trunks-numbers" data-sec="trunks-numbers"><span>Trunks &amp; numbers</span></a></li>
+      <li><a href="#devices" data-sec="devices"><span>Devices</span></a></li>
+    </ul></div>
+    <div class="ng"><p class="ng-t">Calls</p><ul class="nav">
       <li><a href="#routing" data-sec="routing"><span>Routing</span></a></li>
       <li><a href="#call-handling" data-sec="call-handling"><span>Call handling</span></a></li>
       <li><a href="#audio" data-sec="audio"><span>Audio</span></a></li>
+    </ul></div>
+    <div class="ng"><p class="ng-t">Outside lines</p><ul class="nav">
+      <li><a href="#trunks-numbers" data-sec="trunks-numbers"><span>Trunks &amp; numbers</span></a></li>
+    </ul></div>
+    <div class="ng"><p class="ng-t">System</p><ul class="nav">
       <li><a href="#security" data-sec="security"><span>Security</span></a></li>
       <li><a href="#maintenance" data-sec="maintenance"><span>Maintenance</span></a></li>
       <li><a href="#console" data-sec="console"><span>Live console</span></a></li>
-    </ul>
+    </ul></div>
   </nav>
 
   <main id="main" tabindex="-1">
@@ -182,6 +194,8 @@
 </dialog>
 
 <script src="app/00-core.js"></script>
+<script src="app/01-lang-es.js"></script>
+<script src="app/02-i18n.js"></script>
 <script src="app/10-overview.js"></script>
 <script src="app/20-extensions.js"></script>
 <script src="app/30-devices.js"></script>

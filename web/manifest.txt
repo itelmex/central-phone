@@ -15,6 +15,8 @@ index.html
 app.css
 
 app/00-core.js
+app/01-lang-es.js
+app/02-i18n.js
 @only POCKETDIAL_PROFILE_SBC
 app/05-sbc.js
 app/10-overview.js

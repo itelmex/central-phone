@@ -359,6 +359,13 @@ poll.register=(path,ms,fn,always)=>{
  poll.list.push(e);
  poll.sync();
  return e;};
+/* phone-central: which sections poll what (the timer is at the bottom of this file) */
+var LIVE_SECS=["overview","console"];
+var OTA_SECS=["overview","maintenance"];
+var pollAt={status:Date.now(),cdr:0,ota:Date.now()};
+function isLive(){
+ return LIVE_SECS.indexOf(nav.current)>=0;
+}
 /* ---- fetchers owned by core; sections subscribe to the signals ---- */
 function setOnline(ok){
  $("conn").className="st "+(ok?"":"p2");
@@ -709,6 +716,7 @@ document.addEventListener("visibilitychange",()=>{
 store.effect(()=>{
  var n=sig.nav.get();
  if(n==="audio")fetchMohStatus();
+ if(LIVE_SECS.indexOf(n)>=0&&Date.now()-pollAt.cdr>3000){pollAt.cdr=Date.now();fetchCdr();}
  if(n!=="console"&&sig.traceOn.peek())stopTrace();});
 $("alarm-ack").addEventListener("click",alarmAck);
 /* EXT / DEVICES sub-tabs (.tabs) switch sections like the nav does. */
@@ -722,10 +730,17 @@ store.effect(()=>{
 nav.show(hashSection()||"overview",false,true);
 renderAdminBar();
 fetchStatus();fetchAdminStatus();fetchOtaStatus();
-setInterval(fetchStatus,2000);
-setInterval(fetchCdr,5000);
+/* phone-central: poll for the section on screen. The live views (overview, console) read /api/status every
+   2 s and the call log every 5 s; every other section only reads its settings from the same status, so 10 s
+   is enough there and the call log is not fetched at all. OTA state is read where it is shown. One 1 s tick
+   drives all three, so a section change takes effect within a second without re-arming timers. */
+setInterval(()=>{
+ var now=Date.now();
+ if(now-pollAt.status>=(isLive()?2000:10000)-100){pollAt.status=now;fetchStatus();}
+ if(isLive()&&now-pollAt.cdr>=5000-100){pollAt.cdr=now;fetchCdr();}
+ if(OTA_SECS.indexOf(nav.current)>=0&&!otaUploading&&now-pollAt.ota>=15000-100){pollAt.ota=now;fetchOtaStatus();}
+},1000);
 setInterval(fetchAdminStatus,15000);
-setInterval(()=>{if(!otaUploading)fetchOtaStatus();},15000);
 setInterval(()=>{if(nav.current==="audio")fetchMohStatus();},3000);
 setInterval(()=>{
   if(adminState.loggedIn&&adminState.remain>0){
