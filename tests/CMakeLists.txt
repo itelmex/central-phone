@@ -877,7 +877,7 @@ add_executable(sip_parser_tests
     ../src/Helpers/TrunkConfigStore.cpp
 )
 
-# phone-central: HttpServer.cpp serves the gzip page (cmake/IndexHtmlGz.cmake).
+# central-phone: HttpServer.cpp serves the gzip page (cmake/IndexHtmlGz.cmake).
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/IndexHtmlGz.cmake)
 pocketdial_index_html_gz(sip_parser_tests)
 

@@ -60,7 +60,7 @@
 #include "lwip/sys.h"
 
 #include "SipServer.hpp"
-#include "TimeSync.hpp"   // phone-central: the wall clock starts on every transport
+#include "TimeSync.hpp"   // central-phone: the wall clock starts on every transport
 #include "HttpServer.hpp"
 #include "FirmwareInfo.hpp"
 #include "OtaUpdater.hpp"
@@ -197,7 +197,7 @@ static void ip_event_handler(void* arg, esp_event_base_t event_base,
         esp_ip4addr_ntoa(&event->ip_info.netmask, buf, sizeof(buf));
         ESP_LOGI(TAG, "Netmask: %s", buf);
 
-        timesync::start();   // phone-central: as esp_main_eth.cpp does
+        timesync::start();   // central-phone: as esp_main_eth.cpp does
 
         xEventGroupSetBits(s_eth_event_group, ETH_GOT_IP_BIT);
     }

@@ -27,7 +27,7 @@ namespace FactoryReset
 		// coredump partition at all), which is not a failed reset. erase()
 		// invalidates CoreDumpStore's own cached Info/Summary.
 		(void)CoreDumpStore::erase();
-		// phone-central: the dashboard's time zone. Not a secret, so not folded into `ok`
+		// central-phone: the dashboard's time zone. Not a secret, so not folded into `ok`
 		// either; forgotten so a reset board shows UTC like a new one.
 		(void)TimezoneConfig::clear();
 #if !(defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO))

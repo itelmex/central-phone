@@ -3,7 +3,7 @@
    updateRail, setOnline and setupBanner, and the shell (index.html) holds the alarm dialog. This file reads core signals only:
    sig.status (core fetchStatus calls renderBoard), sig.cdr, sig.ota, sig.admin, sig.nav,
    and core failCount (two status polls in a row failed). It adds the SBC-mode read, which
-   runs on login state and on visit. phone-central shows no E911 tile or notify readout. */
+   runs on login state and on visit. central-phone shows no E911 tile or notify readout. */
 
 var ovPktHistory=new Array(24).fill(0);
 var ovLastPkts=null;

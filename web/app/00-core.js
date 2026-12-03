@@ -2,7 +2,7 @@
    Requests reject with .status and .data; .cancelled means a 409 confirm was declined. Signals: read with .get() inside store.effect(fn).
    Gate controls with data-needs="login"|"owner". poll.register(path, ms, fn, "<section>") runs only while shown; true runs always. */
 /* Swapped for the session token when served. */
-/* phone-central: the page is static (served gzipped and cached), so it carries no token. The session's CSRF
+/* central-phone: the page is static (served gzipped and cached), so it carries no token. The session's CSRF
    token arrives with the login response and with every /api/admin/status read (fetchAdminStatus). */
 var PD_CSRF="";
 /* The board serves 3 connections and refuses a source that holds more than 2 (kMaxConnectionsPerSource, #529),
@@ -361,7 +361,7 @@ poll.register=(path,ms,fn,always)=>{
  poll.list.push(e);
  poll.sync();
  return e;};
-/* phone-central: which sections poll what (the timer is at the bottom of this file) */
+/* central-phone: which sections poll what (the timer is at the bottom of this file) */
 var LIVE_SECS=["overview","console"];
 var OTA_SECS=["overview","maintenance"];
 var pollAt={status:Date.now(),cdr:0,ota:Date.now()};
@@ -369,7 +369,7 @@ function isLive(){
  return LIVE_SECS.indexOf(nav.current)>=0;
 }
 /* ---- fetchers owned by core; sections subscribe to the signals ---- */
-/* phone-central: the ticking rail clock already says the board answers, so the indicator shows only
+/* central-phone: the ticking rail clock already says the board answers, so the indicator shows only
    while connecting and when the link is lost. */
 function setOnline(ok){
  $("conn").hidden=ok;
@@ -377,7 +377,7 @@ function setOnline(ok){
  $("conn-g").textContent="▲";
  $("conn-txt").textContent="offline";
 }
-/* phone-central: the rail clock. Uptime and the board's wall clock advance here every second from the last
+/* central-phone: the rail clock. Uptime and the board's wall clock advance here every second from the last
    /api/status reading, so a slow poll never shows a frozen clock. "epoch" (seconds, 0 until NTP has answered)
    and "timezone" (an IANA name such as America/Mexico_City) are read when the firmware sends them; the
    browser does the time-zone arithmetic, so the board needs no zone database. Until the board sends its
@@ -519,7 +519,7 @@ function alarmAck(){
  alarmsNow().forEach(a=>ackSet(a.id,a.p+"|"+a.sig));
  alarmRender();
 }
-/* phone-central: alarms and the setup notice sit in #alarm-dlg instead of on the page. The header
+/* central-phone: alarms and the setup notice sit in #alarm-dlg instead of on the page. The header
    button counts what is in it (unacknowledged alarms plus a shown notice) and turns red for a fault,
    amber for anything else. A MutationObserver keeps it current, so alarmRender(),
    and setupBanner() need not know the button exists. */
@@ -763,7 +763,7 @@ store.effect(()=>{
 nav.show(hashSection()||"overview",false,true);
 renderAdminBar();
 fetchStatus();fetchAdminStatus();fetchOtaStatus();
-/* phone-central: poll for the section on screen. The live views (overview, console) read /api/status every
+/* central-phone: poll for the section on screen. The live views (overview, console) read /api/status every
    2 s and the call log every 5 s; every other section only reads its settings from the same status, so 10 s
    is enough there and the call log is not fetched at all. OTA state is read where it is shown. One 1 s tick
    drives all three, so a section change takes effect within a second without re-arming timers. */

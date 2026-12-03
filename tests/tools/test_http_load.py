@@ -1101,7 +1101,7 @@ class DriftTest(unittest.TestCase):
 
     def test_the_poll_table_is_index_html_hs(self):
         html = read("src/Helpers/index_html.h")
-        # phone-central: status, cdr and ota share one 1 s tick (00-core.js); the periods here are the
+        # central-phone: status, cdr and ota share one 1 s tick (00-core.js); the periods here are the
         # live sections' (Overview), the busiest a dashboard gets
         interval = {"/api/status": "(isLive()?%d:10000)", "/api/cdr": "pollAt.cdr>=%d-100",
                     "/api/admin/status": "setInterval(fetchAdminStatus,%d)",

@@ -58,7 +58,7 @@ defaults it was not included first), so that mistake is loud, not silent.
     host is present whenever the guest is. The div's own tags stay with the host. The
     shell's <script src> list may omit guarded files; any it does list must be in manifest
     order.
-  * the SPA carries no `__PD_CSRF__` marker (phone-central): it is served as one cacheable
+  * the SPA carries no `__PD_CSRF__` marker (central-phone): it is served as one cacheable
     gzip blob, and reads the session's CSRF token from /api/admin/status and the login reply.
 
 How the shell is inlined (all relative URLs; nothing external):

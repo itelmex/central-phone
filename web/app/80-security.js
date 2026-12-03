@@ -1,5 +1,5 @@
 /* 80-security: admin login and PIN, owner login and Wi-Fi access point security.
-   (phone-central has no E911 form: the board still refuses 911/933 without an anchor route.) Log in, log out and first-time setup are core's (openLogin,
+   (central-phone has no E911 form: the board still refuses 911/933 without an anchor route.) Log in, log out and first-time setup are core's (openLogin,
    adminLogout, view-setup). Core owns httpMethod, post/put, setMsg, ui, adminState,
    fetchAdminStatus, fetchStatus and nav. This file only calls them. */
 

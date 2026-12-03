@@ -1,7 +1,7 @@
 #ifndef TIMEZONE_CONFIG_HPP
 #define TIMEZONE_CONFIG_HPP
 
-// TimezoneConfig: the time zone the dashboard shows the board's clock in (phone-central).
+// TimezoneConfig: the time zone the dashboard shows the board's clock in (central-phone).
 //
 // The firmware keeps every timestamp in UTC (TimeSync.hpp says why) and has no zone
 // database. That stays true: this store holds only an IANA zone NAME such as

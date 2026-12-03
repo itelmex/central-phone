@@ -416,7 +416,7 @@ TEST(HttpRequestViews, AdminAndOtaStatusBodiesAreByteIdenticalToTheOldSerializer
 		"\"ownerProvisioned\":" + owner + ",\"sessionRemainingSec\":0,\"csrf\":\"\"}");
 
 	// Authenticated as owner: the same shape, the remaining seconds a number, and
-	// (phone-central) the session's CSRF token, which the static page no longer carries.
+	// (central-phone) the session's CSRF token, which the static page no longer carries.
 	const std::string authed = bodyOf(b.serve(Bench::request("GET", "/api/admin/status", b.goodHeaders())));
 	const std::string head = "{\"provisioned\":true,\"needsSetup\":false,\"authenticated\":true,\"role\":\"owner\","
 		"\"ownerProvisioned\":" + owner + ",\"sessionRemainingSec\":";
@@ -429,7 +429,7 @@ TEST(HttpRequestViews, AdminAndOtaStatusBodiesAreByteIdenticalToTheOldSerializer
 		EXPECT_TRUE(authed[i] >= '0' && authed[i] <= '9') << authed;
 }
 
-// phone-central: the dashboard's time zone. Stored as a validated IANA name and
+// central-phone: the dashboard's time zone. Stored as a validated IANA name and
 // echoed by /api/status (with the board's epoch) for the browser to apply.
 TEST(HttpRequestViews, TheTimezoneRouteStoresAValidNameAndRefusesOthers)
 {

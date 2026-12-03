@@ -91,7 +91,7 @@ namespace
 		{"GET /api/telephony-config",   "GET", "/api/telephony-config", "", true},
 		{"GET /api/e911-config",        "GET", "/api/e911-config", "", true},
 		{"GET /api/sbc-mode",           "GET", "/api/sbc-mode", "", true},
-		{"GET /api/timezone",           "GET", "/api/timezone", "", true},   // phone-central
+		{"GET /api/timezone",           "GET", "/api/timezone", "", true},   // central-phone
 		{"GET /api/multicast-paging",   "GET", "/api/multicast-paging", "", true},
 		{"GET /api/did-mapping",        "GET", "/api/did-mapping", "", true},
 		{"GET /api/config/export",      "GET", "/api/config/export", "", true},

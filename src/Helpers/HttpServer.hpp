@@ -488,7 +488,7 @@ private:
 	void sendApiE911Set(int sock, const std::string& body);
 	void sendApiSbcModeGet(int sock);
 	void sendApiSbcModeSet(int sock, const std::string& body, uint8_t role);
-	// phone-central: the dashboard's time zone (TimezoneConfig). GET {"timezone":"..."};
+	// central-phone: the dashboard's time zone (TimezoneConfig). GET {"timezone":"..."};
 	// PUT form param `timezone`, an IANA name or "" to clear.
 	void sendApiTimezoneGet(int sock);
 	void sendApiTimezoneSet(int sock, const std::string& body);

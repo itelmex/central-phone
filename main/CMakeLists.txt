@@ -454,7 +454,7 @@ endif()
 # pd_ip4_input_hook; force it in so link order can never drop it.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u pd_ip4_input_hook")
 
-# phone-central: the dashboard page is served gzip-compressed (HttpServer::sendHtml), made
+# central-phone: the dashboard page is served gzip-compressed (HttpServer::sendHtml), made
 # at build time from web/ for this component's guards (cmake/IndexHtmlGz.cmake).
 include(${CMAKE_CURRENT_LIST_DIR}/../cmake/IndexHtmlGz.cmake)
 pocketdial_index_html_gz(${COMPONENT_LIB} ESP)

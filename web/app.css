@@ -1,4 +1,4 @@
-/* phone-central theme: light by default, dark by preference or by the theme button (html[data-theme]).
+/* central-phone theme: light by default, dark by preference or by the theme button (html[data-theme]).
    UTF-8, no backslashes, no double quotes (tools/gen_index_html.py). Class names are the ones the
    sections and scripts already use; only the look changes. */
 
@@ -12,7 +12,7 @@ color-scheme:light;
 --text:#1d2430;
 --muted:#5d6878;
 --accent:#3557d4;
-/* phone-central: tonal palette (Material-style colour + container pairs). Each strong tone holds 4.5:1
+/* central-phone: tonal palette (Material-style colour + container pairs). Each strong tone holds 4.5:1
    on its own container and on the surface, in this theme and in the dark one below. */
 --c-blue:#1c57c9;--c-blue-s:#dde7ff;
 --c-teal:#00695c;--c-teal-s:#d3f1eb;
@@ -362,7 +362,7 @@ table.data .btn{min-height:30px;padding:4px 10px;font-size:13px}
   [aria-pressed='true'],[aria-current]{outline:2px solid CanvasText;outline-offset:-2px}
 }
 
-/* 9. COLOUR (phone-central): tonal accents that read in both themes */
+/* 9. COLOUR (central-phone): tonal accents that read in both themes */
 .pagebar{border-bottom:0;box-shadow:0 1px 0 var(--border)}
 .pagebar::after{content:'';position:absolute;left:0;right:0;bottom:-3px;height:3px;background:linear-gradient(90deg,var(--c-blue),var(--c-purple),var(--c-pink),var(--c-orange),var(--amber),var(--c-teal))}
 .pagebar .pb-title{background:linear-gradient(90deg,var(--c-blue),var(--c-purple));-webkit-background-clip:text;background-clip:text;color:transparent}

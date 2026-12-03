@@ -1,4 +1,4 @@
-# phone-central UI redesign: the E911 dashboard UI is gone at the operator's request
+# central-phone UI redesign: the E911 dashboard UI is gone at the operator's request
 # (DashboardE911Form_test: -4; EmergencyRoute dashboard banners: -3 +1), the dashboard is a
 # static gzip page (HttpStaticPages: +3), and the time zone setting is new (HttpRequestViews: +2).
 -1

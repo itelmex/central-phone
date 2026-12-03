@@ -1,4 +1,4 @@
-# phone-central: the dashboard page, gzip-compressed at build time.
+# central-phone: the dashboard page, gzip-compressed at build time.
 #
 # pocketdial_index_html_gz(<target> [ESP])
 #   Generates index_html_gz.h for <target> (HttpServer.cpp includes it) with

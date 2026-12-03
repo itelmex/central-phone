@@ -1922,11 +1922,11 @@ static constexpr char kSecurityHeaders[] =
 	"X-Content-Type-Options: nosniff\r\n"
 	"Cache-Control: no-store\r\n"
 	"Referrer-Policy: same-origin\r\n";
-// The same headers for the dashboard page (phone-central): it carries no session data
+// The same headers for the dashboard page (central-phone): it carries no session data
 // any more (the CSRF token arrives with /api/admin/status), so the browser may keep it,
 // but must revalidate it (If-None-Match -> 304) on every load so a firmware update is
 // picked up at once.
-// phone-central: the routes added or reshaped here keep their buffers in their own
+// central-phone: the routes added or reshaped here keep their buffers in their own
 // frames, never in handleClient()'s -- that frame sits on the http_conn stack's
 // worst chain (Stack Depth Gate, #457).
 #if defined(_MSC_VER)
@@ -2207,7 +2207,7 @@ static std::string_view pdHeaderValue(std::string_view raw, std::string_view nam
 PD_ROUTE_NOINLINE
 void HttpServer::sendHtml(int sock, const HttpRequest& req, std::string_view raw)
 {
-	// phone-central: the dashboard is one gzip blob made at build time from the
+	// central-phone: the dashboard is one gzip blob made at build time from the
 	// same parts index_html.h holds, for this build's guards (index_html_gz.h,
 	// tools/gen_index_html.py --gz-out). ~70 KB instead of ~240 KB, in flash and
 	// on the wire, sent in place with no allocation. Every browser the dashboard
@@ -2677,7 +2677,7 @@ void HttpServer::sendApiStatus(int sock, bool authenticated)
 		json.s("],");
 	}
 	json.s("\"uptime\":").n(uptimeSec).s(",");
-	// phone-central: the board's wall clock for the dashboard rail. epoch is 0 until SNTP
+	// central-phone: the board's wall clock for the dashboard rail. epoch is 0 until SNTP
 	// has synced (TimeSync.hpp); timezone is the stored IANA name ("" = not set), which
 	// only the browser interprets (TimezoneConfig.hpp).
 	{
@@ -6044,7 +6044,7 @@ void HttpServer::sendApiAdminStatus(int sock, const HttpRequest& req)
 	// the number it displays beyond what isAuthed() itself already causes.
 	uint64_t sessionRemainingMs = 0;
 	AdminAuth::Role role = AdminAuth::Role::None;
-	// phone-central: the page is static and cacheable, so the session's CSRF token is
+	// central-phone: the page is static and cacheable, so the session's CSRF token is
 	// handed out here instead of being rendered into it. Same reach as before: this
 	// is a same-origin JSON read (no CORS header anywhere), which a cross-site page
 	// can no more read than it could the page.

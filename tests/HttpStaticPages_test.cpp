@@ -22,7 +22,7 @@
 //      phase -- but the page itself costs nothing. Mutation-checked: the old
 //      assemble-and-copy code fails this on the count.
 //
-// phone-central: "/" left this scheme. It carries no marker any more (the page
+// central-phone: "/" left this scheme. It carries no marker any more (the page
 // reads its token from /api/admin/status) and goes out as one gzip blob made
 // at build time (index_html_gz.h), with an ETag and a 304 for a browser that
 // holds it already. Its own tests are at the end of this file; the marker rules

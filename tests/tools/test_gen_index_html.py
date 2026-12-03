@@ -200,7 +200,7 @@ class MarkerTest(Fixture):
         self.assertEqual(sum(p.count(MARKER) for p in parts), 1)
 
     def test_the_spa_carries_no_marker(self):
-        # phone-central: the page is static and cacheable; the token comes from /api/admin/status
+        # central-phone: the page is static and cacheable; the token comes from /api/admin/status
         make_web(self.web)
         self.assertEqual(b"".join(spa_parts(self.gen()).values()).count(MARKER), 0)
         make_web(self.web, core=CORE_JS + b'var again="__PD_CSRF__";\n')

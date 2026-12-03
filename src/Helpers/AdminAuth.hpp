@@ -288,7 +288,7 @@ namespace AdminAuth
 	// read it even though the browser would happily attach the cookie.
 	std::string sessionCsrf(std::string_view token);
 
-	// The same, copied into out[0..n) with no allocation (phone-central: the dashboard
+	// The same, copied into out[0..n) with no allocation (central-phone: the dashboard
 	// reads it from /api/admin/status, a polled route that must not touch the heap).
 	// Returns n: kCsrfTokenHex, or 0 when the session is unknown or expired.
 	size_t sessionCsrfInto(std::string_view token, char (&out)[kCsrfTokenHex]);

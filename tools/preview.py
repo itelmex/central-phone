@@ -88,7 +88,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def old_firmware_csrf(self, data):
-        """Firmware before phone-central renders the token into its page instead; borrow it."""
+        """Firmware before central-phone renders the token into its page instead; borrow it."""
         try:
             _, html = self.board_req("GET", "/")
             m = re.search(rb'PD_CSRF="([0-9a-f]+)"', html)

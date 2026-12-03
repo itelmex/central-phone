@@ -698,7 +698,7 @@ TEST(EmergencyRoute, StatusReportsTheRouteWithoutASession)
 
 TEST(EmergencyRoute, TheDashboardCarriesNoEmergencyBanners)
 {
-	// phone-central: the redesigned dashboard drops the 911 handling UI at the
+	// central-phone: the redesigned dashboard drops the 911 handling UI at the
 	// operator's request (the firmware still refuses 911 with no route, as the
 	// tests around this one pin). No route banner, no E911 banner, and no
 	// leftover unverified-trunk banner either.
