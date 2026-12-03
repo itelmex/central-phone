@@ -375,6 +375,21 @@ h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;backgro
 .card{border-top:3px solid var(--accent)}
 .st.live{background:var(--c-blue-s);color:var(--c-blue)}
 .st.ok,.st.good{background:var(--c-green-s);color:var(--c-green)}
+fieldset,h3,.bay-title{--k:var(--c-blue);--ks:var(--c-blue-s)}
+fieldset:nth-of-type(6n+2),h3:nth-of-type(6n+2){--k:var(--c-teal);--ks:var(--c-teal-s)}
+fieldset:nth-of-type(6n+3),h3:nth-of-type(6n+3){--k:var(--c-purple);--ks:var(--c-purple-s)}
+fieldset:nth-of-type(6n+4),h3:nth-of-type(6n+4){--k:var(--c-green);--ks:var(--c-green-s)}
+fieldset:nth-of-type(6n+5),h3:nth-of-type(6n+5){--k:var(--c-orange);--ks:var(--c-orange-s)}
+fieldset:nth-of-type(6n+6),h3:nth-of-type(6n+6){--k:var(--c-pink);--ks:var(--c-pink-s)}
+fieldset{border-top:3px solid var(--k)}
+legend{padding:3px 12px;border-radius:999px;background:var(--ks);color:var(--k);font-weight:700}
+h3{display:flex;align-items:center;gap:8px;color:var(--k)}
+h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:currentColor}
+.dlg-head h3{color:var(--text)}
+.dlg-head h3::before{display:none}
+.bay-title{background:var(--ks);color:var(--k);border-radius:var(--r) var(--r) 0 0}
+.bay-title .well{color:var(--k)}
+*:nth-of-type(2n)>.bay-title{--k:var(--c-purple);--ks:var(--c-purple-s)}
 </style>
 </head>
 <body>
@@ -447,7 +462,10 @@ h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;backgro
 </div>
 <section id="sec-overview" hidden tabindex="-1" aria-label="Overview">
 <div class="sec-head">
-<span class="unit" style="margin:0">MAIN &middot; overview</span>
+)html1";
+
+static const char PD_HTML_2[] =
+R"html2(<span class="unit" style="margin:0">MAIN &middot; overview</span>
 <button type="button" class="rbtn" onclick="refreshNow()" title="Refresh now">REFRESH</button>
 </div>
 <fieldset>
@@ -467,10 +485,7 @@ h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;backgro
 <div class="pane">
 <span class="lbl">WAN UDP:5060</span>
 <div><span class="unit" style="margin:0">rx</span></div>
-)html1";
-
-static const char PD_HTML_2[] =
-R"html2(<div><span class="well" id="ov-bus-rx">—</span><span class="unit">pkts</span></div>
+<div><span class="well" id="ov-bus-rx">—</span><span class="unit">pkts</span></div>
 <div><span class="unit" style="margin:0">drop</span></div>
 <div><span class="well" id="ov-bus-drop">—</span><span class="unit">pkts</span></div>
 </div>

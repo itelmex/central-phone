@@ -416,3 +416,19 @@ h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;backgro
 .card{border-top:3px solid var(--accent)}
 .st.live{background:var(--c-blue-s);color:var(--c-blue)}
 .st.ok,.st.good{background:var(--c-green-s);color:var(--c-green)}
+/* card and group titles: a tonal pill per card, cycling through the palette */
+fieldset,h3,.bay-title{--k:var(--c-blue);--ks:var(--c-blue-s)}
+fieldset:nth-of-type(6n+2),h3:nth-of-type(6n+2){--k:var(--c-teal);--ks:var(--c-teal-s)}
+fieldset:nth-of-type(6n+3),h3:nth-of-type(6n+3){--k:var(--c-purple);--ks:var(--c-purple-s)}
+fieldset:nth-of-type(6n+4),h3:nth-of-type(6n+4){--k:var(--c-green);--ks:var(--c-green-s)}
+fieldset:nth-of-type(6n+5),h3:nth-of-type(6n+5){--k:var(--c-orange);--ks:var(--c-orange-s)}
+fieldset:nth-of-type(6n+6),h3:nth-of-type(6n+6){--k:var(--c-pink);--ks:var(--c-pink-s)}
+fieldset{border-top:3px solid var(--k)}
+legend{padding:3px 12px;border-radius:999px;background:var(--ks);color:var(--k);font-weight:700}
+h3{display:flex;align-items:center;gap:8px;color:var(--k)}
+h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:currentColor}
+.dlg-head h3{color:var(--text)}
+.dlg-head h3::before{display:none}
+.bay-title{background:var(--ks);color:var(--k);border-radius:var(--r) var(--r) 0 0}
+.bay-title .well{color:var(--k)}
+*:nth-of-type(2n)>.bay-title{--k:var(--c-purple);--ks:var(--c-purple-s)}
