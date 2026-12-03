@@ -50,7 +50,7 @@ R"html0(<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pocket-dial</title>
+<title>Central Phone</title>
 <style>
 :root{color-scheme:light;--bg:#f4f6f9;--surface:#ffffff;--surface2:#eef1f5;--border:#d9dee5;--text:#1d2430;--muted:#5d6878;--accent:#3557d4;--c-blue:#1c57c9;--c-blue-s:#dde7ff;--c-teal:#00695c;--c-teal-s:#d3f1eb;--c-purple:#6f3bb5;--c-purple-s:#eee3fb;--c-green:#2b6e2f;--c-green-s:#dbf1dc;--c-orange:#a94700;--c-orange-s:#ffe5d0;--c-pink:#ad1457;--c-pink-s:#fde0ec;--amber:#f2b705;--amber-fg:#2b1f00;--amber-s:#fff0bf;--amber-t:#7a5000;--red:#d32f2f;--red-fg:#ffffff;--accent-fg:#ffffff;--accent-soft:#e2e8ff;--ok:#1a7f37;--warn:#b35900;--warn-soft:#fff1de;--err:#cf222e;--err-soft:#ffe8e8;--live:#0a84c6;--well:#f7f9fb;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--r:10px;--r-s:6px;--row:36px;--f-ui:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--f-mono:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;--chassis:var(--bg);--panel:var(--surface);--grid:var(--border);--dim:var(--muted);--p1:var(--err);--p2:var(--warn)}
 html[data-theme=dark]{color-scheme:dark;--bg:#0f141a;--surface:#171d25;--surface2:#1e2630;--border:#2c3643;--text:#e6ebf1;--muted:#9aa6b4;--accent:#8fa8ff;--c-blue:#a8c5ff;--c-blue-s:#1b2d50;--c-teal:#6fd8c8;--c-teal-s:#0f3530;--c-purple:#d3b2ff;--c-purple-s:#2d1f46;--c-green:#8ad993;--c-green-s:#16381b;--c-orange:#ffb781;--c-orange-s:#42250e;--c-pink:#ffa3c8;--c-pink-s:#45172b;--amber:#ffc928;--amber-fg:#241a00;--amber-s:#3d2f05;--amber-t:#ffd85c;--red:#ff5c5c;--red-fg:#1f0000;--accent-fg:#0b1430;--accent-soft:#1f2a55;--ok:#3fb950;--warn:#e3a03a;--warn-soft:#3a2a12;--err:#ff6b6b;--err-soft:#3d1a1d;--live:#38bdf8;--well:#121820;--shadow:none}
@@ -100,7 +100,9 @@ legend{padding:0 6px;font-weight:600;font-size:14px;color:var(--text)}
 .alarm-text:empty{display:none}
 .alarm{display:block;padding:10px 14px;border-radius:var(--r-s);font-size:14px;overflow-wrap:anywhere}
 .pagebar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
-.pagebar .pb-title{font-weight:700;font-size:17px;letter-spacing:-.01em}
+.pb-brand{display:flex;flex-direction:column;line-height:1.1;cursor:default}
+.pagebar .pb-title{font-weight:700;font-size:18px;letter-spacing:-.01em}
+.pb-sub{font:12px/1.2 var(--f-mono);color:var(--muted)}
 .build{flex:none;font:12px/1.2 var(--f-mono);color:var(--muted);white-space:nowrap}
 #sess{font-family:var(--f-ui)}
 .btn-icon{min-width:var(--row);padding:6px 8px;font-weight:600}
@@ -241,13 +243,13 @@ table.data .btn{min-height:30px;padding:4px 10px;font-size:13px}
 .kvrow dd,.kv-row dd,.v{flex:1 1 auto;margin:0;min-width:0;overflow-wrap:anywhere;text-align:right;font-weight:500}
 .annunciator{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
 .tile{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);overflow-wrap:anywhere}
-.tile .st{align-self:flex-start;text-transform:none;letter-spacing:0}
-.tile.p1{border-color:var(--err)}
-.tile.p2{border-color:var(--warn)}
 )html0";
 
 static const char PD_HTML_1[] =
-R"html1(.stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+R"html1(.tile .st{align-self:flex-start;text-transform:none;letter-spacing:0}
+.tile.p1{border-color:var(--err)}
+.tile.p2{border-color:var(--warn)}
+.stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
 .stat .k{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .stat .v{text-align:left;font-size:18px;font-weight:600;overflow-wrap:anywhere}
 .rail-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:0 0 12px}
@@ -379,8 +381,7 @@ h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;backgro
 <a class="sr skip" href="#main">Skip to content</a>
 <div class="wrap">
 <header class="pagebar">
-<span class="pb-title" id="pb-title">pocket-dial</span>
-<span class="build" id="build">fw -</span>
+<span class="pb-brand" id="pb-brand" title="fw -" translate="no"><span class="pb-title" id="pb-title">Central Phone</span><span class="pb-sub" id="pb-sub">pocket-dial</span></span>
 <span class="fill"></span>
 <span class="st" id="conn" role="status"><span class="g" id="conn-g" aria-hidden="true">&middot;</span><span id="conn-txt">connecting</span></span>
 <span class="build" id="sess">SESSION: LOGGED OUT</span>
@@ -466,12 +467,12 @@ h2::before{content:'';flex:none;width:5px;height:1.1em;border-radius:3px;backgro
 <div class="pane">
 <span class="lbl">WAN UDP:5060</span>
 <div><span class="unit" style="margin:0">rx</span></div>
-<div><span class="well" id="ov-bus-rx">—</span><span class="unit">pkts</span></div>
-<div><span class="unit" style="margin:0">drop</span></div>
 )html1";
 
 static const char PD_HTML_2[] =
-R"html2(<div><span class="well" id="ov-bus-drop">—</span><span class="unit">pkts</span></div>
+R"html2(<div><span class="well" id="ov-bus-rx">—</span><span class="unit">pkts</span></div>
+<div><span class="unit" style="margin:0">drop</span></div>
+<div><span class="well" id="ov-bus-drop">—</span><span class="unit">pkts</span></div>
 </div>
 <div class="bus-w" id="bus-a" aria-hidden="true"></div>
 <div class="pane">
@@ -1703,7 +1704,7 @@ railTick();
 $("s-ip").textContent=(d.ip||"0.0.0.0")+":"+(d.port||5060);
 $("s-phones").textContent=typeof d.clientCount==="number"?d.clientCount:(d.clients||[]).length;
 $("s-calls").textContent=typeof d.sessionCount==="number"?d.sessionCount:(d.sessions||[]).length;
-if(d.version)$("build").textContent="fw "+d.version;
+if(d.version)$("pb-brand").title="fw "+d.version;
 }
 function fetchStatus(){
 if(document.hidden)return Promise.resolve();
@@ -1999,7 +2000,7 @@ e.preventDefault();
 nav.show(FKEYS[e.key],true);});
 function applyProfile(){
 var t=$("pb-title");
-if(t)t.textContent=window.PD_PRODUCT||"POCKET-DIAL";
+if(t)t.textContent=window.PD_PRODUCT||"Central Phone";
 var m=window.PD_TITLES||{};
 Object.keys(m).forEach(name=>{
 var sec=$("sec-"+name);
@@ -2983,7 +2984,7 @@ $("theme-btn").addEventListener("click",()=>setTheme(document.documentElement.ge
 
 #if defined(POCKETDIAL_PROFILE_SBC)
 static const char PD_HTML_25[] =
-R"html25(window.PD_PRODUCT="POCKET-DIAL SBC";
+R"html25(window.PD_PRODUCT="Central Phone SBC";
 window.PD_TITLES={"trunks-numbers":"3CX"};
 window.PD_VERIFY="SBC mode: host-tested only";
 document.body.classList.add("sbc");

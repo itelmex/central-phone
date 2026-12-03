@@ -1088,7 +1088,7 @@ class RealGuardedSourcesTest(unittest.TestCase):
         """What an ESP build with POCKETDIAL_PROFILE_SBC serves: the parts whose #if holds."""
         sbc = b"".join(b for g, b in gen.assemble_segments(self.WEB)
                        if g is None or g == (("POCKETDIAL_PROFILE_SBC", False, gen.ONLY),))
-        self.assertIn(b"POCKET-DIAL SBC", sbc)
+        self.assertIn(b"Central Phone SBC", sbc)
         self.assertIn(b"SBC mode: host-tested only", sbc)
         self.assertEqual(sbc.count(MARKER), 0)
         for gone in (b"sec-routing", b"sec-call-handling", b"sec-audio", b"tn-did-add", b"paging-slot\">\n<",
@@ -1099,7 +1099,7 @@ class RealGuardedSourcesTest(unittest.TestCase):
             self.assertIn(kept, sbc, kept.decode())
 
     # the `@only` copy's strings: present on an SBC build, absent from every other build AND the host page
-    SBC_STRINGS = (b"POCKET-DIAL SBC", b'window.PD_VERIFY="', b'window.PD_PRODUCT="')
+    SBC_STRINGS = (b"Central Phone SBC", b'window.PD_VERIFY="', b'window.PD_PRODUCT="')
     # what the ESP build without the profile and the host build keep in each case
     ESP = ("ESP_PLATFORM", "POCKETDIAL_MULTICAST_PAGING=1")        # the value form's belt demands PAGING on ESP
     SBC = ("POCKETDIAL_PROFILE_SBC",)

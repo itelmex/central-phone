@@ -405,7 +405,7 @@ function updateRail(d){
  $("s-ip").textContent=(d.ip||"0.0.0.0")+":"+(d.port||5060);
  $("s-phones").textContent=typeof d.clientCount==="number"?d.clientCount:(d.clients||[]).length;
  $("s-calls").textContent=typeof d.sessionCount==="number"?d.sessionCount:(d.sessions||[]).length;
- if(d.version)$("build").textContent="fw "+d.version;
+ if(d.version)$("pb-brand").title="fw "+d.version;
 }
 function fetchStatus(){
  if(document.hidden)return Promise.resolve();
@@ -715,7 +715,7 @@ document.addEventListener("keydown",e=>{
    before or after core. */
 function applyProfile(){
  var t=$("pb-title");
- if(t)t.textContent=window.PD_PRODUCT||"POCKET-DIAL";
+ if(t)t.textContent=window.PD_PRODUCT||"Central Phone";
  var m=window.PD_TITLES||{};
  Object.keys(m).forEach(name=>{
   var sec=$("sec-"+name);

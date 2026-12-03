@@ -3,7 +3,7 @@
    Core's applyProfile reads PD_PRODUCT and PD_TITLES (again on DOMContentLoaded); 10-overview.js reads
    PD_VERIFY when it renders; app.css hides the per-extension forward and DND
    controls under body.sbc. Defines no function or var: the unguarded page never names this file. */
-window.PD_PRODUCT="POCKET-DIAL SBC";
+window.PD_PRODUCT="Central Phone SBC";
 window.PD_TITLES={"trunks-numbers":"3CX"};
 window.PD_VERIFY="SBC mode: host-tested only";
 document.body.classList.add("sbc");

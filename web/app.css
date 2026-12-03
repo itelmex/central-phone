@@ -117,7 +117,9 @@ legend{padding:0 6px;font-weight:600;font-size:14px;color:var(--text)}
 .alarm-text:empty{display:none}
 .alarm{display:block;padding:10px 14px;border-radius:var(--r-s);font-size:14px;overflow-wrap:anywhere}
 .pagebar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
-.pagebar .pb-title{font-weight:700;font-size:17px;letter-spacing:-.01em}
+.pb-brand{display:flex;flex-direction:column;line-height:1.1;cursor:default}
+.pagebar .pb-title{font-weight:700;font-size:18px;letter-spacing:-.01em}
+.pb-sub{font:12px/1.2 var(--f-mono);color:var(--muted)}
 .build{flex:none;font:12px/1.2 var(--f-mono);color:var(--muted);white-space:nowrap}
 #sess{font-family:var(--f-ui)}
 .btn-icon{min-width:var(--row);padding:6px 8px;font-weight:600}
