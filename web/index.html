@@ -139,7 +139,7 @@
   <div id="toast-alert" role="alert"></div>
 </div>
 
-<!-- Alarms and emergency notices live here, not on the page: the header button shows how many and how bad. -->
+<!-- Alarms and the setup notice live here, not on the page: the header button shows how many and how bad. -->
 <dialog id="alarm-dlg" class="gdlg gdlg-wide" aria-labelledby="alarm-dlg-t">
   <div class="gdlg-body alarm-panel">
     <div class="dlg-head"><h3 id="alarm-dlg-t">Alarms</h3><button type="button" class="btn btn-icon" id="alarm-close" aria-label="Close">&#10005;</button></div>
@@ -149,8 +149,6 @@
     </div>
     <div id="alarm-text" class="alarm-text" role="status"></div>
     <div class="e911" id="setup-banner" role="alert" style="display:none"></div>
-    <div class="e911" id="e911-route-banner" role="alert" style="display:none"><span class="lbl-s">Emergency calling</span><span class="txt"><strong>Emergency calling is not configured.</strong> This system refuses 911 and 933 calls until a telephony provider (Interconnect) is set up. A SIP trunk never carries 911 or 933. Keep another way to call 911 near every phone. <a href="#trunks-numbers">Open Trunks &amp; numbers</a></span></div>
-    <div class="e911" id="e911-banner" role="status" style="display:none"><span class="lbl-s">E911</span><span class="txt"><span id="e911-banner-text">A 911 call still routes out, but nobody on site is notified. No on-site notify extensions are set.</span> <a href="#security">Set the notify list in Security</a></span></div>
     <p class="hint alarm-none" id="alarm-none">No active alarms.</p>
   </div>
 </dialog>
@@ -174,7 +172,6 @@
       <legend id="accept-t">Enable anchor calling? Default: NO</legend>
       <div id="accept-d">
         <p><b>Not for public deployment.</b> Do not expose this system to the internet or offer it to the public.</p>
-        <p><b>E911 has limits.</b> A 911 or 933 call leaves only through the configured Telephony API route. If that route is down or not set up, the call is refused. Read the E911 and demarcation notes before you rely on it.</p>
         <p><b>The deployment is yours.</b> You, the administrator who deploys this, are responsible for how it is used, including emergency calling. Pocket-dial does not take that responsibility.</p>
       </div>
       <label class="opt"><input type="checkbox" id="accept-ck"> I have read this and I accept it.</label>

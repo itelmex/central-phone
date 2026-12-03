@@ -408,27 +408,11 @@ function fetchStatus(){
   failCount=0;
   setOnline(true);
   updateRail(d);
-  applyE911(d);
-  applyEmergencyRoute(d);
   if(typeof renderBoard==="function"){try{renderBoard(d);}catch(x){if(window.console)console.error(x);}}
   sig.status.set(d);
  }).catch(()=>{
   failCount++;
   if(failCount>=2)setOnline(false);});
-}
-/* #521: emergencyRoute "none" keeps the route banner up; an absent field says nothing. */
-function applyEmergencyRoute(d){
- var b=$("e911-route-banner");
- if(!b||!d||typeof d.emergencyRoute==="undefined")return;
- b.style.display=d.emergencyRoute==="none"?"":"none";
-}
-/* #450: an absent field shows nothing; hidden while emergencyRoute is "none" (the route banner covers it). */
-function applyE911(d){var b=$("e911-banner");if(!b||!d||typeof d.e911Configured==="undefined")return;b.style.display=(d.e911Configured||d.emergencyRoute==="none")?"none":"";
- /* #792: anchor route names 3CX; other routes restore the default sentence. */
- var t=$("e911-banner-text");
- if(!t)return;
- if(t._def===undefined)t._def=t.textContent;
- t.textContent=d.emergencyRoute==="anchor"?"A 911 call goes out through the 3CX anchor, whose own E911 setup applies. This board's on-site notify list is empty.":t._def;
 }
 /* #167: wifiCapable is read from sig.status (applyApCapable in 80-security.js). Absent means capable. */
 function fetchCdr(){
@@ -482,7 +466,7 @@ function pollTrace(){
 /* ---- alarm annunciator: derived from polled data. ACK stores each signature in sessionStorage;
    an acked alarm stays hidden until its signature changes or it clears. ---- */
 var ALARM_POOL_KEYS=["msgPoolRefusals","vpeerPoolRefusals","rtpTxPoolRefused","rtpTxPoolRetired","droppedNoPool","repliesRefused","trunkRefusedDialogByes","httpStatusRefusals","httpPerSourceRefusals"];
-var ALARM_IDS=["setup","e911","ota","pool"];
+var ALARM_IDS=["setup","ota","pool"];
 var ackMem={};
 var alarmSeen="";
 function ackGet(id){
@@ -496,7 +480,6 @@ function ackSet(id,v){
 function alarmsNow(){
  var out=[],s=sig.status.get(),o=sig.ota.get();
  if(adminState.needsSetup)out.push({id:"setup",p:2,sig:"on",txt:"SETUP: admin login not set, SIP stays off"});
- if(s&&s.emergencyRoute==="none")out.push({id:"e911",p:1,sig:"on",txt:"911 ROUTE NONE: 911 and 933 refused"});
  if(o&&o.pendingVerify===true)out.push({id:"ota",p:2,sig:"on",txt:"OTA: new firmware pending verification"});
  var hot=[];
  if(s)ALARM_POOL_KEYS.forEach(k=>{var v=s[k];if(typeof v==="number"&&v>0)hot.push(k+" "+v);});
@@ -531,16 +514,16 @@ function alarmAck(){
  alarmsNow().forEach(a=>ackSet(a.id,a.p+"|"+a.sig));
  alarmRender();
 }
-/* phone-central: alarms and the emergency/setup notices sit in #alarm-dlg instead of on the page. The header
-   button counts what is in it (unacknowledged alarms plus shown notices) and turns red for a fault or the
-   no-emergency-route notice, amber for anything else. A MutationObserver keeps it current, so alarmRender(),
-   setupBanner() and the E911 code need not know the button exists. */
-var NOTICE_IDS=["setup-banner","e911-route-banner","e911-banner"];
+/* phone-central: alarms and the setup notice sit in #alarm-dlg instead of on the page. The header
+   button counts what is in it (unacknowledged alarms plus a shown notice) and turns red for a fault,
+   amber for anything else. A MutationObserver keeps it current, so alarmRender(),
+   and setupBanner() need not know the button exists. */
+var NOTICE_IDS=["setup-banner"];
 function alarmBadge(){
  var tx=$("alarm-text"),n=tx.children.length,crit=!!tx.querySelector(".p1");
  NOTICE_IDS.forEach(id=>{
   var b=$(id);
-  if(b&&b.style.display!=="none"){n++;if(id==="e911-route-banner")crit=true;}});
+  if(b&&b.style.display!=="none")n++;});
  $("alarm-count").hidden=!n;
  $("alarm-count").textContent=n;
  $("alarm-btn").className="btn alarm-btn"+(crit?" crit":n?" warn":"");

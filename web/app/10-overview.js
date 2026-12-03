@@ -1,10 +1,9 @@
 /* ════ MAIN (overview): annunciator, signal-path bus, readouts, jack board, recent calls ════
    Core (00-core.js) owns fetchStatus, fetchAdminStatus, fetchCdr, fetchOtaStatus,
-   updateRail, setOnline, setupBanner, applyE911 and applyEmergencyRoute, and the shell
-   (index.html) holds the alarm bar and banners. This file reads core signals only:
+   updateRail, setOnline and setupBanner, and the shell (index.html) holds the alarm dialog. This file reads core signals only:
    sig.status (core fetchStatus calls renderBoard), sig.cdr, sig.ota, sig.admin, sig.nav,
-   and core failCount (two status polls in a row failed). It adds the SBC-mode and
-   E911-notify reads, which run on login state and on visit. */
+   and core failCount (two status polls in a row failed). It adds the SBC-mode read, which
+   runs on login state and on visit. phone-central shows no E911 tile or notify readout. */
 
 var ovPktHistory=new Array(24).fill(0);
 var ovLastPkts=null;
@@ -170,9 +169,6 @@ function ovDrawSparkline(){
           are counts since boot; only a reboot clears them. l2Tx is emitted on both platforms
           (HttpServer.cpp:2877-2883). The alarm bar (00-core.js alarmsNow) reads only the refusal
           counters, never poolAvailable, so it has no exhausted-now predicate to keep in step.
-   E911   status emergencyRoute "none" is NO ROUTE (P1); "anchor" with e911Configured false is
-          NO NOTIFY (P2); "anchor" otherwise is ANCHOR. The field is omitted with no engine, which
-          hides the tile.
    OTA    ota (fetchOtaStatus): fetchError is NO DATA; pendingVerify is PENDING (P2); inProgress is
           UPDATING (P2); otaSupported false is NO OTA (the route answers, the build cannot update).
    SETUP  admin needsSetup is NEEDED (P2).
@@ -198,13 +194,6 @@ var OV_TILES=[
     var refused=(d.msgPoolRefusals||0)+(d.vpeerPoolRefusals||0)+(d.rtpTxPoolRefused||0)+(d.l2Tx.poolExhaustions||0);
     if(refused>0)return ["p2","▲ REFUSED"];
     return ["",OV_IDLE];
-  }},
-  {id:"e911",src:"status",
-   has:function(d){return typeof d.emergencyRoute==="string";},
-   f:function(d){
-    if(d.emergencyRoute==="none")return ["p1","◆ NO ROUTE"];
-    if(d.emergencyRoute==="anchor")return d.e911Configured===false?["p2","▲ NO NOTIFY"]:["",window.PD_E911_ANCHOR||"· ANCHOR"];
-    return ["",OV_NA];
   }},
   {id:"ota",src:"ota",f:function(o){
     if(o.fetchError)return ["p1",OV_NODATA];
@@ -323,31 +312,15 @@ function ovRenderSbc(s){
   ovSetText("ov-mode",on?("SBC on, route "+s.route+" (max "+s.maxRoute+")"):"SBC off");
 }
 
-/* The well holds the count only; words go in the note beside it. An empty list is P2 (nobody on site is notified). */
-function ovRenderNotify(c){
-  var list=String(c.notifyExts||"").split(/[\s,]+/).filter(Boolean);
-  var n=list.length;
-  ovSetText("ov-notify",String(n));
-  ovSetText("ov-notify-note",n?"":"NONE SET: nobody on site is notified");
-  ovSetClass("ov-notify",n?"well":"well p2");
-}
 
-/* SBC mode and the E911 notify list need a session. Runs on login-state change and on
+/* SBC mode needs a session. Runs on login-state change and on
    visit, not on the 2 s poll. */
 function fetchOverview(){
   if(!adminState.loggedIn||adminState.needsSetup){
     ovSetText("ov-mode","log in to view");
-    ovSetText("ov-notify","—");
-    ovSetText("ov-notify-note","log in to view");
-    ovSetClass("ov-notify","well");
     return;
   }
   httpMethod("GET","/api/sbc-mode").then(r=>{ovRenderSbc(ovBody(r));}).catch(e=>{ovSetText("ov-mode","unavailable: "+e.message);});
-  httpMethod("GET","/api/e911-config").then(r=>{ovRenderNotify(ovBody(r));}).catch(e=>{
-    ovSetText("ov-notify","—");
-    ovSetText("ov-notify-note","unavailable: "+e.message);
-    ovSetClass("ov-notify","well");
-  });
 }
 
 /* manual refresh (the Refresh button) */

@@ -1,7 +1,7 @@
-/* 80-security: admin login and PIN, owner login, Wi-Fi access point security, and the
-   E911 notification form. Log in, log out and first-time setup are core's (openLogin,
+/* 80-security: admin login and PIN, owner login and Wi-Fi access point security.
+   (phone-central has no E911 form: the board still refuses 911/933 without an anchor route.) Log in, log out and first-time setup are core's (openLogin,
    adminLogout, view-setup). Core owns httpMethod, post/put, setMsg, ui, adminState,
-   fetchAdminStatus, fetchStatus, applyE911 and nav. This file only calls them. */
+   fetchAdminStatus, fetchStatus and nav. This file only calls them. */
 
 var secApSecure=false;
 
@@ -15,7 +15,6 @@ function secWriteGate(msgId){
 function securityShown(){
   securityRender();
   if(!adminState.loggedIn||adminState.needsSetup)return;
-  fetchE911();
   fetchApSecurity();
 }
 
@@ -134,40 +133,6 @@ function regenApPsk(){
 }
 $("ap-secure").addEventListener("change",secApLabel);
 
-function fillE911(d){
-  if(!d)return;
-  if(d.notifyExts!==undefined)$("e911-exts").value=d.notifyExts;
-  if(d.callback!==undefined)$("e911-callback").value=d.callback;
-  if(d.location!==undefined)$("e911-location").value=d.location;
-}
-
-/* Save stays off until a load succeeds: saving blank fields would erase the notify list. */
-function fetchE911(){
-  fetch("/api/e911-config",{credentials:"same-origin"}).then(r=>{
-    if(r.status===401)throw new Error("log in again");
-    return rj(r);
-  }).then(d=>{
-    fillE911(d);
-    $("e911-save").disabled=false;
-    setMsg("e911-msg","","");
-  })
-  .catch(e=>{
-    $("e911-save").disabled=true;
-    setMsg("e911-msg","Could not load E911 settings ("+e.message+"). Save is off until they load.",msgCls(e));
-  });
-}
-
-/* The server echoes what it kept (list truncated, bad field dropped), so show that. */
-function saveE911(){
-  if(!secWriteGate("e911-msg"))return;
-  put("/api/e911-config",{notifyExts:$("e911-exts").value.trim(),callback:$("e911-callback").value.trim(),location:$("e911-location").value.trim()})
-  .then(d=>{
-    fillE911(d);
-    setMsg("e911-msg","Saved. The fields show what was kept.","ok");
-    fetchStatus();
-  })
-  .catch(fm("e911-msg",""));
-}
 
 /* #167: the board states whether it has a radio. The AP section is hidden when
    /api/status reports wifiCapable false. An ABSENT wifiCapable (older firmware) shows it,

@@ -1,6 +1,6 @@
 /* ── Routing section: dial plan and SBC mode ──
    Routes: POST /api/dialplan (upsert; delete = pattern with an empty target),
-   GET and PUT on /api/sbc-mode. E911 config lives in 80-security.js.
+   GET and PUT on /api/sbc-mode.
    Rules come from the status object (dialplan[]) that the core poll keeps fresh.
    Core helpers used: $, setMsg, post, put, httpMethod, fetchStatus, store, ui, adminState. */
 var RT_ACTION_LABEL={trunk:"Trunk",group:"Ring group",page:"Page zone",park:"Park orbit"};
