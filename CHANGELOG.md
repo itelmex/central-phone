@@ -1,5 +1,25 @@
 # Changelog
 
+## Central Phone (branch `ui-redesign`, unreleased)
+
+Central Phone is itelmex's derivative of pocket-dial v1.8.0. Its user manual is in
+`docs/Manual-Central-Phone.pdf` (Spanish) and `docs/Manual-Central-Phone-EN.pdf` (English).
+
+- `d1a68b5` Readable light/dark theme, grouped navigation, EN/ES switch, polling only the visible section.
+- `a542a8a` The whole dashboard in Spanish (807 strings), `?lang=` override.
+- `ac12601` Alarms in a header button and dialog; live date, time and zone in the status strip.
+- `ac724ec` 911/E911 screens removed from the dashboard (the firmware safeguard is unchanged).
+- `b19d192` Static gzip dashboard with ETag/304; board clock with time zone (`/api/timezone`); CSRF token via `/api/admin/status`.
+- `78914bf`, `0512da3`, `a136aab` Login dialog layout, header parsing and static-analysis fixes.
+- `f880b3c`, `a1cfdf6` CI uploads the esp32s3 Wi-Fi firmware too; smoke test fetches the gzip page.
+- `0798e7c` Tonal colour palette for both themes; amber/red alarm button; online and role tags hidden.
+- `6682f65` Title "Central Phone" with a "pocket-dial" subtitle; firmware version as the title's tooltip.
+- `79f434d` SNTP starts on the Wi-Fi, LAN8720 and display builds, not only on W5500 Ethernet.
+- `9cfa7f7` Project renamed central-phone.
+- `488c039`, `88798c2` Coloured card and group titles; browser tab says Central Phone.
+- `9a013d5` Call log: `trunk` flag on calls that crossed the SIP trunk (CDR field, `/api/cdr`, UI tag).
+- Manual in Spanish and English with screenshots, printed by `docs/manual/build.py`; Spanish label of the forward "Set" button fixed.
+
 ## v1.8.0 — 2026-11-18
 
 8 PRs since `v1.7.0`, on one theme: no crashes under memory pressure. The work is in three places: the stack of the HTTP connection thread on the config export, the heap on the per-tick and per-request paths, and the internal heap of a board with the 3CX anchor configured. The release ran on both Ethernet boards (LilyGO T-ETH-Elite and Waveshare ESP32-S3-ETH): a 4.6 h soak on the `v1.8.0-rc.1` tree, then a one-hour smoke on the Elite on this tree after the one fix the soak called for. What was and was not run on this tree is under "Release evidence".

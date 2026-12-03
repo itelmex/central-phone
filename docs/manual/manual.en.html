@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <title>Central Phone — Manual</title>
-<!-- Source of the English PDF manual. To rebuild docs/Manual-Central-Phone-EN.pdf:
-     google-chrome --headless=new --no-pdf-header-footer --print-to-pdf=docs/Manual-Central-Phone-EN.pdf docs/manual/manual.en.html
-     The Spanish edition is docs/manual/manual.html (docs/Manual-Central-Phone.pdf). -->
+<!-- Source of the English manual. The table of contents and its page numbers are written by
+     docs/manual/build.py, which prints both PDFs:  python3 docs/manual/build.py
+     Spanish edition: docs/manual/manual.html -->
 <link rel="stylesheet" href="manual.css">
 </head>
 <body>
@@ -14,152 +14,140 @@
   <p class="t">Central Phone</p>
   <p class="s">pocket-dial</p>
   <div class="bar"></div>
-  <p class="d"><b>User and technical manual</b></p>
+  <p class="d"><b>User manual</b></p>
   <p class="d">A SIP phone system (PBX) on a single ESP32-S3 microcontroller</p>
   <div class="meta">
-    <p>Repository: <span class="mono">github.com/itelmex/central-phone</span> · branch <span class="mono">ui-redesign</span></p>
+    <p>Repository: <span class="mono">github.com/itelmex/central-phone</span></p>
     <p>Firmware covered: <span class="mono">9a013d5</span> (based on pocket-dial v1.8.0)</p>
     <p>Edition: December 2026</p>
     <p>Based on <b>pocket-dial</b> by GlomarGadaffi, itself derived from <b>SipServer</b> by BarGabriel. See “Credits and licenses”.</p>
+    <p>Screenshots use sample data (192.168.1.x addresses, extensions 101–104 and 200, the trunk <span class="mono">pbx.example.com</span>).</p>
   </div>
 </section>
 
 <section class="toc">
-<h2>Contents</h2>
-<ol>
-  <li>What Central Phone is</li>
-  <li>How it works</li>
-  <li>Hardware and firmware images</li>
-  <li>Installation and first boot</li>
-  <li>The web dashboard</li>
-  <li>Extensions and phone registration</li>
-  <li>Setting up a phone or softphone</li>
-  <li>Call features and dial codes</li>
-  <li>Outside lines: SIP trunk</li>
-  <li>Call log and the “trunk” tag</li>
-  <li>Date, time and time zone</li>
-  <li>Updating the firmware</li>
-  <li>Security</li>
-  <li>Emergency calls</li>
-  <li>Troubleshooting</li>
-  <li>HTTP API</li>
-  <li>Building and development</li>
-  <li>What Central Phone changes from pocket-dial</li>
-  <li>Credits and licenses</li>
-</ol>
+<h2 id="toc">Contents</h2>
+<!--TOC-->
 </section>
 
-<h2>1. What Central Phone is</h2>
-<p><b>Central Phone</b> is an IP phone system (SIP PBX) that runs entirely on an <b>ESP32-S3</b> board. It needs no server, PC or cloud: SIP phones (desk phones, or apps on a mobile or PC) register with the board and can call each other, transfer, park, page and forward calls the way they would on a rack-mounted PBX.</p>
-<p>It is a derivative of <b>pocket-dial</b>. It keeps pocket-dial's telephony engine and adds a redesigned web dashboard (more readable, light and dark themes, English and Spanish), a clock with time zone, a call log that tells trunk calls apart, and firmware fixes. The dashboard is titled “Central Phone”; its “pocket-dial” subtitle acknowledges where it comes from.</p>
+<h2 id="inicio" data-part="Using it">1. Quick start</h2>
+<p>From a freshly flashed board to the first call, with the <b>Wi-Fi</b> image. Each step points to the section with the details.</p>
+<ol class="steps">
+  <li><b>Flash the firmware</b> to the board over USB (see <a href="#usb">Recovery over USB</a>, or use the pocket-dial browser flasher).</li>
+  <li><b>Connect to the board.</b> With no network configured it starts the open Wi-Fi network <code>esp32-sipserver</code>. Join it and open <code>http://192.168.4.1</code>.</li>
+  <li><b>Log in</b> with <code>admin</code> / <code>admin</code> and <b>change the username and password</b> under Security → Administrator login (8 characters or more). Until you do, the dashboard allows nothing else and the phone side does not start. If 30 minutes pass without it, the board restarts and waits again: that is normal.</li>
+  <li><b>Join the board to your Wi-Fi:</b> Maintenance → Network → Scan Wi-Fi, pick your network, type its password and press Connect. Find the address the board got in your router (for example <code>192.168.1.50</code>) and reserve it in DHCP so it does not change.</li>
+  <li><b>Set the time zone:</b> Maintenance → Date and time (see <a href="#hora">Date and time</a>).</li>
+  <li><b>Register two phones</b> (apps on a mobile or PC, or desk phones): server = the board's address, port <code>5060</code>, <b>UDP</b>, user <code>101</code> on one and <code>102</code> on the other. They appear by themselves under Phones → Devices (see <a href="#ext">Phones and extensions</a>).</li>
+  <li><b>Test:</b> from 101 dial <code>777</code> (you hear yourself) and then <code>102</code>. To call outside, set up the <a href="#troncal">SIP trunk</a>.</li>
+</ol>
+<div class="warn"><b>Do not open port 5060 or the dashboard to the internet</b> (no port forwarding on the router). Read <a href="#seguridad">Security</a> before using the system every day.</div>
+
+<h2 id="quees" data-part="Using it">2. What Central Phone is</h2>
+<p><b>Central Phone</b> is an IP phone system (SIP PBX) that runs entirely on an <b>ESP32-S3</b> board, with no server, PC or cloud. SIP phones (desk phones, or apps on a mobile or PC) register with the board and can call each other, transfer, park, page and forward calls as on an office PBX. With a SIP trunk to an online PBX or a carrier, they also make and receive outside calls.</p>
+<p><b>How it manages:</b> the board only directs the calls (the signalling). On a call between two extensions, the voice travels straight from one phone to the other without passing through the board. That is why a microcontroller is enough to run a PBX.</p>
+<p>Central Phone is a derivative of <b>pocket-dial</b>: it uses its telephony engine as is and adds a redesigned web dashboard (light and dark themes, English and Spanish), a clock with time zone, a call log that tells trunk calls apart, and firmware fixes. The dashboard's “pocket-dial” subtitle acknowledges that origin.</p>
 <figure>
-  <img src="img/panel-en-light.png" alt="Central Phone dashboard, light theme, in English">
-  <figcaption>Figure 1. Web dashboard, light theme, in English (preview with no board attached).</figcaption>
+  <img src="img/en-overview.png" alt="Central Phone dashboard, Overview section">
+  <figcaption>Figure 1. The web dashboard, Overview section.</figcaption>
 </figure>
 
-<h2>2. How it works</h2>
-<p><b>The board does the signalling; the phones do the audio.</b> On an ordinary extension-to-extension call the audio (RTP) flows straight from phone to phone and never passes through the board. That is what lets a microcontroller run a PBX.</p>
-<ul>
-  <li>Phones talk SIP to the board over <b>UDP 5060</b>.</li>
-  <li>The browser opens the dashboard over <b>HTTP 80</b>.</li>
-  <li>The engine is a <b>B2BUA</b> (back-to-back user agent): it ends each call leg and starts the next one itself, rewriting the <code>Contact</code> header to stay in the dialog.</li>
-  <li>SDP passes through unchanged: if both phones speak G.722 the call is wideband. An offer with none of PCMU, PCMA or G.722 is refused (488) before anything rings.</li>
-</ul>
-<pre>Phone 1001 --SIP UDP 5060-- [ Central Phone / ESP32-S3 ] --SIP UDP 5060-- Phone 1002
-     \________________________ RTP direct, phone to phone ________________________/
-Browser --HTTP 80--> dashboard              SIP trunk <--> online PBX / carrier</pre>
-<h3>When the board does touch the audio</h3>
-<p>Some features need to play, record or mix sound. For those the board answers the call and handles the audio itself (PCMU only): test tone, conference, voicemail, hold music, multicast paging, park, and the bridge to the media anchor. The <code>777</code> echo test is not one of them: the board answers with the caller's own offer, so the audio goes back to the caller without passing through the board.</p>
-
-<h2>3. Hardware and firmware images</h2>
-<table>
-  <tr><th>Image</th><th>Board</th><th>Good for</th></tr>
-  <tr><td><code>wifi</code></td><td>Any ESP32-S3 (this project's board: an ESP32-S3 on Wi-Fi)</td><td>Joins your Wi-Fi network or runs its own access point. No cables.</td></tr>
-  <tr><td><code>eth</code></td><td>W5500 Ethernet over SPI (LilyGO T-ETH-ELITE with PoE; Waveshare ESP32-S3-ETH from source)</td><td>A fixed office install; the best-tested path.</td></tr>
-  <tr><td><code>display</code></td><td>Guition JC3248W535, 3.5" touchscreen</td><td>A wallboard that shows what the PBX is doing.</td></tr>
-  <tr><td><code>lan8720</code></td><td>Classic ESP32 + LAN8720 PHY (LilyGO T-Internet-COM)</td><td>Older boards; built from source.</td></tr>
-</table>
-<p>Requirements: 8 MB of flash or more on the ESP32-S3 (a 4 MB partition table exists for constrained boards). The board is connected over USB (it shows up as <code>/dev/ttyACM0</code> on Linux) for the first flash; after that it is updated over the network from the dashboard.</p>
-<p>Pin maps, wiring and compatibility: <code>docs/HARDWARE.md</code>, <code>docs/HARDWARE_SELECTION.md</code> and <code>docs/PHONE_COMPATIBILITY.md</code>.</p>
-
-<h2>4. Installation and first boot</h2>
-<h3>Flashing the firmware the first time (USB)</h3>
-<ol>
-  <li>Download the firmware for your board (section 17 explains how it is built on GitHub Actions).</li>
-  <li>Connect the board over USB and flash it with <code>esptool</code> or the pocket-dial browser flasher (desktop Chrome or Edge). Full instructions: <code>docs/FLASHING.md</code>.</li>
-  <li>To build it yourself with ESP-IDF v6:
-<pre>idf.py set-target esp32s3
-idf.py -D SIP_TRANSPORT=wifi build
-idf.py -p /dev/ttyACM0 -D SIP_TRANSPORT=wifi flash monitor</pre></li>
-</ol>
-<h3>First boot of the Wi-Fi image</h3>
-<ul>
-  <li>With no network configured, the board starts an <b>open</b> access point named <code>esp32-sipserver</code>. Its address is <code>192.168.4.1</code>: dashboard at <code>http://192.168.4.1</code>, SIP registrar at <code>192.168.4.1:5060</code>.</li>
-  <li>To join it to your Wi-Fi network, use the provisioning described in <code>docs/SETUP_GUIDE.md</code> and <code>docs/PROVISIONING.md</code>. On your network the board gets an address from your router (in this project's install, <code>192.168.1.106</code>). Reserve that address in the router's DHCP.</li>
-  <li>The dashboard ships with the login <code>admin</code> / <code>admin</code> and <b>refuses to do anything until you change it</b>. Do it right away: on a fresh board, the real control is who reaches the dashboard first.</li>
-</ul>
-<h3>On a PC or a Raspberry Pi</h3>
-<p>The same engine builds as a desktop program (Linux, macOS, Windows), handy for testing:</p>
-<pre>cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
-./build/SipServer --ip 127.0.0.1 --port 5060 --web 8080</pre>
-
-<h2>5. The web dashboard</h2>
-<p>Open <code>http://&lt;board IP&gt;/</code> in a browser. The page is stored gzip-compressed in the firmware and cached by the browser, so it loads fast even from the board.</p>
+<h2 id="panel" data-part="Using it">3. The web dashboard</h2>
+<p>Open <code>http://&lt;board address&gt;/</code> in a browser. Without a session the dashboard is read-only; to change anything press <b>Log in</b>.</p>
 <h3>Top bar</h3>
 <table>
   <tr><th>Item</th><th>What it does</th></tr>
-  <tr><td><b>Central Phone</b> / pocket-dial</td><td>Title. Hover over it to see the firmware version (for example <code>fw 9a013d5</code>).</td></tr>
-  <tr><td><span class="k">▲ offline</span></td><td>Shown only when the dashboard loses contact with the board. When connected nothing is shown: the running clock is the sign that everything is online.</td></tr>
-  <tr><td>Session</td><td>Session state. The role (e.g. sysop) appears as a tooltip.</td></tr>
-  <tr><td><span class="k" style="background:#f2b705">⚠ Alarms</span></td><td>Amber button; turns red on critical alarms. Opens a dialog with the alarm list and shows how many are active.</td></tr>
-  <tr><td><span class="k">🌐 EN / ES</span></td><td>Switches the language (English by default, Spanish). It can also be forced with <code>?lang=es</code> in the address.</td></tr>
-  <tr><td><span class="k">◑</span></td><td>Toggles light and dark themes (follows the operating system by default).</td></tr>
-  <tr><td>Log in</td><td>Sign in as administrator. Without a session the dashboard is read-only.</td></tr>
+  <tr><td><b>Central Phone</b> / pocket-dial</td><td>Title. Hover over it to see the firmware version (for example <code>fw 9a013d5dd1f3</code>).</td></tr>
+  <tr><td><span class="k">▲ offline</span></td><td>Only shown when the dashboard loses contact with the board. When connected nothing is shown: the running clock says everything is online.</td></tr>
+  <tr><td>Session</td><td>Time left in your session. Your role appears on hover.</td></tr>
+  <tr><td><span class="k" style="background:#fff3c4">⚠ Alarms</span></td><td>Amber button; fills amber on warnings and red on critical alarms, and shows how many there are. Opens a dialog with the list and an <b>Acknowledge</b> button.</td></tr>
+  <tr><td><span class="k">🌐 EN / ES</span></td><td>Switches the language (English by default). It can also be forced with <code>?lang=es</code> in the address.</td></tr>
+  <tr><td><span class="k">◑</span></td><td>Toggles light and dark themes; follows the system by default.</td></tr>
 </table>
 <h3>Status strip</h3>
-<p>Under the title: <b>the board's date and time with its time zone</b>, uptime, IP address, registered phones and calls in progress.</p>
-<h3>Sections (side menu)</h3>
+<p>The board's date and time with its time zone, uptime, address, registered phones and calls in progress.</p>
+<h3>Menu sections</h3>
 <table>
   <tr><th>Group</th><th>Section</th><th>Contents</th></tr>
-  <tr><td>—</td><td>Overview</td><td>Annunciator (heap, pool, OTA, watchdog, setup, NVS), signal path (SIP packets, calls, registered extensions), readouts and firmware.</td></tr>
-  <tr><td rowspan="2">Phones</td><td>Extensions</td><td>Add, remove and edit extensions; SIP password; forwarding, do-not-disturb, voicemail, groups.</td></tr>
-  <tr><td>Devices</td><td>Registered phones, their IP/MAC, learned/locked/secured state; provisioning.</td></tr>
-  <tr><td rowspan="3">Calls</td><td>Routing</td><td>Dial plan (up to 16 rules; the first match wins).</td></tr>
-  <tr><td>Call handling</td><td>Ring and hunt groups, park, pickup, paging.</td></tr>
-  <tr><td>Audio</td><td>Codecs, hold music, voicemail, tones.</td></tr>
-  <tr><td>Outside lines</td><td>Trunks &amp; numbers</td><td>SIP trunk to an online PBX or carrier, media anchor, inbound numbers.</td></tr>
-  <tr><td rowspan="3">System</td><td>Security</td><td>Dashboard password, registrar mode (Learn / Secure), access-point WPA2.</td></tr>
-  <tr><td>Maintenance</td><td>Firmware update (OTA), date, time and time zone, backup and restore, restart.</td></tr>
-  <tr><td>Live console</td><td>Calls in progress, the <b>call log</b> (with the “trunk” tag), live events.</td></tr>
+  <tr><td>—</td><td>Overview</td><td>Health annunciator, signal path (packets, calls, extensions), readouts, jack field of extensions and a recent-calls summary.</td></tr>
+  <tr><td rowspan="2">Phones</td><td>Extensions</td><td>One card per extension: do-not-disturb, voicemail, forwards, ring time, disconnect.</td></tr>
+  <tr><td>Devices</td><td>Registrar mode (Learn/Secure), adopted phones with their MAC, SIP PnP, zero-touch window, provisioning URLs.</td></tr>
+  <tr><td rowspan="3">Calls</td><td>Routing</td><td>Dial plan (up to 16 rules), reserved extensions, SBC mode.</td></tr>
+  <tr><td>Call handling</td><td>Ring and hunt groups, multicast paging, parked calls, reserved ranges.</td></tr>
+  <tr><td>Audio</td><td>Music on hold (upload and preview) and experimental media transmit.</td></tr>
+  <tr><td>Outside lines</td><td>Trunks &amp; numbers</td><td>Carrier API slots (anchors), DID → extension, and the SIP trunk with the link to its setup page.</td></tr>
+  <tr><td rowspan="3">System</td><td>Security</td><td>Administrator login, DTMF PIN, owner login, Wi-Fi access point security.</td></tr>
+  <tr><td>Maintenance</td><td>Firmware, backup and restore, factory reset, Wi-Fi network, date and time, email notifications, syslog, crash dump, capture, metrics.</td></tr>
+  <tr><td>Live console</td><td>Calls in progress, parked calls, registered phones, <b>recent calls</b> and SIP trace.</td></tr>
 </table>
-<figure>
-  <img src="img/panel-en-dark.png" alt="Central Phone dashboard, dark theme, in English">
-  <figcaption>Figure 2. The same dashboard in the dark theme. Every menu group and every card has its own colour.</figcaption>
+<figure class="half">
+  <img src="img/en-overview-dark.png" alt="Dashboard in the dark theme">
+  <figcaption>Figure 2. The same dashboard in the dark theme.</figcaption>
 </figure>
 
-<h2>6. Extensions and phone registration</h2>
-<p>An extension is in one of these states:</p>
+<h2 id="ext" data-part="Using it">4. Phones and extensions</h2>
+<h3>How an extension is created</h3>
+<p>In Central Phone <b>extensions are not added by hand</b>: an extension exists when a phone registers with that number. With the registrar in <b>Learn</b> mode (the factory setting), set up the phone with the number you want (101, 102…) and the board adopts it on its first registration. The Extensions page does not create, rename or delete extensions.</p>
+<h3>Adopted devices</h3>
+<p><b>Phones → Devices</b> lists every adopted phone with its extension, MAC and state:</p>
 <table>
-  <tr><th>State</th><th>How it gets there</th><th>What it means</th></tr>
-  <tr><td><b>Learned</b></td><td>First REGISTER from a new device in Learn mode</td><td>Adopted with no password (trust on first use).</td></tr>
-  <tr><td><b>Learned and locked</b></td><td>The same device (same MAC) registers again 30 s or more later</td><td>Any other device trying the extension gets <code>403 Extension Locked To Another Device</code>.</td></tr>
-  <tr><td><b>Secured</b></td><td>The administrator gives it a SIP password</td><td>Every REGISTER is digest-challenged (401).</td></tr>
+  <tr><th>State</th><th>Meaning</th></tr>
+  <tr><td><b>learned · unlocked</b></td><td>Just adopted. Not tied to a device yet.</td></tr>
+  <tr><td><b>learned · locked</b></td><td>The same device (same MAC) registered again 30 s or more later. From then on any other device trying that extension gets <code>403 Extension Locked To Another Device</code>.</td></tr>
+  <tr><td><b>shared</b></td><td>One device registered several extensions; those never lock.</td></tr>
+  <tr><td><b>online</b></td><td>The phone is registered right now.</td></tr>
 </table>
-<div class="warn"><b>Important:</b> the MAC lock only works when the phone is on the <b>same subnet</b> as the board; from another network the board cannot see the MAC. For phones outside your local network, or for real security, <b>give every extension a SIP password</b> or switch the registrar to <b>Secure</b> mode, where an extension with no password cannot register at all.</div>
+<p><b>Forget</b> drops the adoption: the phone is adopted again on its next registration. Use it when a locked extension moves to another phone. <b>Forget all</b> does it for every phone.</p>
+<figure>
+  <img src="img/en-devices.png" alt="Adopted devices">
+  <figcaption>Figure 3. Phones → Devices: adopted phones, their MAC and state.</figcaption>
+</figure>
+<div class="warn"><b>The MAC lock only works on the same local network</b> as the board. A phone arriving from another network (over the internet or a VPN) shows no MAC and is not locked. See <a href="#seguridad">Security</a>.</div>
+<h3>Per-extension options</h3>
+<p>Under <b>Phones → Extensions</b> every extension has a card with its state (registered, on call, ringing…) and these options:</p>
+<ul>
+  <li><b>DND</b> (do not disturb): calls to that extension are refused as unavailable.</li>
+  <li><b>Voicemail</b>: unanswered calls go to voicemail (listen by dialling <code>796</code>).</li>
+  <li><b>Always / Busy / No answer</b>: forward to another extension or number in each case, each with its Set button.</li>
+  <li><b>Ring time (s)</b>: how long it rings before the no-answer forward (20 s by default).</li>
+  <li><b>Disconnect</b>: ends that extension's current call (asks to confirm).</li>
+</ul>
+<figure class="half">
+  <img src="img/en-extensions.png" alt="Extension cards">
+  <figcaption>Figure 4. Phones → Extensions.</figcaption>
+</figure>
 
-<h2>7. Setting up a phone or softphone</h2>
+<h2 id="apps" data-part="Using it">5. Setting up phones and apps</h2>
+<p>Any SIP phone or app works. The settings are always the same:</p>
 <table>
   <tr><th>Field</th><th>Value</th></tr>
-  <tr><td>Server / registrar / proxy</td><td>The board's IP (e.g. <code>192.168.1.106</code>), or <code>192.168.4.1</code> on its own access point</td></tr>
-  <tr><td>Port and transport</td><td><code>5060</code>, <b>UDP</b></td></tr>
-  <tr><td>User / extension</td><td>The extension number, e.g. <code>1001</code></td></tr>
-  <tr><td>Password</td><td>The extension's SIP password if it is secured; ignored in Learn mode while it is not</td></tr>
-  <tr><td>Codecs</td><td>G.711 (PCMU/PCMA) and, when both ends have it, G.722</td></tr>
+  <tr><td>Server / domain / registrar</td><td>The board's address, e.g. <code>192.168.1.50</code> (or <code>192.168.4.1</code> on its own Wi-Fi network)</td></tr>
+  <tr><td>Port and transport</td><td><code>5060</code>, <b>UDP</b> (not TCP or TLS)</td></tr>
+  <tr><td>User / extension / authentication ID</td><td>The extension number, e.g. <code>101</code></td></tr>
+  <tr><td>Password</td><td>Not checked in Learn mode: leave it empty or type anything</td></tr>
+  <tr><td>Codecs</td><td>Enable G.711 µ-law (PCMU) and A-law (PCMA); G.722 for wideband between phones that have it</td></tr>
+  <tr><td>Outbound proxy, STUN, ICE, SRTP</td><td>Off: the board and the phones are on the same network</td></tr>
 </table>
-<p>Quick test: dial <code>777</code> (echo) to hear your own voice back and <code>440</code> for a test tone.</p>
+<h3>Linphone (Android, iPhone, PC)</h3>
+<ol>
+  <li>Assistant → <b>Use SIP account</b>.</li>
+  <li>Username: <code>101</code>; domain: the board's address; password: anything; transport: <b>UDP</b>.</li>
+  <li>Under Settings → Audio, keep PCMU and PCMA enabled.</li>
+</ol>
+<h3>Zoiper (Android, iPhone, PC)</h3>
+<ol>
+  <li>When creating the account, type <code>101@192.168.1.50</code> as the username and any password.</li>
+  <li>If it asks for a provider, choose <b>Skip</b>; in the configuration search choose <b>SIP UDP</b>.</li>
+</ol>
+<h3>MicroSIP (Windows)</h3>
+<ol>
+  <li>Menu → <b>Add account</b>. SIP server and domain: the board's address; username and login: <code>101</code>.</li>
+  <li>Transport <b>UDP</b>; leave proxy, STUN and encryption empty.</li>
+</ol>
+<div class="note"><b>Mobiles:</b> the app must be on the same Wi-Fi network as the board. On mobile data or from another network it cannot reach the board (and it should not: see <a href="#seguridad">Security</a>). An app under aggressive battery saving can stop receiving calls with the screen off; exempt it from battery saving.</div>
+<p><b>Test:</b> dial <code>777</code> (echo: you hear yourself a moment later) and <code>440</code> (test tone).</p>
 
-<h2>8. Call features and dial codes</h2>
+<h2 id="funciones" data-part="Using it">6. Features and dial codes</h2>
 <table>
   <tr><th>Dial</th><th>Feature</th></tr>
   <tr><td><code>777</code></td><td>Echo test</td></tr>
@@ -167,168 +155,271 @@ cmake --build build --config Release
   <tr><td><code>999</code></td><td>Page every phone (auto-answer)</td></tr>
   <tr><td><code>980</code>–<code>989</code></td><td>Page a zone</td></tr>
   <tr><td><code>997</code></td><td>Multicast page</td></tr>
-  <tr><td><code>888</code></td><td>Meet-me conference (up to 4 legs, mixed on the board)</td></tr>
-  <tr><td><code>796</code></td><td>Voicemail retrieval</td></tr>
-  <tr><td><code>700</code>–<code>709</code></td><td>Park / retrieve a call (with hold music; if nobody picks it up within 90 s it rings the parker back)</td></tr>
-  <tr><td><code>*8</code> · <code>**&lt;ext&gt;</code></td><td>Pick up a call in your group · pick up one extension's call</td></tr>
-  <tr><td><code>555</code></td><td>Bridge to the 3CX media anchor (when configured)</td></tr>
+  <tr><td><code>888</code></td><td>Conference room (up to 4 participants)</td></tr>
+  <tr><td><code>796</code></td><td>Listen to voicemail</td></tr>
+  <tr><td><code>700</code>–<code>709</code></td><td>Park or retrieve a call; if nobody takes it within 90 s it rings the parker back</td></tr>
+  <tr><td><code>*8</code> · <code>**&lt;ext&gt;</code></td><td>Pick up a call in your group · pick up the call ringing another extension</td></tr>
 </table>
-<h3>In-call star codes (DTMF over SIP INFO)</h3>
+<h3>Codes during a call</h3>
+<p>They are sent as DTMF tones over SIP INFO. If your phone sends the tones inside the audio (RFC 2833/4733), these codes do not reach the board on calls between extensions.</p>
 <table>
   <tr><th>Code</th><th>Feature</th></tr>
   <tr><td><code>*60</code> / <code>*80</code></td><td>Do-not-disturb on / off</td></tr>
-  <tr><td><code>*72NNNN</code> / <code>*73</code></td><td>Forward always to NNNN / cancel it</td></tr>
-  <tr><td><code>*69</code></td><td>Hear the extension that last called you</td></tr>
+  <tr><td><code>*72NNNN</code> / <code>*73</code></td><td>Forward always to NNNN / cancel the forward</td></tr>
+  <tr><td><code>*69</code></td><td>Hear which extension called you last</td></tr>
   <tr><td><code>*11</code></td><td>Echo on the current call</td></tr>
 </table>
 <h3>Other features</h3>
 <ul>
-  <li>Extension-to-extension calls with PCMU, PCMA or G.722; hold and resume; UPDATE (RFC 3311); session timers (RFC 4028).</li>
-  <li>Blind and attended transfer (REFER + Replaces, RFC 3891).</li>
-  <li>Ring-all or hunt groups.</li>
-  <li>Per extension: forward always, on busy or on no answer; do-not-disturb; voicemail.</li>
-  <li>BLF lamps through the <code>dialog</code> event package (RFC 4235).</li>
-  <li>An ordered dial plan of up to 16 rules.</li>
-  <li>Web dashboard, HTTP API, phone provisioning, OTA updates and outbound email.</li>
+  <li>Hold and resume; blind and attended transfer (from the phone).</li>
+  <li>Ring groups (all at once) and hunt groups (one after another): Calls → Call handling.</li>
+  <li>A dial plan of up to 16 rules: Calls → Routing.</li>
+  <li>Busy lamps (BLF) on phones that have them.</li>
+  <li>Music on hold: Calls → Audio.</li>
 </ul>
-<p>Which features are proven on hardware and which have only passed the PC tests: <code>docs/FEATURE_ROADMAP.md</code>.</p>
 
-<h2>9. Outside lines: SIP trunk</h2>
-<p>Central Phone can register as a client with an <b>online PBX</b> or a SIP carrier over a SIP trunk (Outside lines → Trunks &amp; numbers). Local extensions can then call out and receive calls from the online PBX.</p>
+<h2 id="troncal" data-part="Using it">7. SIP trunk (outside calls)</h2>
+<p>A SIP trunk connects Central Phone to an <b>online PBX</b> or a SIP carrier, so extensions can call out and receive calls from outside. The board registers with the provider as if it were a phone.</p>
+<h3>Setting it up step by step</h3>
+<ol class="steps">
+  <li>Get the SIP account details from your provider: server, port, user (or main number), authentication ID and password.</li>
+  <li>In the dashboard, log in and go to <b>Outside lines → Trunks &amp; numbers</b>. At the bottom, under <b>SIP trunk</b>, press <b>Open SIP trunk setup</b> (it also opens directly at <code>http://&lt;board&gt;/setup/trunk</code>).</li>
+  <li><b>Carrier:</b> the provider's server in <i>Registrar / Server</i> and its port (usually 5060). <i>Outbound Proxy</i> only if the provider asks for one.</li>
+  <li><b>Identity:</b> <i>From user / main DID</i>, the account's user or main number; <i>Caller ID</i>, the number people you call will see (empty uses the one above).</li>
+  <li><b>Authentication:</b> <i>Authentication ID</i> (if different from the user) and <i>Authentication Password</i>. An empty password keeps the stored one.</li>
+  <li>Tick <b>Trunk enabled</b> and press <b>Save</b>. Back in the dashboard, the SIP trunk card shows the saved settings.</li>
+  <li>Try a call out and one from outside, and check the <a href="#registro">call log</a>: both should carry the “trunk” tag.</li>
+</ol>
+<div class="two">
+<figure><img src="img/setup-trunk.png" alt="Trunk setup page"><figcaption>Figure 5. The trunk setup page.</figcaption></figure>
+<figure><img src="img/en-trunk.png" alt="SIP trunk in the dashboard"><figcaption>Figure 6. The saved trunk, as the dashboard shows it.</figcaption></figure>
+</div>
 <ul>
-  <li>Calls to numbers that are not local extensions go out over the trunk according to the dial plan.</li>
-  <li>Calls arriving over the trunk are delivered to the configured extension.</li>
-  <li>Trunk calls go through the board (the board relays their audio), unlike internal calls.</li>
+  <li>Calls to numbers that are not local extensions go out over the trunk according to the dial plan (Calls → Routing).</li>
+  <li><b>DID → extension</b> (same section) decides which extension each inbound number rings.</li>
+  <li>The dashboard does not show whether the trunk is registered with the provider; check the provider's portal or make a test call.</li>
 </ul>
-<div class="note">In the original pocket-dial the direct SIP trunk is marked <b>deprecated</b>: the recommended path to the public network is a cloud media anchor (3CX, Apidaze; see <code>docs/ADR-002-PROGRAMMABLE-MEDIA-ANCHOR.md</code>). In the Central Phone install the SIP trunk to the online PBX works and is in daily use.</div>
-<p>If the online PBX has extensions with the same numbers as the local ones (e.g. 1002), a call arriving over the trunk can look just like an internal one. That is why the call log gained the “trunk” tag (next section).</p>
+<div class="note">pocket-dial marks the direct SIP trunk “deprecated” (hence the notice on its setup page) and recommends a cloud media anchor (3CX, Apidaze). The trunk keeps working unchanged, and Central Phone uses it every day with an online PBX.</div>
 
-<h2>10. Call log and the “trunk” tag</h2>
-<p>The board keeps a call detail record (CDR) of the last 32 calls, newest first, and backs it up to non-volatile storage (NVS) so it survives restarts. Viewing it requires a login. It is under <b>Live console → Recent calls</b> and through the API at <code>GET /api/cdr</code>.</p>
+<h2 id="registro" data-part="Using it">8. Call log and the “trunk” tag</h2>
+<p>The board keeps the last 32 calls and holds on to them across restarts. They are under <b>Live console → Recent calls</b> (the 20 newest) and, in summary, in the Overview. Viewing them needs a login.</p>
+<figure>
+  <img src="img/en-calllog.png" alt="Recent calls with the trunk tag">
+  <figcaption>Figure 7. Recent calls. Calls that crossed the trunk carry the orange “trunk” tag.</figcaption>
+</figure>
 <table>
-  <tr><th>Field</th><th>Meaning</th></tr>
-  <tr><td>Caller → Callee</td><td>Source and destination extensions or numbers</td></tr>
-  <tr><td>Start</td><td>Start time (in the configured time zone)</td></tr>
-  <tr><td>Duration</td><td>In seconds</td></tr>
+  <tr><th>Column</th><th>Meaning</th></tr>
+  <tr><td>Caller · Callee</td><td>Who called whom (extension or number)</td></tr>
   <tr><td>Result</td><td>Answered, busy, cancelled, unavailable or failed</td></tr>
-  <tr><td><span class="k" style="background:#fdebdc;color:#c25a12">trunk</span></td><td><b>New in Central Phone.</b> Shown when the call came in or went out over the SIP trunk. Internal calls do not carry it.</td></tr>
+  <tr><td>Length · When</td><td>Duration and how long ago</td></tr>
+  <tr><td><span class="k" style="background:#fdebdc;color:#c25a12">trunk</span></td><td><b>New in Central Phone.</b> The call came in or went out over the SIP trunk. Internal calls do not carry it.</td></tr>
 </table>
-<p>How to read it: a “1002 → 1001” call <b>with</b> the “trunk” tag came from the online PBX; <b>without</b> it, it came from a phone on your local network.</p>
-<div class="note">Calls logged before firmware <code>9a013d5</code> was installed have no tag, because that information was not stored then. The format is backward compatible: older firmware reads the new log without trouble.</div>
+<p><b>How to read it:</b> if the online PBX has extensions with the same numbers as the local ones, a “102 → 101” call can come from either side. <b>With</b> the “trunk” tag it came from the online PBX; <b>without</b> it, from a phone on your network.</p>
+<p class="note">Calls logged before firmware <code>9a013d5</code> carry no tag. Older firmware still reads the log.</p>
 
-<h2>11. Date, time and time zone</h2>
+<h2 id="hora" data-part="Using it">9. Date, time and time zone</h2>
 <ul>
-  <li>The board sets its clock over <b>SNTP</b> (internet) when it gets an IP address. Central Phone fixed the Wi-Fi, LAN8720 and display images, which never started SNTP; before, only the W5500 Ethernet image did.</li>
-  <li>Set the time zone in <b>Maintenance → Date and time</b>; it is stored on the board (NVS, <code>pbxcfg/tz_name</code>). Until it is set, the dashboard shows the time in your computer's zone and says so with “(this PC)”.</li>
-  <li>API: <code>GET/PUT /api/timezone</code>; <code>/api/status</code> includes <code>epoch</code> and <code>timezone</code>.</li>
+  <li>The board sets its clock over the internet (SNTP) every time it gets an address. “Board clock: SYNCED” says it has.</li>
+  <li>Pick the <b>time zone</b> under <b>Maintenance → Date and time</b> and press <b>Save time zone</b>, or <b>Use this browser's zone</b>. It is stored on the board.</li>
+  <li>Until you set it, the dashboard shows the time in your computer's zone and says so with “(this PC)”.</li>
 </ul>
+<figure class="half">
+  <img src="img/en-datetime.png" alt="Date and time">
+  <figcaption>Figure 8. Maintenance → Date and time.</figcaption>
+</figure>
 
-<h2>12. Updating the firmware</h2>
-<ol>
-  <li>Get the application <code>.bin</code> file (on GitHub Actions it is <code>build/SipServer.bin</code> inside the <code>firmware-esp32s3-wifi</code> or <code>firmware-esp32s3-eth</code> artifact).</li>
-  <li>Log in to the dashboard as administrator → <b>Maintenance → Firmware</b>, choose the firmware image (.bin) and upload it.</li>
-  <li>The board writes the image to the free OTA partition, verifies it and restarts. If the new image does not boot properly, the bootloader rolls back to the previous one.</li>
+<h2 id="firmware" data-part="Administration">10. Updating the firmware</h2>
+<div class="warn"><b>Always upload the image for your variant.</b> A Wi-Fi board takes the <b>Wi-Fi</b> image (<code>firmware-esp32s3-wifi</code>); a W5500 Ethernet board, the <code>eth</code> one. The wrong image boots with no network: the dashboard stops answering and the board has to be recovered over USB.</div>
+<ol class="steps">
+  <li>Get the application file: <code>SipServer.bin</code>, inside the <code>firmware-esp32s3-wifi</code> artifact on GitHub Actions (see the <a href="#dev">build appendix</a>).</li>
+  <li>Log in → <b>Maintenance → Firmware</b>. If an owner login exists (Security), this action needs it.</li>
+  <li>Under <b>Firmware image (.bin)</b> press Choose file, pick the <code>.bin</code> and press <b>Upload image</b>.</li>
+  <li>The board writes the image to the free partition (<code>ota_0</code> / <code>ota_1</code>), verifies it and restarts. If the new image does not boot properly, it goes back to the previous one by itself.</li>
   <li>Check the version by hovering over the “Central Phone” title.</li>
 </ol>
-<div class="warn"><b>Always upload the image for your variant.</b> This project's board is an ESP32-S3 on Wi-Fi, so the image being replaced is the <b>Wi-Fi</b> one: always use <code>firmware-esp32s3-wifi</code> (locally saved as <code>central-phone-esp32s3-wifi-&lt;version&gt;.bin</code>). The <code>eth</code> image is for boards with W5500 Ethernet: on a Wi-Fi board it would boot with no network, the dashboard would become unreachable and the board would have to be recovered over USB.</div>
-<p>Details and recovery: <code>docs/OTA.md</code> and <code>docs/COREDUMP.md</code>.</p>
+<figure class="half">
+  <img src="img/en-firmware.png" alt="Maintenance, Firmware">
+  <figcaption>Figure 9. Maintenance → Firmware.</figcaption>
+</figure>
 
-<h2>13. Security</h2>
-<p>Central Phone is built for a <b>flat, trusted local network</b>.</p>
+<h2 id="respaldo" data-part="Administration">11. Backup, restore and factory reset</h2>
+<h3>Backup</h3>
+<p><b>Maintenance → Backup and restore → Export settings</b> downloads the configuration as a JSON file. Without a password the file holds no secrets; with an <b>export password</b> (12 characters or more, needs an owner login) it adds an encrypted block with them. Keep that password: the block does not open without it.</p>
+<p>Take a backup after setting up the trunk and before every big change.</p>
+<h3>Restore</h3>
+<p><b>Import settings</b> loads an exported file. It replaces the settings the file contains (it does not merge them) and tells you what it applied.</p>
+<h3>Factory reset</h3>
+<p>Erases the administrator login and PIN, the settings, the trunk, credentials, forwards, the call log, voicemail and the saved Wi-Fi, then restarts the board. To prevent accidents you must type <code>ERASE</code> in the box. <b>It cannot be undone</b>: export a backup first.</p>
+
+<h2 id="usb" data-part="Administration">12. Recovery over USB</h2>
+<p>If the board does not boot, lost its network or got the wrong image, it can be flashed again over USB from a computer with Python and <code>esptool</code> (<code>pip install esptool</code>). The saved configuration (Wi-Fi, login, trunk) <b>is kept</b>, because it lives in another part of the flash.</p>
+<ol class="steps">
+  <li>Download and unzip the <code>firmware-esp32s3-wifi</code> artifact. It holds <code>build/bootloader/bootloader.bin</code>, <code>build/partition_table/partition-table.bin</code> and <code>build/SipServer.bin</code>.</li>
+  <li>Connect the board over USB. On Linux it shows up as <code>/dev/ttyACM0</code>; on Windows as a <code>COM</code> port. If it is not recognised, hold <b>BOOT</b> while plugging it in.</li>
+  <li>Flash it and make it boot from the first partition:
+<pre>esptool.py -p /dev/ttyACM0 -b 460800 --chip esp32s3 write_flash \
+  0x0     build/bootloader/bootloader.bin \
+  0x8000  build/partition_table/partition-table.bin \
+  0x20000 build/SipServer.bin
+esptool.py -p /dev/ttyACM0 --chip esp32s3 erase_region 0xf000 0x2000</pre>
+  The second command clears the OTA partition choice so the board boots the image just written.</li>
+  <li>Unplug the board and plug it back in. Within a couple of minutes the dashboard answers at its usual address.</li>
+</ol>
+<p class="note">Only to start from scratch: <code>esptool.py -p /dev/ttyACM0 erase_flash</code> erases <b>everything</b>, configuration included, before flashing. The board then returns to <code>admin</code>/<code>admin</code> and its <code>esp32-sipserver</code> network.</p>
+
+<h2 id="seguridad" data-part="Administration">13. Security</h2>
+<p>Central Phone is built for a <b>trusted local network</b>. The essentials:</p>
 <ul>
-  <li><b>Do not expose UDP 5060 or the dashboard to the internet</b>: no port forward, not “just for a minute”. SIP scanners find an open port within minutes.</li>
-  <li>Change the <code>admin</code>/<code>admin</code> login on first boot.</li>
-  <li>Give the extensions SIP passwords (especially those used by mobile phones) or use the registrar's <b>Secure</b> mode.</li>
-  <li>On the Wi-Fi image's own access point, turn on WPA2: it encrypts the dashboard, the signalling and the audio at once.</li>
-  <li>There is no flash encryption and no Secure Boot: whoever holds the board holds its secrets.</li>
-  <li>For remote access, use a VPN or an HTTPS reverse proxy (<code>docs/HTTPS_REVERSE_PROXY.md</code>).</li>
+  <li><b>Do not expose port 5060 or the dashboard to the internet</b>: no port forwarding, no UPnP, not “just for a moment”. SIP scanners find an open port within minutes and start trying extensions.</li>
+  <li><b>Change</b> <code>admin</code>/<code>admin</code> on first boot and use a long password. Also create an <b>owner login</b> (Security): it guards the most sensitive actions, such as uploading firmware.</li>
+  <li>On the board's own Wi-Fi network, turn on <b>WPA2</b> (Security → Wi-Fi access point security): it encrypts the dashboard, the signalling and the voice at once.</li>
+  <li>The flash is not encrypted: whoever holds the board can read its secrets. Keep it somewhere safe.</li>
+  <li>To get in from outside, use a VPN into your network, never an open port.</li>
 </ul>
-<p>Full threat model: <code>docs/THREAT_MODEL.md</code> and <code>docs/SECURITY_AUDIT.md</code>.</p>
+<div class="warn"><b>Per-extension passwords: not possible today.</b> The firmware can challenge for a password (digest authentication), but no current build lets you set an extension's SIP password from the dashboard: the <b>Secure</b> button under Devices is disabled. So <b>do not switch the registrar to Secure mode</b>: with no passwords it would shut every phone out (the dashboard refuses unless forced). The protection available is <b>Learn</b> mode with the MAC lock, which works on the same local network. Adding per-extension passwords is one of Central Phone's pending improvements.</div>
+<p><b>Calls nobody made:</b> if a call rings and drops by itself, check the log. If it carries “trunk”, it came from the online PBX: check the extensions and the security of that account there.</p>
+<figure class="half">
+  <img src="img/en-security.png" alt="Security">
+  <figcaption>Figure 10. System → Security.</figcaption>
+</figure>
 
-<h2>14. Emergency calls</h2>
+<h2 id="emergencias" data-part="Administration">14. Emergency calls</h2>
 <div class="warn"><b>Do not use Central Phone as your only way to call emergency services (911).</b> Always keep a mobile phone or a landline at hand.</div>
-<p>At the user's request, Central Phone <b>removed the 911/E911 screens from the dashboard</b>. The firmware keeps pocket-dial's safety logic intact:</p>
+<p>Central Phone removed the 911/E911 screens from the dashboard, but the firmware keeps pocket-dial's safeguard intact:</p>
 <ul>
   <li>A 911 or 933 (also 9911/9933, or one produced by a dial-plan rule) is caught before any other rule.</li>
-  <li>The only permitted route is the 3CX media anchor. It <b>never</b> goes out over a SIP trunk.</li>
-  <li>With no anchor connected, the call is refused with <code>503 Emergency Call Not Routable</code>. In Central Phone's typical setup (SIP trunk, no 3CX anchor) <b>911 cannot be dialled</b>.</li>
+  <li>The only permitted route is the 3CX media anchor. It <b>never</b> goes out over the SIP trunk.</li>
+  <li>With no anchor connected the call is refused. In Central Phone's usual setup (SIP trunk, no 3CX anchor) <b>911 cannot be dialled</b>.</li>
 </ul>
-<p>Deployment responsibilities: <code>docs/DEMARCATION.md</code> and <code>docs/AUDIT-LEGAL-E911-COMPLIANCE.md</code>.</p>
 
-<h2>15. Troubleshooting</h2>
+<h2 id="problemas" data-part="Administration">15. Troubleshooting</h2>
 <table>
   <tr><th>Symptom</th><th>What to check</th></tr>
-  <tr><td>The dashboard does not open</td><td>Correct IP address, same network, the board has finished booting. The dashboard is always available; a refused connection is a real fault (network or address).</td></tr>
-  <tr><td>“offline” appears</td><td>The browser stopped getting answers from the board: Wi-Fi, power, a restart in progress.</td></tr>
-  <tr><td>A phone will not register (403)</td><td>The extension is locked to another device. Forget it under Devices or give it a password.</td></tr>
-  <tr><td>A phone will not register (401)</td><td>The extension is secured: check the SIP password on the phone.</td></tr>
-  <tr><td>No audio, or one-way audio</td><td>NAT or a firewall between the phones (audio goes directly between them), incompatible codecs, a VPN on the mobile.</td></tr>
-  <tr><td>A call nobody made rings and drops</td><td>Check the call log: if it has “trunk”, it came from the online PBX (another extension or a scanner there). Set SIP passwords and do not open port 5060 to the internet.</td></tr>
-  <tr><td>Wrong time</td><td>No time zone set (Maintenance → Date and time) or the board has no internet access for SNTP.</td></tr>
-  <tr><td>Active alarms</td><td>Open them with the Alarms button; each one gives its cause.</td></tr>
+  <tr><td>The dashboard does not open</td><td>Correct address, same network, the board has finished booting. The dashboard is always on: a refused connection is a network or address problem. If the address changed, look it up in the router.</td></tr>
+  <tr><td>“offline” appears</td><td>The browser stopped getting answers: Wi-Fi, power, or a restart in progress.</td></tr>
+  <tr><td>No phone registers</td><td>Have you changed <code>admin</code>/<code>admin</code>? Until then the phone side does not start.</td></tr>
+  <tr><td>A phone gets 403</td><td>The extension is locked to another device. Forget it under Devices and register again.</td></tr>
+  <tr><td>No voice, or one-way voice</td><td>Both phones must reach each other on the network (the voice goes directly between them): a VPN on the mobile, a guest network or Wi-Fi client isolation prevents it. Also check they have PCMU/PCMA enabled.</td></tr>
+  <tr><td>Outside calls do not go out</td><td>Trunk details, that it is enabled, the dial plan, and the account's state in the provider's portal.</td></tr>
+  <tr><td>A call nobody made rings</td><td>Check the log: with “trunk” it came from the online PBX. Do not open 5060 to the internet.</td></tr>
+  <tr><td>Wrong time</td><td>No time zone set (Maintenance → Date and time) or the board has no internet access.</td></tr>
+  <tr><td>Alarms</td><td>Open them with the Alarms button: each one gives its cause. Acknowledge silences them until they change.</td></tr>
+  <tr><td>The board does not answer after an update</td><td>Wait two minutes (it may be rolling back to the previous image). If it still does not answer, <a href="#usb">recover it over USB</a>.</td></tr>
 </table>
-<p>Full guide: <code>docs/TROUBLESHOOTING.md</code> and <code>docs/INCIDENT_PLAYBOOK.md</code>.</p>
 
-<h2>16. HTTP API</h2>
-<p>Everything the dashboard does can be done over HTTP. Write operations need an administrator session and the CSRF token from <code>/api/admin/status</code>. Some useful endpoints:</p>
+<h2 id="limites" data-part="Administration">16. System limits</h2>
+<p>Values for the ESP32-S3 image (Wi-Fi and Ethernet):</p>
+<table>
+  <tr><th>Resource</th><th>Limit</th></tr>
+  <tr><td>Phones registered at once</td><td>32</td></tr>
+  <tr><td>Simultaneous calls</td><td>8</td></tr>
+  <tr><td>Participants in the <code>888</code> conference</td><td>4</td></tr>
+  <tr><td>Dial-plan rules</td><td>16</td></tr>
+  <tr><td>Call log</td><td>32 stored (the console shows 20)</td></tr>
+  <tr><td>Park orbits</td><td>10 (<code>700</code>–<code>709</code>)</td></tr>
+  <tr><td>Codecs</td><td>PCMU, PCMA and G.722 between phones; PCMU only when the board answers (voicemail, conference, music on hold, tones)</td></tr>
+</table>
+<p>On Wi-Fi the real limit is usually signal quality: if the voice breaks up, move the board closer to the router or use the Ethernet version.</p>
+
+<h2 id="glosario" data-part="Administration">17. Glossary</h2>
+<dl class="gl">
+  <dt>Phone system (PBX)</dt><dd>Equipment that connects the phones of a site with each other and with the outside.</dd>
+  <dt>SIP</dt><dd>The protocol IP phones use to register and set up calls.</dd>
+  <dt>Extension</dt><dd>A phone's internal number (101, 102…).</dd>
+  <dt>Registration</dt><dd>A phone telling the PBX “I am here, I am 101”.</dd>
+  <dt>SIP trunk</dt><dd>The PBX's connection to a provider or an online PBX for outside calls.</dd>
+  <dt>DID</dt><dd>An outside number that arrives over the trunk and is assigned to an extension.</dd>
+  <dt>RTP</dt><dd>The voice stream of a call.</dd>
+  <dt>Codec</dt><dd>How the voice is encoded. G.711 (PCMU/PCMA) is the standard; G.722 sounds better.</dd>
+  <dt>DTMF</dt><dd>The phone's key tones; used for codes such as <code>*60</code> and <code>*72</code>.</dd>
+  <dt>NAT</dt><dd>What the router does so several devices share one internet address; it can break the voice between different networks.</dd>
+  <dt>OTA</dt><dd>Firmware update over the network, without a cable.</dd>
+  <dt>MAC</dt><dd>The hardware identifier of a device's network interface; the board uses it to lock extensions.</dd>
+  <dt>NVS</dt><dd>The board's storage for configuration; it survives restarts and updates.</dd>
+  <dt>Media anchor</dt><dd>A cloud service (3CX, Apidaze) pocket-dial can use instead of the trunk; the only route for 911.</dd>
+</dl>
+
+<h2 id="interno" class="app" data-part="Technical appendices">A. How it works inside</h2>
+<ul>
+  <li>Phones talk SIP to the board over <b>UDP 5060</b>; the dashboard uses <b>HTTP 80</b>.</li>
+  <li>The engine is a <b>B2BUA</b>: it ends each call leg and starts the next one itself, rewriting the <code>Contact</code> header to stay in the dialog.</li>
+  <li>SDP passes through unchanged, so two G.722 phones talk wideband. An offer with none of PCMU, PCMA or G.722 is refused with 488 before anything rings.</li>
+  <li>Voice goes phone to phone. The board handles it (in PCMU) only when it answers itself: tone, conference, voicemail, music on hold, multicast paging, park and anchor. The <code>777</code> echo returns the caller's offer and does not pass through the board.</li>
+  <li>Standards: UPDATE (RFC 3311), session timers (RFC 4028), attended transfer with REFER + Replaces (RFC 3891), BLF through the <code>dialog</code> package (RFC 4235), DTMF over SIP INFO (RFC 6086).</li>
+</ul>
+<pre>Phone 101 --SIP UDP 5060-- [ Central Phone / ESP32-S3 ] --SIP UDP 5060-- Phone 102
+     \______________________ voice (RTP) straight between phones _____________________/
+Browser --HTTP 80--> dashboard             SIP trunk <--> online PBX / carrier</pre>
+<h3>Hardware</h3>
+<table>
+  <tr><th>Image</th><th>Board</th><th>Good for</th></tr>
+  <tr><td><code>wifi</code></td><td>Any ESP32-S3 (8 MB of flash or more)</td><td>No cables; joins your Wi-Fi or runs its own network</td></tr>
+  <tr><td><code>eth</code></td><td>W5500 over SPI (LilyGO T-ETH-ELITE with PoE; Waveshare ESP32-S3-ETH)</td><td>A fixed install; the best tested</td></tr>
+  <tr><td><code>display</code></td><td>Guition JC3248W535, 3.5" touchscreen</td><td>A wallboard</td></tr>
+  <tr><td><code>lan8720</code></td><td>Classic ESP32 + LAN8720 (LilyGO T-Internet-COM)</td><td>Older boards; built from source</td></tr>
+</table>
+<p>Partitions: <code>nvs</code> 0x9000 · <code>otadata</code> 0xF000 · <code>ota_0</code> 0x20000 · <code>ota_1</code> 0x620000 · <code>coredump</code> · <code>prompts</code> · <code>cfgseed</code>. Details in <code>docs/HARDWARE.md</code> and <code>docs/FLASHING.md</code>.</p>
+
+<h2 id="api" class="app" data-part="Technical appendices">B. HTTP API</h2>
+<p>Everything the dashboard does can be done over HTTP. Writes need an administrator session and the CSRF token from <code>/api/admin/status</code> (header <code>X-CSRF</code>).</p>
 <table>
   <tr><th>Method and path</th><th>Use</th></tr>
-  <tr><td><code>GET /api/status</code></td><td>Overall status: version, uptime, registrations, calls, <code>epoch</code>, <code>timezone</code></td></tr>
-  <tr><td><code>GET /api/cdr</code></td><td>Call log (needs a session); every record includes <code>"trunk": true|false</code></td></tr>
+  <tr><td><code>GET /api/status</code></td><td>Status: version, uptime, memory, <code>epoch</code>, <code>timezone</code>; with a session also phones and calls</td></tr>
+  <tr><td><code>GET /api/cdr</code></td><td>Call log (needs a session); every record has <code>"trunk": true|false</code></td></tr>
   <tr><td><code>GET/PUT /api/timezone</code></td><td>Read or set the time zone</td></tr>
-  <tr><td><code>POST /api/registrar</code></td><td>Registrar mode (learn / secure)</td></tr>
+  <tr><td><code>GET/POST /api/trunk</code></td><td>Read or save the SIP trunk (the password is never returned)</td></tr>
+  <tr><td><code>GET/POST /api/registrar</code></td><td>Registrar mode and adopted devices</td></tr>
+  <tr><td><code>POST /api/dnd</code>, <code>/api/forward</code>, <code>/api/voicemail</code></td><td>Per-extension options</td></tr>
+  <tr><td><code>POST /api/config/export</code>, <code>/api/config/import</code></td><td>Backup and restore</td></tr>
+  <tr><td><code>GET /api/ota/status</code>, <code>POST /api/ota/upload</code></td><td>Firmware update</td></tr>
   <tr><td><code>GET /metrics</code></td><td>Prometheus-format metrics</td></tr>
 </table>
-<p>A <code>/api/cdr</code> record:</p>
-<pre>[ { "caller": "5551234567", "callee": "1001", "startMs": 1764787200000,
-    "ageSec": 42, "duration": 37, "result": "answered", "trunk": true } ]</pre>
+<pre>GET /api/cdr
+[ { "caller": "5512345678", "callee": "101", "startMs": 1764787200000,
+    "ageSec": 240, "duration": 95, "result": "answered", "trunk": true } ]</pre>
 <p>Full reference: <code>docs/API.md</code>.</p>
 
-<h2>17. Building and development</h2>
+<h2 id="dev" class="app" data-part="Technical appendices">C. Building and development</h2>
 <h3>Repository layout</h3>
-<pre>src/     the PBX engine (SIP, media, HTTP, helpers), shared by every target
-main/    ESP-IDF entry points per board, drivers, display UI
-web/     dashboard sources: index.html, app.css and web/app/*.js (incl. 01-lang-es.js)
-tests/   host unit and scenario tests, interop suite
-tools/   gen_index_html.py, preview.py, bench, soak, OTA and CI helpers
-docs/    guides, design notes and this manual (docs/manual/)</pre>
-<h3>Firmware (ESP-IDF v6) on GitHub Actions</h3>
+<pre>src/     the PBX engine (SIP, media, HTTP), shared by every target
+main/    ESP-IDF start-up per board, drivers, display UI
+web/     dashboard sources: index.html, app.css, web/app/*.js (01-lang-es.js = Spanish)
+tests/   PC tests (Google Test) and interop suite
+tools/   gen_index_html.py, preview.py and CI, bench and OTA helpers
+docs/    documentation; this manual in docs/manual/ (build.py prints the PDFs)</pre>
+<h3>Firmware on GitHub Actions</h3>
 <ul>
-  <li>The <code>ci.yml</code> workflow is started by hand (workflow_dispatch) on the branch; a push to <code>main</code> also triggers it. <code>release.yml</code> runs on <code>v*</code> tags.</li>
-  <li>It produces the <code>firmware-esp32s3-wifi</code> and <code>firmware-esp32s3-eth</code> artifacts.</li>
-  <li>The hardware-in-the-loop (HIL) job needs a self-hosted runner and can be ignored.</li>
+  <li>Needs ESP-IDF v6. The <code>ci.yml</code> workflow is started by hand (Actions → CI → Run workflow) on the branch; a push to <code>main</code> also starts it. <code>release.yml</code> runs on <code>v*</code> tags.</li>
+  <li>When it finishes, the run offers the <code>firmware-esp32s3-wifi</code> and <code>firmware-esp32s3-eth</code> artifacts.</li>
+  <li>The “Hardware-in-the-loop” job needs pocket-dial's own bench and stays queued: it can be ignored.</li>
 </ul>
 <h3>Web dashboard</h3>
 <ul>
-  <li><code>tools/gen_index_html.py</code> assembles the page from <code>web/</code> and generates <code>index_html.h</code>; CI checks it is up to date with <code>--check</code>. The gzip copy is generated per target at build time.</li>
+  <li><code>tools/gen_index_html.py</code> assembles the page from <code>web/</code> and generates <code>src/Helpers/index_html.h</code>; CI checks it is current (<code>--check</code>). The gzip copy is generated at build time.</li>
   <li><code>python3 tools/preview.py --board &lt;IP&gt;</code> serves the dashboard from <code>web/</code> and forwards the API to a real board, to try changes without flashing.</li>
-  <li>CSS restrictions: no backslashes, double quotes or <code>url()</code> with a scheme.</li>
+  <li>The CSS allows no backslashes, double quotes or <code>url()</code> with a scheme.</li>
 </ul>
-<h3>PC tests</h3>
-<pre>cmake -B build-host -S . &amp;&amp; cmake --build build-host
-./build-host/sip_parser_tests          # Google Test suite
+<h3>On a PC</h3>
+<pre>cmake -B build -S . -DCMAKE_BUILD_TYPE=Release &amp;&amp; cmake --build build
+./build/SipServer --ip 127.0.0.1 --port 5060 --web 8080     # the PBX on your PC
+./build/sip_parser_tests                                   # tests
 python3 -m unittest tests.tools.test_gen_index_html</pre>
+<h3>This manual</h3>
+<p>The sources are <code>docs/manual/manual.html</code> (Spanish), <code>manual.en.html</code> (English) and <code>manual.css</code>. <code>python3 docs/manual/build.py</code> writes the contents with their pages and prints both PDFs with Google Chrome (it needs poppler's <code>pdftotext</code>).</p>
 
-<h2>18. What Central Phone changes from pocket-dial</h2>
-<p>Branch <code>ui-redesign</code> of <code>itelmex/central-phone</code>, on top of pocket-dial v1.8.0:</p>
-<table>
-  <tr><th>Commit</th><th>Change</th></tr>
-  <tr><td><code>d1a68b5</code></td><td>Readable light/dark theme, grouped navigation, EN/ES switch, polling only the visible section</td></tr>
-  <tr><td><code>a542a8a</code></td><td>The whole dashboard in Spanish (807 strings), <code>?lang=</code> parameter</td></tr>
-  <tr><td><code>ac12601</code></td><td>Alarms in a button and dialog; date, time and zone in the status strip</td></tr>
-  <tr><td><code>ac724ec</code></td><td>911/E911 screens removed (the firmware safeguard stays)</td></tr>
-  <tr><td><code>b19d192</code></td><td>Static gzip dashboard with ETag/304; board clock with time zone; CSRF token via <code>/api/admin/status</code></td></tr>
-  <tr><td><code>78914bf</code> · <code>0512da3</code> · <code>a136aab</code></td><td>Fixes to the login dialog, HTTP headers and static analysis</td></tr>
-  <tr><td><code>f880b3c</code> · <code>a1cfdf6</code></td><td>CI also publishes the Wi-Fi firmware; smoke test fetches the compressed page</td></tr>
-  <tr><td><code>0798e7c</code></td><td>Tonal colour palette for both themes; amber/red alarm button; “online” and role tags hidden</td></tr>
-  <tr><td><code>6682f65</code></td><td>“Central Phone” title with “pocket-dial” subtitle; firmware version as a tooltip</td></tr>
-  <tr><td><code>79f434d</code></td><td>SNTP on the Wi-Fi, LAN8720 and display images too</td></tr>
-  <tr><td><code>9cfa7f7</code></td><td>Project renamed central-phone</td></tr>
-  <tr><td><code>488c039</code> · <code>88798c2</code></td><td>Coloured card and group titles; browser tab says “Central Phone”</td></tr>
-  <tr><td><code>9a013d5</code></td><td>Call log: “trunk” tag on calls that cross the SIP trunk</td></tr>
-</table>
+<h2 id="novedades" class="app" data-part="Technical appendices">D. What's new in Central Phone</h2>
+<p>What Central Phone adds to pocket-dial v1.8.0. The commit-by-commit list is in <code>CHANGELOG.md</code>.</p>
+<ul>
+  <li><b>New dashboard:</b> grouped menu, colourful light and dark themes, everything in English and Spanish, alarms in a dialog, coloured card titles, the “Central Phone” name.</li>
+  <li><b>Clock:</b> the board's date, time and time zone in the status strip; the zone is set under Maintenance.</li>
+  <li><b>Faster:</b> the dashboard is compressed and cached by the browser; only the visible section is polled.</li>
+  <li><b>Call log:</b> “trunk” tag on calls that cross the SIP trunk.</li>
+  <li><b>Fixes:</b> internet time (SNTP) now works on the Wi-Fi, LAN8720 and display images; login dialog, HTTP headers and static analysis.</li>
+  <li><b>Build:</b> GitHub Actions publishes the Wi-Fi firmware too.</li>
+  <li><b>Removed:</b> the 911/E911 screens from the dashboard (the firmware safeguard stays).</li>
+</ul>
 
-<h2>19. Credits and licenses</h2>
+<h2 id="creditos" class="app" data-part="Technical appendices">Credits and licenses</h2>
 <div class="credit c1">
   <h4>Original version: SipServer</h4>
   <p>Author: <b>BarGabriel</b> — <span class="mono">github.com/BarGabriel/SipServer</span></p>
@@ -336,18 +427,18 @@ python3 -m unittest tests.tools.test_gen_index_html</pre>
 </div>
 <div class="credit c2">
   <h4>Base version: pocket-dial</h4>
-  <p>Author: <b>GlomarGadaffi</b> (Glomar) — <span class="mono">github.com/GlomarGadaffi/pocket-dial</span> · site <span class="mono">glomargadaffi.github.io/pocket-dial</span></p>
+  <p>Author: <b>GlomarGadaffi</b> (Glomar) — <span class="mono">github.com/GlomarGadaffi/pocket-dial</span> · <span class="mono">glomargadaffi.github.io/pocket-dial</span></p>
   <p>Turned SipServer into a complete PBX for ESP32/ESP32-S3: B2BUA engine, registrar with Learn/Secure modes, transfers, park, groups, paging, conference, voicemail, dial plan, trunk and media anchors, emergency safeguards, web dashboard, HTTP API, OTA, provisioning, browser flasher, tests and documentation. Copyright © 2024–2026 GlomarGadaffi. <b>Apache 2.0</b> License (<code>LICENSE</code>, <code>NOTICE</code>).</p>
-  <p>All of the telephony engine this manual describes is pocket-dial's work; Central Phone uses it as is, with the fixes listed in section 18.</p>
+  <p>All of the telephony engine this manual describes is pocket-dial's work.</p>
 </div>
 <div class="credit c3">
   <h4>New version: Central Phone</h4>
   <p>Author: <b>itelmex</b> — <span class="mono">github.com/itelmex/central-phone</span> (2026)</p>
-  <p>Redesigned web dashboard (colourful light/dark theme, grouped navigation, English and Spanish, alarms in a dialog, clock and time zone), compressed and cached dashboard, SNTP on every image, the “trunk” tag in the call log, Wi-Fi firmware published by CI, the new “Central Phone” name and identity, and this manual.</p>
+  <p>Redesigned web dashboard, clock and time zone, compressed and cached dashboard, SNTP on every image, the “trunk” tag in the call log, Wi-Fi firmware in CI, the “Central Phone” name and identity, and this manual.</p>
   <p>Developed with the help of <b>Claude Code</b> (Anthropic), credited as co-author on the commits.</p>
-  <p>Central Phone's modifications are distributed under the same <b>Apache 2.0</b> License as the base project, keeping the copyright and attribution notices of the earlier authors.</p>
+  <p>The modifications are distributed under the same <b>Apache 2.0</b> License as the base project, keeping the copyright and attribution notices of the earlier authors.</p>
 </div>
-<p style="margin-top:14px;color:var(--muted);font-size:9pt">Trademarks mentioned (ESP32, Espressif, 3CX, Apidaze, LilyGO, Waveshare, Guition, Google Chrome) belong to their respective owners and are cited for reference only. The software is provided “as is”, without warranty, under the terms of its licenses.</p>
+<p style="margin-top:14px;color:var(--muted);font-size:9pt">Trademarks mentioned (ESP32, Espressif, 3CX, Apidaze, LilyGO, Waveshare, Guition, Linphone, Zoiper, MicroSIP, Google Chrome) belong to their owners and are cited for reference only. The software is provided “as is”, without warranty, under its licenses.</p>
 
 </body>
 </html>

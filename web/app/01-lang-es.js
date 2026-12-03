@@ -589,7 +589,7 @@ var I18N_ES={
 "Service account key": "Clave de la cuenta de servicio",
 "Session expired. Log in again to continue.": "Sesión vencida. Inicie sesión de nuevo para continuar.",
 "Session expired: log in again to continue.": "Sesión vencida: inicie sesión de nuevo para continuar.",
-"Set": "Configurado",
+"Set": "Configurar",
 "Set from this page": "Configurar desde esta página",
 "Set the admin login first. Phones cannot register until you do: SIP stays off until a real admin login is set.": "Configure primero el login de administrador. Los teléfonos no pueden registrarse hasta que lo haga: SIP permanece apagado hasta que se configure un login de administrador real.",
 "Set the notify list in Security": "Configure la lista de notificación en Seguridad",
