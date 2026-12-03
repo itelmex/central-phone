@@ -390,6 +390,7 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 .bay-title{background:var(--ks);color:var(--k);border-radius:var(--r) var(--r) 0 0}
 .bay-title .well{color:var(--k)}
 *:nth-of-type(2n)>.bay-title{--k:var(--c-purple);--ks:var(--c-purple-s)}
+.trunk-tag{background:var(--c-orange-s);color:var(--c-orange);font-family:var(--f-ui)}
 </style>
 </head>
 <body>
@@ -460,12 +461,12 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 </fieldset>
 </form>
 </div>
-<section id="sec-overview" hidden tabindex="-1" aria-label="Overview">
-<div class="sec-head">
 )html1";
 
 static const char PD_HTML_2[] =
-R"html2(<span class="unit" style="margin:0">MAIN &middot; overview</span>
+R"html2(<section id="sec-overview" hidden tabindex="-1" aria-label="Overview">
+<div class="sec-head">
+<span class="unit" style="margin:0">MAIN &middot; overview</span>
 <button type="button" class="rbtn" onclick="refreshNow()" title="Refresh now">REFRESH</button>
 </div>
 <fieldset>
@@ -2820,6 +2821,7 @@ R"html23("Routing failed to start: ": "El ruteo no pudo iniciar: ",
 "calls": "llamadas",
 "connecting": "conectando",
 "offline": "sin conexión",
+"trunk": "troncal",
 "converts anything else. 8 MB max; a failed upload leaves the existing clip untouched.": "convierte cualquier otra cosa. Máximo 8 MB; una subida fallida deja intacto el clip existente.",
 "datagrams": "datagramas",
 "digits, X, or a trailing *": "dígitos, X, o un * final",
@@ -5210,7 +5212,9 @@ var rows=(c.recs||[]).slice(0,CON_CDR_MAX);
 rows.forEach(r=>{
 var res=conResultState(r.result);
 var tr=conNode("tr");
-tr.appendChild(conTd(r.caller,"mono"));
+var who=conTd(r.caller,"mono");
+if(r.trunk){var tg=conNode("span");tg.className="tag trunk-tag";tg.textContent="trunk";who.appendChild(document.createTextNode(" "));who.appendChild(tg);}
+tr.appendChild(who);
 tr.appendChild(conTd(r.callee,"mono"));
 tr.appendChild(conTd(conState(res[0],res[1],res[2])));
 tr.appendChild(conTd(fmtClock(r.duration),"mono num"));

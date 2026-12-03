@@ -78,7 +78,8 @@ namespace
 			     << "\"startMs\":" << r.startMs << ","
 			     << "\"ageSec\":" << ageSec << ","
 			     << "\"duration\":" << r.durationSec << ","
-			     << "\"result\":\"" << cdrResultToString(r.result) << "\"}";
+			     << "\"result\":\"" << cdrResultToString(r.result) << "\","
+			     << "\"trunk\":" << (r.trunk ? "true" : "false") << "}";   // central-phone
 		}
 		json << "]";
 		return json.str();

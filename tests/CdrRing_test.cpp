@@ -270,3 +270,64 @@ TEST(CdrRingClearAll, EmptiesEverySlotAndNothingResurfaces)
 	for (size_t i = 0; i < n; ++i)
 		EXPECT_EQ(ring.lastCallerFor("old-callee-" + std::to_string(i)), "") << i;
 }
+
+// central-phone: a call that crossed the SIP trunk is marked in the log. The
+// mark is a sixth field, written only for trunk calls, so a ring without one
+// is byte-for-byte the old format and older firmware still loads a new ring.
+TEST(CdrRingTrunkMark, ATrunkRecordCarriesASixthFieldAndLocalOnesDoNot)
+{
+	std::array<CallDetailRecord, POCKETDIAL_CDR_RECORDS> ring{};
+	ring[0] = makeRecord("5551234567", "1001", 1000, 42, CdrResult::Answered);
+	ring[0].trunk = true;
+	ring[1] = makeRecord("1002", "1001", 2000, 0, CdrResult::Cancelled);
+	CdrRingBlob blob;
+	CdrRing::serializeForPersist(ring, /*head=*/2, /*count=*/2, blob);
+	EXPECT_STREQ(blob.text, "5551234567\t1001\t1000\t42\t0\t1\n1002\t1001\t2000\t0\t2\n");
+}
+
+TEST(CdrRingTrunkMark, TheMarkSurvivesARoundTripAndAnOldBlobLoadsUnmarked)
+{
+	std::array<CallDetailRecord, POCKETDIAL_CDR_RECORDS> src{};
+	src[0] = makeRecord("5551234567", "1001", 1000, 42, CdrResult::Answered);
+	src[0].trunk = true;
+	src[1] = makeRecord("1002", "1001", 2000, 0, CdrResult::Cancelled);
+	CdrRingBlob blob;
+	CdrRing::serializeForPersist(src, /*head=*/2, /*count=*/2, blob);
+
+	CdrRing ring;
+	ASSERT_EQ(ring.loadFromText(blob.text), 2u);
+	const std::vector<CallDetailRecord> snap = ring.snapshot();   // newest first
+	ASSERT_EQ(snap.size(), 2u);
+	EXPECT_FALSE(snap[0].trunk);
+	EXPECT_EQ(snap[0].caller, "1002");
+	EXPECT_TRUE(snap[1].trunk);
+	EXPECT_EQ(snap[1].caller, "5551234567");
+
+	// A blob written by firmware before the mark: five fields, nothing marked.
+	ASSERT_EQ(ring.loadFromText("5551234567\t1001\t1000\t42\t0\n"), 1u);
+	EXPECT_FALSE(ring.snapshot()[0].trunk);
+}
+
+TEST(CdrRingTrunkMark, AFullRingOfMaximalTrunkRecordsStillFitsAndParses)
+{
+	std::vector<CallDetailRecord> records;
+	const std::string maxAor(200, 'z');
+	for (size_t i = 0; i < POCKETDIAL_CDR_RECORDS; ++i)
+	{
+		records.push_back(makeRecord(maxAor, maxAor, UINT64_MAX, UINT32_MAX, CdrResult::Failed));
+		records.back().trunk = true;
+	}
+	size_t head = 0;
+	auto ring = makeRing(records, 0, head);
+	CdrRingBlob blob;
+	CdrRing::serializeForPersist(ring, head, POCKETDIAL_CDR_RECORDS, blob);
+	const size_t len = strnlen(blob.text, sizeof(blob.text));
+	ASSERT_LT(len, sizeof(blob.text));
+	auto parsed = pbxpersist::deserializeBlob(std::string(blob.text, len));
+	ASSERT_EQ(parsed.size(), static_cast<size_t>(POCKETDIAL_CDR_RECORDS));
+	for (const auto& rec : parsed)
+	{
+		ASSERT_EQ(rec.size(), 6u);
+		EXPECT_EQ(rec[5], "1");
+	}
+}

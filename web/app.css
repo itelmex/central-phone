@@ -432,3 +432,4 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 .bay-title{background:var(--ks);color:var(--k);border-radius:var(--r) var(--r) 0 0}
 .bay-title .well{color:var(--k)}
 *:nth-of-type(2n)>.bay-title{--k:var(--c-purple);--ks:var(--c-purple-s)}
+.trunk-tag{background:var(--c-orange-s);color:var(--c-orange);font-family:var(--f-ui)}

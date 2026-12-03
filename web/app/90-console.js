@@ -160,7 +160,9 @@ function conRenderCdr(c){
   rows.forEach(r=>{
     var res=conResultState(r.result);
     var tr=conNode("tr");
-    tr.appendChild(conTd(r.caller,"mono"));
+    var who=conTd(r.caller,"mono");
+    if(r.trunk){var tg=conNode("span");tg.className="tag trunk-tag";tg.textContent="trunk";who.appendChild(document.createTextNode(" "));who.appendChild(tg);}
+    tr.appendChild(who);
     tr.appendChild(conTd(r.callee,"mono"));
     tr.appendChild(conTd(conState(res[0],res[1],res[2])));
     tr.appendChild(conTd(fmtClock(r.duration),"mono num"));

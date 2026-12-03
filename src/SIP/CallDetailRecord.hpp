@@ -71,6 +71,7 @@ struct CallDetailRecord
 	                          // (same basis as HttpServer uptime)
 	uint32_t    durationSec = 0; // talk time in seconds (0 if never connected)
 	CdrResult   result = CdrResult::Failed;
+	bool        trunk = false;   // central-phone: the call crossed the SIP trunk (either way)
 };
 
 #endif

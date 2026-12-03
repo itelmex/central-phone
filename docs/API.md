@@ -1515,7 +1515,8 @@ Returns the in-memory Call Detail Record ring (most recent calls first). Read-on
     "startMs": 1723180800000,
     "ageSec": 42,
     "duration": 37,
-    "result": "answered"
+    "result": "answered",
+    "trunk": false
   }
 ]
 ```
@@ -1536,6 +1537,7 @@ An empty ring is `[]`. The ring holds `POCKETDIAL_CDR_RECORDS` = **32** entries
 | `ageSec` | Integer | Seconds since the call started, derived from the same steady-clock basis as `startMs`. This is the field to use for "how long ago"; `startMs` is not convertible to a date. |
 | `duration` | Integer | Call length in seconds. |
 | `result` | String | How the call ended. Exactly one of `answered`, `busy`, `cancelled`, `unavailable`, `failed` (`cdrResultToString()` in `src/SIP/CallDetailRecord.hpp`). `failed` is also the fallback for an unmapped enumerator. |
+| `trunk` | Boolean | `true` when the call crossed the SIP trunk, in either direction (central-phone). `caller` is then the number the carrier sent, not a local extension. |
 
 `result` is never `"completed"`. No such string exists in the firmware, so a client switching on it matches nothing. The answered case is `"answered"`.
 

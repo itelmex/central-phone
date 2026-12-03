@@ -736,6 +736,7 @@ var I18N_ES={
 "calls": "llamadas",
 "connecting": "conectando",
 "offline": "sin conexión",
+"trunk": "troncal",
 "converts anything else. 8 MB max; a failed upload leaves the existing clip untouched.": "convierte cualquier otra cosa. Máximo 8 MB; una subida fallida deja intacto el clip existente.",
 "datagrams": "datagramas",
 "digits, X, or a trailing *": "dígitos, X, o un * final",

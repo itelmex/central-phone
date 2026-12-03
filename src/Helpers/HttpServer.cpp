@@ -3490,7 +3490,8 @@ void HttpServer::sendApiCdr(int sock)
 		    .s("\"startMs\":").n(r.startMs).s(",")
 		    .s("\"ageSec\":").n(ageSec).s(",")
 		    .s("\"duration\":").n(r.durationSec).s(",")
-		    .s("\"result\":\"").s(cdrResultToString(r.result)).s("\"}");
+		    .s("\"result\":\"").s(cdrResultToString(r.result)).s("\",")
+		    .s("\"trunk\":").s(r.trunk ? "true" : "false").s("}");
 	}
 	json.s("]");
 

@@ -333,7 +333,10 @@ void CdrRing::serializeForPersist(
 		appendField(out.text, cap, used, r.callee, kMaxAorRaw, '\t');
 		appendUInt(out.text, cap, used, r.startMs, 20, '\t');
 		appendUInt(out.text, cap, used, r.durationSec, 10, '\t');
-		appendUInt(out.text, cap, used, static_cast<uint64_t>(r.result), 1, '\n');
+		// central-phone: a trunk call carries a sixth field "1". Older firmware
+		// reads only the first five, so a downgrade still loads the ring.
+		appendUInt(out.text, cap, used, static_cast<uint64_t>(r.result), 1, r.trunk ? '\t' : '\n');
+		if (r.trunk) appendField(out.text, cap, used, "1", 1, '\n');
 	}
 	out.len = static_cast<uint16_t>(used);
 	// Issue #470: an empty ring is persisted as the ABSENCE of one (clearAll(),
@@ -373,6 +376,7 @@ size_t CdrRing::loadFromText(std::string_view text)
 		int ri = atoi(rec[4].c_str());
 		r.result = (ri >= 0 && ri <= static_cast<int>(CdrResult::Failed))
 			? static_cast<CdrResult>(ri) : CdrResult::Failed;
+		r.trunk = rec.size() >= 6 && rec[5] == "1";
 		// Records were serialized oldest-first; append preserving order.
 		_ring[_head] = std::move(r);
 		_head = (_head + 1) % POCKETDIAL_CDR_RECORDS;
@@ -387,6 +391,7 @@ const CallDetailRecord& CdrRing::record(const std::shared_ptr<Session>& session,
 	CallDetailRecord rec;
 	rec.caller = std::string(srcNumber);
 	rec.callee = std::string(destNumber);
+	rec.trunk = session && session->isTrunk();
 
 	uint64_t startMs = nowEpochMs();
 	uint32_t durationSec = 0;
