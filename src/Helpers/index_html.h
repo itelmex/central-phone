@@ -1980,7 +1980,7 @@ if(location.hash!=="#"+name){
 if(replace&&window.history&&history.replaceState)history.replaceState(null,"","#"+name);
 else location.hash=name;}
 var link=document.querySelector('[data-sec="'+name+'"]');
-document.title=(link?link.textContent.trim():name)+" - pocket-dial";
+document.title=(link?link.textContent.trim():name)+" - "+(window.PD_PRODUCT||"Central Phone");
 if(changed){sig.nav.set(name);poll.sync();}
 var sec=$("sec-"+name);
 if(focus&&sec&&!adminState.needsSetup)sec.focus({preventScroll:true});};
@@ -2976,7 +2976,8 @@ document.documentElement.lang=I18N.lang;
 if(save)try{localStorage.setItem(LKEY,I18N.lang);}catch(e){}
 obs.disconnect();
 walk(document.body);
-document.title=I18N.t(document.title.replace(/ - pocket-dial$/,""))+" - pocket-dial";
+var pn=" - "+(window.PD_PRODUCT||"Central Phone");
+document.title=I18N.t(document.title.split(pn)[0])+pn;
 obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});
 var b=$("lang-btn");
 if(b)b.textContent=I18N.lang==="es"?"EN":"ES";

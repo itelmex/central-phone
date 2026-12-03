@@ -70,7 +70,8 @@ var I18N={lang:"en"};
   if(save)try{localStorage.setItem(LKEY,I18N.lang);}catch(e){}
   obs.disconnect();
   walk(document.body);
-  document.title=I18N.t(document.title.replace(/ - pocket-dial$/,""))+" - pocket-dial";
+  var pn=" - "+(window.PD_PRODUCT||"Central Phone");
+  document.title=I18N.t(document.title.split(pn)[0])+pn;
   obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});
   var b=$("lang-btn");
   if(b)b.textContent=I18N.lang==="es"?"EN":"ES";

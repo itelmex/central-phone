@@ -674,7 +674,7 @@ nav.show=(name,focus,replace)=>{
   if(replace&&window.history&&history.replaceState)history.replaceState(null,"","#"+name);
   else location.hash=name;}
  var link=document.querySelector('[data-sec="'+name+'"]');
- document.title=(link?link.textContent.trim():name)+" - pocket-dial";
+ document.title=(link?link.textContent.trim():name)+" - "+(window.PD_PRODUCT||"Central Phone");
  if(changed){sig.nav.set(name);poll.sync();}
  var sec=$("sec-"+name);
  if(focus&&sec&&!adminState.needsSetup)sec.focus({preventScroll:true});};
