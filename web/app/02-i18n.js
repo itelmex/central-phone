@@ -11,7 +11,9 @@ var I18N={lang:"en"};
  var LKEY="pd-lang",TKEY="pd-theme";
  var ATTRS=["title","placeholder","aria-label"];
  var orig=new WeakMap();
- var FRAG=Object.keys(D).filter(k=>k.length>3&&(/^\s|\s$|:\s*$/.test(k))).sort((a,b)=>b.length-a.length);
+ /* pieces used inside longer text: a prefix ending in ": ", or an edge-spaced piece of 8+ characters
+    (shorter ones such as " for " would turn half-matched English into a mix of both languages) */
+ var FRAG=Object.keys(D).filter(k=>/\S:\s*$/.test(k)||(k.length>=8&&/^\s|\s$/.test(k))).sort((a,b)=>b.length-a.length);
  function own(k){
   return Object.prototype.hasOwnProperty.call(D,k);
  }
@@ -79,6 +81,8 @@ var I18N={lang:"en"};
  }
  var lang="en",theme="";
  try{lang=localStorage.getItem(LKEY)||"en";theme=localStorage.getItem(TKEY)||"";}catch(e){}
+ var q=/[?&]lang=(en|es)/.exec(location.search);
+ if(q){lang=q[1];try{localStorage.setItem(LKEY,lang);}catch(e){}}
  if(!theme)theme=window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";
  setTheme(theme,false);
  setLang(lang,false);
