@@ -4,42 +4,9 @@
 <meta charset="utf-8">
 <title>Central Phone — Manual</title>
 <!-- Fuente del manual en PDF. Para regenerar docs/Manual-Central-Phone.pdf:
-     google-chrome --headless=new --no-pdf-header-footer --print-to-pdf=docs/Manual-Central-Phone.pdf docs/manual/manual.html -->
-<style>
-@page { size: A4; margin: 18mm 16mm 18mm 16mm; }
-:root { --ink:#1d2433; --muted:#5b6478; --line:#d9deea; --blue:#3557d4; --teal:#0f8a7e; --purple:#7a3fc4; --orange:#c25a12; --red:#c62828; --amber:#f2b705; }
-* { box-sizing: border-box; }
-body { font: 10.5pt/1.5 "Noto Sans", "DejaVu Sans", Arial, sans-serif; color: var(--ink); margin: 0; }
-h1, h2, h3 { line-height: 1.25; }
-h2 { font-size: 17pt; color: var(--blue); border-bottom: 3px solid; border-image: linear-gradient(90deg,var(--blue),var(--teal),var(--purple),var(--orange)) 1; padding-bottom: 4px; margin: 0 0 12px; page-break-before: always; }
-h3 { font-size: 12.5pt; color: var(--purple); margin: 18px 0 6px; }
-p { margin: 0 0 8px; }
-code, .mono { font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace; font-size: 9.2pt; background: #eef1f8; padding: 0 3px; border-radius: 3px; }
-pre { font: 8.8pt/1.45 "DejaVu Sans Mono", monospace; background: #f3f5fa; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; page-break-inside: avoid; }
-table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 9.6pt; page-break-inside: avoid; }
-th, td { border: 1px solid var(--line); padding: 4px 7px; text-align: left; vertical-align: top; }
-th { background: #eef1fb; color: #24315f; }
-ul, ol { margin: 0 0 8px; padding-left: 20px; }
-li { margin: 2px 0; }
-.note { border-left: 4px solid var(--teal); background: #eaf7f5; padding: 7px 10px; border-radius: 4px; margin: 8px 0 12px; page-break-inside: avoid; }
-.warn { border-left: 4px solid var(--red); background: #fdeeee; padding: 7px 10px; border-radius: 4px; margin: 8px 0 12px; page-break-inside: avoid; }
-figure { margin: 10px 0 14px; text-align: center; page-break-inside: avoid; }
-figure img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
-figcaption { font-size: 9pt; color: var(--muted); margin-top: 4px; }
-.cover { height: 255mm; display: flex; flex-direction: column; justify-content: center; }
-.cover .t { font-size: 40pt; font-weight: 700; background: linear-gradient(90deg,var(--blue),var(--purple)); -webkit-background-clip: text; color: transparent; margin: 0; }
-.cover .s { font: 16pt "DejaVu Sans Mono", monospace; color: var(--muted); margin: 0 0 18px; }
-.cover .bar { height: 6px; width: 100%; background: linear-gradient(90deg,var(--blue),var(--teal),#2e9d47,var(--amber),var(--orange),var(--red),var(--purple)); border-radius: 3px; margin: 10px 0 24px; }
-.cover .d { font-size: 13pt; margin: 0 0 4px; }
-.cover .meta { margin-top: 40px; color: var(--muted); font-size: 10pt; }
-.toc ol { columns: 2; column-gap: 24px; font-size: 11pt; }
-.credit { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 10px 0; page-break-inside: avoid; }
-.credit h4 { margin: 0 0 4px; font-size: 12pt; }
-.credit.c1 { border-top: 4px solid var(--orange); }
-.credit.c2 { border-top: 4px solid var(--teal); }
-.credit.c3 { border-top: 4px solid var(--blue); }
-.k { display: inline-block; font: 8.5pt "DejaVu Sans Mono", monospace; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; background: #fff; }
-</style>
+     google-chrome --headless=new --no-pdf-header-footer --print-to-pdf=docs/Manual-Central-Phone.pdf docs/manual/manual.html
+     (English: --print-to-pdf=docs/Manual-Central-Phone-EN.pdf docs/manual/manual.en.html) -->
+<link rel="stylesheet" href="manual.css">
 </head>
 <body>
 
@@ -263,6 +230,7 @@ cmake --build build --config Release
   <li>La placa escribe la imagen en la partición OTA libre, la verifica y reinicia. Si la nueva imagen no arranca bien, el cargador vuelve a la anterior.</li>
   <li>Comprueba la versión pasando el ratón sobre el título «Central Phone».</li>
 </ol>
+<div class="warn"><b>Sube siempre la imagen de tu variante.</b> La placa de este proyecto es un ESP32-S3 por WiFi, así que la imagen que se sustituye es la <b>WiFi</b>: usa siempre <code>firmware-esp32s3-wifi</code> (en las copias locales, archivos <code>central-phone-esp32s3-wifi-&lt;versión&gt;.bin</code>). La imagen <code>eth</code> es para placas con Ethernet W5500: en una placa WiFi arrancaría sin red, se perdería el acceso al panel y habría que recuperarla por USB.</div>
 <p>Detalles y recuperación: <code>docs/OTA.md</code> y <code>docs/COREDUMP.md</code>.</p>
 
 <h2>13. Seguridad</h2>
