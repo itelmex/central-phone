@@ -372,8 +372,31 @@ function setOnline(ok){
  $("conn-g").textContent=ok?"·":"▲";
  $("conn-txt").textContent=ok?"online":"offline";
 }
+/* phone-central: the rail clock. Uptime and the board's wall clock advance here every second from the last
+   /api/status reading, so a slow poll never shows a frozen clock. "epoch" (seconds, 0 until NTP has answered)
+   and "timezone" (an IANA name such as America/Mexico_City) are read when the firmware sends them; the
+   browser does the time-zone arithmetic, so the board needs no zone database. Until the board sends its
+   time, the clock shows this computer's time and says so. */
+var railClock={up:0,upAt:0,epoch:0,epochAt:0,tz:""};
+function railTick(){
+ var now=Date.now(),board=railClock.epochAt>0;
+ if(railClock.upAt)$("s-uptime").textContent=fmtUptime(railClock.up+Math.floor((now-railClock.upAt)/1000));
+ var t=board?railClock.epoch*1000+(now-railClock.epochAt):now;
+ var tz=board?(railClock.tz||"UTC"):"";
+ var es=window.I18N&&I18N.lang==="es";
+ var opt={year:"numeric",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false};
+ var txt;
+ try{if(tz)opt.timeZone=tz;txt=new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(t);}
+ catch(e){delete opt.timeZone;txt=new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(t);tz="UTC?";}
+ $("s-clock").textContent=txt;
+ $("s-tz").textContent=tz||(Intl.DateTimeFormat().resolvedOptions().timeZone+(es?" (esta PC)":" (this PC)"));
+}
+setInterval(railTick,1000);
 function updateRail(d){
- $("s-uptime").textContent=fmtUptime(d.uptime);
+ railClock.up=Number(d.uptime)||0;railClock.upAt=Date.now();
+ if(typeof d.epoch==="number"&&d.epoch>0){railClock.epoch=d.epoch;railClock.epochAt=Date.now();}
+ if(typeof d.timezone==="string")railClock.tz=d.timezone;
+ railTick();
  $("s-ip").textContent=(d.ip||"0.0.0.0")+":"+(d.port||5060);
  $("s-phones").textContent=typeof d.clientCount==="number"?d.clientCount:(d.clients||[]).length;
  $("s-calls").textContent=typeof d.sessionCount==="number"?d.sessionCount:(d.sessions||[]).length;
@@ -508,6 +531,27 @@ function alarmAck(){
  alarmsNow().forEach(a=>ackSet(a.id,a.p+"|"+a.sig));
  alarmRender();
 }
+/* phone-central: alarms and the emergency/setup notices sit in #alarm-dlg instead of on the page. The header
+   button counts what is in it (unacknowledged alarms plus shown notices) and turns red for a fault or the
+   no-emergency-route notice, amber for anything else. A MutationObserver keeps it current, so alarmRender(),
+   setupBanner() and the E911 code need not know the button exists. */
+var NOTICE_IDS=["setup-banner","e911-route-banner","e911-banner"];
+function alarmBadge(){
+ var tx=$("alarm-text"),n=tx.children.length,crit=!!tx.querySelector(".p1");
+ NOTICE_IDS.forEach(id=>{
+  var b=$(id);
+  if(b&&b.style.display!=="none"){n++;if(id==="e911-route-banner")crit=true;}});
+ $("alarm-count").hidden=!n;
+ $("alarm-count").textContent=n;
+ $("alarm-btn").className="btn alarm-btn"+(crit?" crit":n?" warn":"");
+ $("alarm-none").hidden=n>0;
+}
+new MutationObserver(alarmBadge).observe($("alarm-dlg"),{childList:true,subtree:true,attributes:true,attributeFilter:["style"]});
+$("alarm-btn").addEventListener("click",()=>{$("alarm-dlg").showModal();});
+$("alarm-close").addEventListener("click",()=>{$("alarm-dlg").close();});
+$("alarm-dlg").addEventListener("click",e=>{
+ if(e.target===$("alarm-dlg")||(e.target.closest&&e.target.closest("a[href^='#']")))$("alarm-dlg").close();});
+alarmBadge();
 /* ---- admin session ---- */
 function setupBanner(txt){
  var b=$("setup-banner");

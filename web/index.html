@@ -9,12 +9,6 @@
 <body>
 <a class="sr skip" href="#main">Skip to content</a>
 
-<div class="alarm-bar" id="alarm-bar" role="region" aria-label="Unacknowledged alarms">
-  <span id="alarm-state" class="st">&middot; IDLE</span>
-  <button type="button" class="btn" id="alarm-ack">[ ACK ]</button>
-  <span id="alarm-text" class="alarm-text" role="status"></span>
-</div>
-
 <div class="wrap">
 
 <header class="pagebar">
@@ -24,16 +18,14 @@
   <span class="st" id="conn" role="status"><span class="g" id="conn-g" aria-hidden="true">&middot;</span><span id="conn-txt">connecting</span></span>
   <span class="build" id="sess">SESSION: LOGGED OUT</span>
   <span class="tag" id="role" hidden></span>
+  <button type="button" class="btn alarm-btn" id="alarm-btn" aria-haspopup="dialog" aria-controls="alarm-dlg"><span class="bell" aria-hidden="true">&#9888;</span><span>Alarms</span><span class="badge" id="alarm-count" hidden>0</span></button>
   <button type="button" class="btn btn-icon" id="lang-btn" title="Language / Idioma" aria-label="Language / Idioma">ES</button>
   <button type="button" class="btn btn-icon" id="theme-btn" title="Light / dark" aria-label="Light / dark">&#9681;</button>
   <button type="button" class="btn btn-primary" id="auth-btn">Log in</button>
 </header>
 
-<div class="e911" id="setup-banner" role="alert" style="display:none"></div>
-<div class="e911" id="e911-route-banner" role="alert" style="display:none"><span class="lbl-s">Emergency calling</span><span class="txt"><strong>Emergency calling is not configured.</strong> This system refuses 911 and 933 calls until a telephony provider (Interconnect) is set up. A SIP trunk never carries 911 or 933. Keep another way to call 911 near every phone. <a href="#trunks-numbers">Open Trunks &amp; numbers</a></span></div>
-<div class="e911" id="e911-banner" role="status" style="display:none"><span class="lbl-s">E911</span><span class="txt"><span id="e911-banner-text">A 911 call still routes out, but nobody on site is notified. No on-site notify extensions are set.</span> <a href="#security">Set the notify list in Security</a></span></div>
-
 <div class="status-strip" role="group" aria-label="System status">
+  <span class="clock" title="Board date and time"><span class="well" id="s-clock" translate="no">-</span><span class="tz" id="s-tz" translate="no"></span></span>
   <span>Uptime <span class="well" id="s-uptime">-</span><span class="unit">h:m:s</span></span>
   <span>Address <span class="well" id="s-ip">-</span></span>
   <span>Phones <span class="well" id="s-phones">-</span><span class="unit">phones</span></span>
@@ -146,6 +138,22 @@
   <div id="toast-status" role="status" aria-live="polite"></div>
   <div id="toast-alert" role="alert"></div>
 </div>
+
+<!-- Alarms and emergency notices live here, not on the page: the header button shows how many and how bad. -->
+<dialog id="alarm-dlg" class="gdlg gdlg-wide" aria-labelledby="alarm-dlg-t">
+  <div class="gdlg-body alarm-panel">
+    <div class="dlg-head"><h3 id="alarm-dlg-t">Alarms</h3><button type="button" class="btn btn-icon" id="alarm-close" aria-label="Close">&#10005;</button></div>
+    <div class="alarm-bar" id="alarm-bar" role="region" aria-label="Unacknowledged alarms">
+      <span id="alarm-state" class="st">&middot; IDLE</span>
+      <button type="button" class="btn" id="alarm-ack">Acknowledge</button>
+    </div>
+    <div id="alarm-text" class="alarm-text" role="status"></div>
+    <div class="e911" id="setup-banner" role="alert" style="display:none"></div>
+    <div class="e911" id="e911-route-banner" role="alert" style="display:none"><span class="lbl-s">Emergency calling</span><span class="txt"><strong>Emergency calling is not configured.</strong> This system refuses 911 and 933 calls until a telephony provider (Interconnect) is set up. A SIP trunk never carries 911 or 933. Keep another way to call 911 near every phone. <a href="#trunks-numbers">Open Trunks &amp; numbers</a></span></div>
+    <div class="e911" id="e911-banner" role="status" style="display:none"><span class="lbl-s">E911</span><span class="txt"><span id="e911-banner-text">A 911 call still routes out, but nobody on site is notified. No on-site notify extensions are set.</span> <a href="#security">Set the notify list in Security</a></span></div>
+    <p class="hint alarm-none" id="alarm-none">No active alarms.</p>
+  </div>
+</dialog>
 
 <dialog id="confirm-dlg" class="gdlg" aria-labelledby="confirm-t" aria-describedby="confirm-d">
   <form method="dialog" class="gdlg-body">
