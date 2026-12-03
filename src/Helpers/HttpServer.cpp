@@ -2222,14 +2222,14 @@ void HttpServer::sendHtml(int sock, const HttpRequest& req, std::string_view raw
 	const std::string_view ifNoneMatch = pdHeaderValue(raw, "if-none-match");
 	if (!ifNoneMatch.empty() && (ifNoneMatch == "*" || ifNoneMatch.find(kEtag) != std::string_view::npos))
 	{
-		HeadNumbers nums;
+		HeadNumbers nums{};
 		SendPiece v[kHeadPieces];
 		const size_t n = headPieces(v, nums, 304, "Not Modified", "text/html; charset=utf-8", 0,
 		                            std::string_view(PD_INDEX_GZ_ETAG_HEADER, sizeof(PD_INDEX_GZ_ETAG_HEADER) - 1), true);
 		if (n != 0) sendAllPieces(sock, v, n);
 		return;
 	}
-	HeadNumbers nums;
+	HeadNumbers nums{};
 	SendPiece v[kHeadPieces];
 	const size_t n = headPieces(v, nums, 200, "OK", "text/html; charset=utf-8", sizeof(PD_INDEX_GZ),
 	                            std::string_view(PD_INDEX_GZ_HEADERS, sizeof(PD_INDEX_GZ_HEADERS) - 1), true);
