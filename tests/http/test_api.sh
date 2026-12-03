@@ -293,7 +293,7 @@ echo -e "  ${CYAN}(session established: cookie len ${#SESSION}, csrf len ${#CSRF
 print_suite "Happy Path & Content Type Delivery"
 
 # TC-HP-01: Get Static Landing Page Dashboard (ungated).
-RESP_DATA=$(curl -s -w "\n%{http_code}" "${BASE_URL}/")
+RESP_DATA=$(curl -s --compressed -w "\n%{http_code}" "${BASE_URL}/")
 HTTP_CODE=$(echo "$RESP_DATA" | tail -n1)
 BODY_CONTENT=$(echo "$RESP_DATA" | sed '$d')
 assert_status "TC-HP-01: GET Landing Dashboard (/)" "200" "$HTTP_CODE"
