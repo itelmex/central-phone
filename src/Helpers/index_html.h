@@ -52,314 +52,280 @@ R"html0(<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pocket-dial</title>
 <style>
-:root{color-scheme:dark;--chassis:#121212;--panel:#1c1c1c;--grid:#333333;--text:#a0a0a0;--dim:#666666;--well:#050505;--p1:#ff2200;--p2:#ffaa00;--live:#00aaff;--bevel-hi:#3a3a3a;--bevel-lo:#000000;--f-ui:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--f-mono:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;--row:24px}
-*,*::before,*::after{box-sizing:border-box;border-radius:0}
+:root{color-scheme:light;--bg:#f4f6f9;--surface:#ffffff;--surface2:#eef1f5;--border:#d9dee5;--text:#1d2430;--muted:#5d6878;--accent:#1f6feb;--accent-fg:#ffffff;--accent-soft:#e3edfd;--ok:#1a7f37;--warn:#b35900;--warn-soft:#fff1de;--err:#cf222e;--err-soft:#ffe8e8;--live:#0a84c6;--well:#f7f9fb;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);--r:10px;--r-s:6px;--row:36px;--f-ui:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;--f-mono:ui-monospace,'SF Mono',Menlo,Consolas,'DejaVu Sans Mono',monospace;--chassis:var(--bg);--panel:var(--surface);--grid:var(--border);--dim:var(--muted);--p1:var(--err);--p2:var(--warn)}
+html[data-theme=dark]{color-scheme:dark;--bg:#0f141a;--surface:#171d25;--surface2:#1e2630;--border:#2c3643;--text:#e6ebf1;--muted:#9aa6b4;--accent:#4c94ff;--accent-fg:#0b1220;--accent-soft:#16294a;--ok:#3fb950;--warn:#e3a03a;--warn-soft:#3a2a12;--err:#ff6b6b;--err-soft:#3d1a1d;--live:#38bdf8;--well:#121820;--shadow:none}
+*,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
-html,body{margin:0;background:var(--chassis);color:var(--text)}
-body{font:12px/16px var(--f-ui);padding:30px 0 32px}
-a{color:var(--text);text-decoration:underline}
-:focus-visible{outline:1px solid var(--text);outline-offset:-1px}
-kbd,code,.mono,.num,td.num,td.mono,.kv dd,.st,.well,.unit,.tile,.fk{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
-kbd{font-size:11px;padding:0 4px;color:var(--text);background:var(--chassis);border:1px solid var(--grid)}
-button,.btn{margin:0;min-height:var(--row);padding:4px 6px;font:inherit;color:var(--text);background:var(--panel);border-style:solid;border-width:1px;border-color:var(--bevel-hi) var(--bevel-lo) var(--bevel-lo) var(--bevel-hi);cursor:pointer}
-button:hover,.btn:hover{background:var(--grid)}
-button:active,.btn:active{background:var(--text);color:var(--chassis);border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-[disabled],[aria-disabled='true']{color:var(--dim);cursor:not-allowed}
-[disabled]:hover,[aria-disabled='true']:hover{background:var(--panel)}
-input,select,textarea{margin:0;min-height:var(--row);padding:4px 6px;font:inherit;color:var(--text);background:var(--well);border:1px solid var(--grid)}
-input[type=checkbox],input[type=radio]{appearance:none;-webkit-appearance:none;width:12px;height:12px;min-height:0;padding:0;margin:0 4px 0 0;vertical-align:-2px;background:var(--well);border:1px solid var(--bevel-hi)}
-input[type=checkbox]:checked,input[type=radio]:checked{background:var(--text)}
+html{-webkit-text-size-adjust:100%}
+html,body{margin:0;background:var(--bg);color:var(--text)}
+body{font:15px/1.5 var(--f-ui);padding:0}
+h1,p,dl,dd,figure,ul,ol{margin:0}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+kbd,code,.mono,.num,td.num,td.mono,.well,.fk{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+kbd,code{font-size:.85em;padding:1px 5px;background:var(--surface2);border:1px solid var(--border);border-radius:4px}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin:0;min-height:var(--row);padding:6px 14px;font:500 14px/1.2 var(--f-ui);color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-s);cursor:pointer;transition:background .12s,border-color .12s}
+button:hover,.btn:hover{background:var(--surface2)}
+button:active,.btn:active{transform:translateY(1px)}
+[disabled],[aria-disabled='true']{opacity:.5;cursor:not-allowed}
+[disabled]:hover,[aria-disabled='true']:hover{background:var(--surface)}
+input,select,textarea{margin:0;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-s)}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);outline:2px solid var(--accent-soft);outline-offset:0}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;margin:0 6px 0 0;vertical-align:-3px;accent-color:var(--accent)}
 table{border-collapse:collapse;width:100%}
-th,td{padding:4px 6px;border:1px solid var(--grid);text-align:left;vertical-align:top}
-th{background:var(--panel);color:var(--text);font-weight:normal;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
-fieldset{margin:0;min-width:0;padding:4px 6px 6px;border:1px solid var(--grid);background:var(--panel)}
-legend{padding:0 4px;background:var(--panel);color:var(--text);font:10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase}
-.alarm-bar{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:stretch;height:30px;overflow:hidden;white-space:nowrap;background:var(--panel);color:var(--text);border-bottom:1px solid var(--grid);font:12px/16px var(--f-mono)}
-.alarm-bar>*{display:flex;align-items:center;padding:0 6px;border-left:1px solid var(--grid)}
-.fkey-bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;height:32px;background:var(--panel);border-top:1px solid var(--grid)}
-.fkey-bar>*{flex:1 1 0;min-width:0;height:100%;padding:0 4px;overflow:hidden;white-space:nowrap;text-align:left}
-.fk{margin-right:4px;font-size:11px;font-weight:bold}
-.pane{margin:0 -1px -1px 0;padding:4px 6px;border:1px solid var(--grid);background:var(--panel)}
-.lbl{display:inline-block;margin:-6px 0 0 -2px;padding:0 4px;background:var(--panel);color:var(--text);font:10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase}
-.well{display:inline-block;min-width:8ch;padding:3px 6px;text-align:right;background:var(--well);color:var(--text);border-style:solid;border-width:1px;border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-.unit{margin-left:4px;color:var(--dim)}
-.annunciator{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;border-top:1px solid var(--grid);border-left:1px solid var(--grid)}
-.tile{min-width:0;padding:4px 6px;background:#181818;color:#5c5c5c;border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);font:10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;overflow-wrap:anywhere}
-.st{display:inline-block;padding:0 4px;border:1px solid var(--panel);color:var(--text);white-space:nowrap}
-.st.live{border-color:var(--live)}
-.btn-arm.armed{color:var(--p2);border-width:4px;border-style:solid;border-image:repeating-linear-gradient(45deg,#ffaa00 0 6px,#000 6px 12px) 4}
-.btn-exec,.btn-exec:hover{background:var(--p1);color:#000;font-weight:bold}
-.btn-arm.armed.btn-exec,.btn-arm.armed.btn-exec:hover{background:var(--p1);color:#000}
-.bus-h{display:block;height:0;border-top:2px solid var(--dim)}
-.bus-v{display:block;width:0;min-height:var(--row);margin:0 auto;border-left:2px solid var(--dim)}
-.bus-h.live,.bus-v.live{border-color:var(--live)}
-.nav{margin:0;padding:0;list-style:none;border-top:1px solid var(--grid)}
-.nav a,.nav button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:var(--row);margin:0;padding:4px 6px;border:0;border-bottom:1px solid var(--grid);background:var(--chassis);color:var(--text);text-align:left;text-decoration:none}
-.nav a:hover:not([aria-current]),.nav button:hover:not([aria-current]){background:var(--grid)}
-.nav .kbd{margin-left:auto;padding-left:6px;font-size:11px;color:var(--text)}
-.nav [aria-current] .kbd{color:var(--chassis)}
-.tabs{display:flex;flex-wrap:wrap;margin:0;padding:0;border-top:1px solid var(--grid);border-left:1px solid var(--grid)}
-.tabs button{margin:0;min-height:var(--row);border:0;border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);background:var(--chassis)}
-.nav [aria-current],.tabs [aria-current],.tabs [aria-selected='true'],.fkey-bar [aria-current]{background:var(--text);color:var(--chassis)}
-.nav [aria-current]:hover,.tabs [aria-current]:hover,.tabs [aria-selected='true']:hover,.fkey-bar [aria-current]:hover{background:var(--text);color:var(--chassis)}
-.toast{position:sticky;bottom:32px;z-index:5;min-height:var(--row);padding:4px 6px;background:var(--panel);color:var(--text);border-top:1px solid var(--grid);font:12px/16px var(--f-mono)}
-.kv{display:grid;grid-template-columns:minmax(8em,max-content) minmax(0,1fr);gap:0;margin:0;border-top:1px solid var(--grid);border-left:1px solid var(--grid)}
-.kv dt,.kv dd{margin:0;min-height:var(--row);padding:4px 6px;border-right:1px solid var(--grid);border-bottom:1px solid var(--grid)}
-.kv dd{overflow-wrap:anywhere}
-@media (max-width:480px){.kv{grid-template-columns:1fr}
+th,td{padding:8px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+th{font-weight:600;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+fieldset{margin:0 0 16px;min-width:0;padding:16px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);box-shadow:var(--shadow)}
+legend{padding:0 6px;font-weight:600;font-size:14px;color:var(--text)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip:focus{position:fixed;top:8px;left:8px;z-index:20;width:auto;height:auto;clip:auto;padding:6px 10px;background:var(--accent);color:var(--accent-fg);border-radius:var(--r-s)}
+.fill{flex:1 1 auto}
+.muted,.hint,.note,.count,.unit{color:var(--muted)}
+.alarm-btn .bell{font-size:15px;line-height:1}
+.alarm-btn .badge{min-width:22px;padding:1px 7px;text-align:center;background:var(--surface2)}
+.alarm-btn.warn{background:var(--warn-soft);border-color:var(--warn);color:var(--warn)}
+.alarm-btn.crit{background:var(--err-soft);border-color:var(--err);color:var(--err)}
+.alarm-btn.warn .badge{background:var(--warn);color:#fff}
+.alarm-btn.crit .badge{background:var(--err);color:#fff;animation:pulse 1.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.alarm-btn.crit .badge{animation:none}
 }
-.p1,.p1:hover{background:var(--p1);color:#000;font-weight:bold}
-.p2,.p2:hover{background:var(--p2);color:#000}
-.p1.unack{animation:blink 1s steps(1) infinite}
-@keyframes blink{0%,49%{background:#ff2200;color:#000}
-50%,100%{background:#000000;color:#ff2200}
+@media (max-width:599px){.alarm-btn>span:nth-child(2){display:none}
+}
+.gdlg .alarm-panel{gap:12px;padding:16px 20px 20px}
+.dlg-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.dlg-head h3{margin:0;font-size:18px}
+.alarm-bar{display:flex;align-items:center;gap:10px}
+.alarm-text{display:flex;flex-direction:column;gap:8px}
+.alarm-text:empty{display:none}
+.alarm{display:block;padding:10px 14px;border-radius:var(--r-s);font-size:14px;overflow-wrap:anywhere}
+.pagebar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+.pagebar .pb-title{font-weight:700;font-size:17px;letter-spacing:-.01em}
+.build{flex:none;font:12px/1.2 var(--f-mono);color:var(--muted);white-space:nowrap}
+#sess{font-family:var(--f-ui)}
+.btn-icon{min-width:var(--row);padding:6px 8px;font-weight:600}
+.status-strip{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px 0;font-size:13px;color:var(--muted)}
+.status-strip>span{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:var(--surface);border:1px solid var(--border);border-radius:999px}
+.status-strip .well{min-width:0;padding:0;background:none;border:0;color:var(--text);font-weight:600}
+.status-strip .unit{display:none}
+.status-strip .tz{color:var(--muted);font-size:12px}
+.status-strip .clock .well{font-family:var(--f-ui);font-variant-numeric:tabular-nums}
+.wrap{min-width:0}
+.app{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:16px;max-width:1400px;margin:0 auto}
+#main{min-width:0;display:flex;flex-direction:column}
+#main>section{display:flex;flex-direction:column;gap:0;min-width:0}
+#main>section:focus{outline:0}
+.fkey-bar{display:none!important}
+#nav{min-width:0}
+#nav ul.nav{list-style:none;margin:0;padding:0}
+.ng:not(:has(li)){display:none}
+.ng-t{margin:14px 0 4px;padding:0 12px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.nav a{display:flex;align-items:center;min-height:38px;padding:6px 12px;border-radius:var(--r-s);color:var(--text);text-decoration:none;font-weight:500}
+.nav a:hover{background:var(--surface2);text-decoration:none}
+.nav a[aria-current]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+@media (max-width:899px){#nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px;border-bottom:1px solid var(--border)}
+#nav::-webkit-scrollbar{display:none}
+#nav ul.nav{display:flex;gap:4px}
+.ng{display:flex;align-items:center;gap:4px}
+.ng-t{display:none}
+.nav a{white-space:nowrap;min-height:34px}
+.pagebar{flex-wrap:wrap}
+#sess{display:none}
+}
+@media (min-width:900px){.app{grid-template-columns:220px minmax(0,1fr);align-items:start}
+.app.setup{grid-template-columns:minmax(0,1fr)}
+#nav{position:sticky;top:72px}
+}
+.sec-head,.ov-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px}
+.sec-head .unit,.ov-head .unit{font-size:13px;margin:0}
+h2{margin:4px 0 12px;font-size:22px;font-weight:700;letter-spacing:-.01em;color:var(--text)}
+h3{margin:20px 0 8px;font-size:16px;font-weight:600;color:var(--text)}
+.ov-head h2,.sec-head h2,.row>h2{margin:0}
+.row>h2{flex:1 1 auto}
+hr,.hr{margin:12px 0;border:0;border-top:1px solid var(--border);height:0}
+.sec-title,.sect-t,.subhead{margin:20px 0 8px}
+.sect{display:block}
+.bay-title{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;font-weight:600;border-bottom:1px solid var(--border)}
+.lbl,.lbl-s{display:inline-block;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.hint,.note{margin:0 0 12px;font-size:14px;max-width:75ch;overflow-wrap:anywhere}
+.grp{display:flex;flex-direction:column;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;min-width:0;margin:0 0 10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;min-width:0;margin:8px 0}
+.linkrow{display:flex;gap:12px;align-items:center;min-width:0;margin:8px 0}
+.card .row,.card .btns,fieldset .btns:last-child,.gdlg .btns{margin-bottom:0}
+.msg{margin:8px 0;padding:8px 12px;border-radius:var(--r-s);background:var(--surface2);font-size:14px;overflow-wrap:anywhere}
+.msg:empty{display:none}
+.msg.warn,.msg.warning{background:var(--warn-soft);color:var(--warn)}
+.msg.err{background:var(--err-soft);color:var(--err);font-weight:600}
+.st{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;background:var(--surface2);color:var(--text);font-size:13px;font-weight:500;white-space:nowrap}
+.st.live{background:var(--accent-soft);color:var(--live)}
+.st.warning,.p2{background:var(--warn-soft);color:var(--warn)}
+.st.critical,.p1{background:var(--err-soft);color:var(--err);font-weight:600}
+.p1.unack{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.55}
 }
 @media (prefers-reduced-motion:reduce){.p1.unack{animation:none}
 }
-.tile.p1,.tile.p2{outline:1px solid #000;outline-offset:-2px}
-body{padding:60px 0 32px}
-fieldset{padding:4px 6px}
-.annunciator{grid-template-columns:repeat(4,minmax(0,1fr))}
-.alarm-bar>.st,.alarm-bar>.btn{flex:none}
-.alarm-bar>.alarm-text{flex:1 1 auto;min-width:0;overflow:hidden}
-.alarm-bar .alarm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.alarm-bar .alarm+.alarm{margin-left:6px}
-.wrap{min-width:0}
-html{-webkit-text-size-adjust:100%}
-h1,p,dl,dd,figure,ul,ol{margin:0}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.skip:focus{position:fixed;top:30px;left:6px;z-index:20;width:auto;height:auto;clip:auto;display:inline-block;padding:0 6px;background:var(--text);color:var(--chassis)}
-.fill{flex:1 1 auto}
-.build{flex:none;font:400 11px/16px var(--f-mono);color:var(--dim);white-space:nowrap}
-.pagebar{position:fixed;top:30px;left:0;right:0;z-index:10;display:flex;align-items:center;gap:6px;height:30px;padding:0 6px;background:var(--panel);border-bottom:1px solid var(--grid);overflow-x:auto;scrollbar-width:none;white-space:nowrap}
-.pagebar::-webkit-scrollbar{display:none}
-.pagebar .pb-title{flex:none;font:400 10px/12px var(--f-mono);text-transform:uppercase;letter-spacing:.08em}
-.pagebar .tag{flex:none}
-.status-strip{display:flex;align-items:stretch;gap:0;height:var(--row);padding:0 6px;background:var(--panel);border-bottom:1px solid var(--grid);white-space:nowrap;overflow-x:auto;scrollbar-width:none;font:400 11px/16px var(--f-ui);color:var(--dim)}
-.status-strip::-webkit-scrollbar{display:none}
-.status-strip b{display:inline-block;margin-left:4px;padding:0 4px;background:var(--well);border-top:1px solid #000000;border-left:1px solid #000000;border-right:1px solid var(--bevel-hi);border-bottom:1px solid var(--bevel-hi);color:var(--text);font:600 11px/14px var(--f-mono);font-variant-numeric:tabular-nums}
-footer.status-strip{position:fixed;left:0;right:0;bottom:0;z-index:10;height:32px;border-top:1px solid var(--grid);border-bottom:0}
-.status-strip>span{display:inline-flex;align-items:center;gap:4px;padding:0 6px;border-right:1px solid var(--grid)}
-.app{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;background:var(--panel)}
-#main{min-width:0;display:flex;flex-direction:column}
-#main>section{display:flex;flex-direction:column;min-width:0}
-#main>section:focus{outline:0}
-.tree{min-width:0;background:var(--panel);border-bottom:1px solid var(--grid)}
-.tree ul{list-style:none;margin:0;padding:0;display:flex;overflow-x:auto;scrollbar-width:none}
-.tree ul::-webkit-scrollbar{display:none}
-.tree li{flex:none}
-.tn{display:flex;align-items:center;justify-content:space-between;gap:6px;height:var(--row);padding:0 6px;border-left:2px solid var(--panel);color:var(--text);text-decoration:none;white-space:nowrap;min-width:0}
-.tn:hover{background:var(--grid)}
-.tn[aria-current='page']{background:var(--text);color:var(--chassis);font-weight:600;border-left-color:var(--text)}
-.tn kbd{display:none}
-@media (max-width:599px){body{padding-top:90px}
-.pagebar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:1fr 1fr;height:60px;align-items:center;overflow:visible}
-.pagebar .fill{display:none}
-.pagebar .build{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.pagebar #build{grid-area:1/2}
-.pagebar #conn{grid-area:1/3}
-.pagebar #sess{grid-area:2/1}
-.pagebar #role{grid-area:2/2;justify-self:start}
-.pagebar #auth-btn{grid-area:2/3}
-.status-strip{flex-wrap:wrap;height:auto;padding:0;border-bottom:0;overflow:visible}
-.status-strip>span{flex:1 1 50%;min-width:0;min-height:var(--row);border-bottom:1px solid var(--grid)}
-.status-strip>span:nth-child(2n){border-right:0}
-.fkey-bar{overflow-x:auto;scrollbar-width:none}
-.fkey-bar::-webkit-scrollbar{display:none}
-.fkey-bar>*{flex:1 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0 2px;overflow:visible;font:10px/12px var(--f-mono)}
-.fkey-bar .fk{margin:0;font-size:10px}
-}
-@media (min-width:600px){.app{grid-template-columns:176px minmax(0,1fr)}
-.app.setup{grid-template-columns:minmax(0,1fr)}
-.tree{border-bottom:0;border-right:1px solid var(--grid)}
-.tree ul{display:block;overflow:visible}
-.tn kbd{display:inline-block}
-}
-.sec-head,.ov-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:0 6px 0 0;background:var(--chassis);border-bottom:1px solid var(--grid)}
-h2,h3{margin:0;padding:3px 6px;background:var(--chassis);color:var(--dim);border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);font:400 10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase}
-h2{color:var(--text)}
-#main>section>:first-child,#view-setup>:first-child{border-top:0}
-.ov-head h2,.sec-head h2,.row>h2{padding:0;background:none;border:0}
-.row>h2{flex:1 1 auto}
-hr,.hr{margin:0;border:0;border-top:1px solid var(--grid);height:0}
-.sec-title,.sect-t,.subhead{margin:0}
-.sect{display:block}
-.bay-title{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;background:var(--chassis);color:var(--dim);border-bottom:1px solid var(--grid);font:600 10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase}
-.lbl-s{display:inline-block;padding:0 4px;background:#000000;color:var(--text);font:600 10px/16px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
-.field>label{color:var(--text);font:400 12px/16px var(--f-ui)}
-.muted{color:var(--dim)}
-.hint,.note{color:var(--dim);overflow-wrap:anywhere}
-.hint,.note,.msg,.field,.btns,.row,.opt,.callout,.rep-row,.linkrow,.gempty,.term,.form{padding:4px 6px}
-.card :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.btns :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.row :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.rep-row :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.rep :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.callout :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.form :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.dz :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.term :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.gempty :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row),.gdlg-body :is(.hint,.note,.msg,.field,.btns,.row,.opt,.rep-row){padding:0}
-.grp{display:flex;flex-direction:column;min-width:0}
-.row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;min-width:0}
-.btns{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:flex-end;min-width:0}
-.linkrow{display:flex;gap:8px;align-items:center;min-width:0}
-.msg{min-height:16px;overflow-wrap:anywhere}
-.msg:empty{min-height:0;height:0;padding:0;overflow:hidden}
-.msg:not(:empty)::before{content:'[ · ] '}
-.msg.warn:not(:empty)::before,.msg.warning:not(:empty)::before{content:'[ ▲ ] '}
-.msg.err:not(:empty)::before{content:'[ ◆ ] '}
-.msg.warn:not(:empty),.msg.warning:not(:empty){background:var(--p2);color:#000000}
-.msg.err:not(:empty){background:var(--p1);color:#000000;font-weight:bold}
-.st::before{content:'[ '}
-.st::after{content:' ]'}
-.g{display:inline-block;min-width:1ch;margin-right:1ch;text-align:center;font:400 12px/16px var(--f-mono)}
-.ok,.ok .g,.g.ok{color:var(--text)}
-.standby,.off,.g.standby,.g.off{color:var(--dim)}
-.g.warning{color:var(--p2)}
-.g.critical{color:var(--p1)}
-.st.warning{background:var(--p2);border-color:var(--p2);color:#000000}
-.st.critical{background:var(--p1);border-color:var(--p1);color:#000000;font-weight:bold}
-.btn-primary,.btn.primary,.btn-primary:hover,.btn.primary:hover{background:var(--text);color:var(--chassis)}
-.btn-primary:active,.btn.primary:active{background:var(--chassis);color:var(--text);border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-.btn-danger,.btn-danger:hover{background:var(--p1);color:#000000;font-weight:bold}
-.btn-danger:active{background:var(--chassis);color:var(--p1);border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-.btn-outline-danger,.btn-outline-danger:hover{background:var(--panel);color:var(--p2)}
-.btn-outline-danger:active{background:var(--p2);color:#000000;border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-.btn-text-danger,.btn-text-danger:hover{background:var(--chassis);color:var(--p2)}
-.btn-text-danger:active{background:var(--p2);color:#000000;border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-.btn-primary[disabled],.btn-primary[aria-disabled='true'],.btn-danger[disabled],.btn-danger[aria-disabled='true'],.btn-outline-danger[disabled],.btn-outline-danger[aria-disabled='true'],.btn-text-danger[disabled],.btn-text-danger[aria-disabled='true']{background:var(--panel);color:var(--dim);font-weight:normal}
-.rbtn{min-height:var(--row);max-width:100%;white-space:nowrap}
-.lnk{display:inline-block;min-height:var(--row);padding:0 2px;margin:0;background:none;border:0;color:var(--text);text-decoration:underline;cursor:pointer;font:inherit;text-align:left;white-space:nowrap}
-.lnk:hover{background:var(--grid)}
-)html0";
-
-static const char PD_HTML_1[] =
-R"html1(.lnk[aria-disabled='true']{color:var(--dim);cursor:not-allowed}
-.field{display:flex;flex-direction:column;gap:2px;min-width:0;max-width:480px}
-input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select{width:100%;min-width:0;height:var(--row);padding:0 6px;font:400 12px/16px var(--f-ui)}
-input.mono,input[inputmode=numeric]{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
-textarea{width:100%;min-width:0;font:400 12px/16px var(--f-mono)}
-input::placeholder{color:var(--dim)}
-input[readonly]{color:var(--dim)}
-input[aria-invalid='true']{border-color:var(--p1)}
+.g{display:inline-block;min-width:1ch;text-align:center}
+.ok,.g.ok{color:var(--ok)}
+.standby,.off,.g.standby,.g.off{color:var(--muted)}
+.g.warning{color:var(--warn)}
+.g.critical{color:var(--err)}
+.well{display:inline-block;min-width:6ch;padding:4px 10px;text-align:right;background:var(--well);border:1px solid var(--border);border-radius:var(--r-s);font-weight:600}
+.e911{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin:0;padding:10px 14px;background:var(--warn-soft);color:var(--warn);border-radius:var(--r);font-size:14px}
+.e911 a{color:inherit;text-decoration:underline}
+.e911 .lbl-s{color:inherit}
+.e911 .txt{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+#e911-route-banner{background:var(--err-soft);color:var(--err)}
+.callout{display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;padding:10px 14px;background:var(--accent-soft);border-radius:var(--r-s);font-size:14px;overflow-wrap:anywhere}
+.btn-primary,.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.btn-primary:hover,.btn.primary:hover{background:var(--accent);filter:brightness(1.08)}
+.btn-danger,.btn-exec{background:var(--err);border-color:var(--err);color:#fff}
+.btn-danger:hover,.btn-exec:hover{background:var(--err);filter:brightness(1.08)}
+.btn-outline-danger{color:var(--err);border-color:var(--err)}
+.btn-text-danger{color:var(--err);border-color:transparent;background:none}
+.btn-arm.armed{outline:3px solid var(--warn);outline-offset:1px}
+.btn-primary[disabled],.btn-danger[disabled],.btn-outline-danger[disabled],.btn-text-danger[disabled]{filter:none}
+.rbtn{max-width:100%;white-space:nowrap}
+.lnk{display:inline;min-height:0;padding:0;margin:0;background:none;border:0;color:var(--accent);font:inherit;cursor:pointer;text-align:left}
+.lnk:hover{background:none;text-decoration:underline}
+.lnk[aria-disabled='true']{color:var(--muted)}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:520px;margin:0 0 12px}
+.field>label{font-size:14px;font-weight:500;color:var(--text)}
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select{width:100%;min-width:0;height:var(--row);padding:0 10px}
+input.mono,input[inputmode=numeric]{font-family:var(--f-mono)}
+textarea{width:100%;min-width:0;padding:8px 10px;font-family:var(--f-mono);font-size:13px}
+input::placeholder{color:var(--muted)}
+input[readonly]{background:var(--surface2);color:var(--muted)}
+input[aria-invalid='true']{border-color:var(--err)}
 input[type=file]{max-width:100%;color:var(--text)}
-input[type=file]::file-selector-button{margin:0 6px 0 0;padding:4px 6px;border-radius:0;border-style:solid;border-width:1px;border-color:var(--bevel-hi) var(--bevel-lo) var(--bevel-lo) var(--bevel-hi);background:var(--panel);color:var(--text);font:inherit;cursor:pointer}
-input[type=file]::file-selector-button:active{background:var(--text);color:var(--chassis);border-color:var(--bevel-lo) var(--bevel-hi) var(--bevel-hi) var(--bevel-lo)}
-progress{appearance:none;-webkit-appearance:none;width:160px;height:12px;margin:0;border:1px solid var(--grid);background:var(--well);color:var(--text)}
-progress::-webkit-progress-bar{background:var(--well)}
-progress::-webkit-progress-value{background:var(--text)}
-progress::-moz-progress-bar{background:var(--text)}
-.req{color:var(--text);font-weight:bold}
-.opt{display:flex;align-items:center;gap:6px;min-height:var(--row);cursor:pointer;min-width:0}
+input[type=file]::file-selector-button{margin-right:10px;padding:6px 12px;border:1px solid var(--border);border-radius:var(--r-s);background:var(--surface2);color:var(--text);font:inherit;cursor:pointer}
+progress{width:200px;height:10px;accent-color:var(--accent)}
+.req{color:var(--err)}
+.opt{display:flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;min-width:0}
 .rep{display:flex;flex-direction:column;min-width:0}
 .sbc .card .rep,.sbc .card .opt-dnd{display:none}
-.rep-row{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:flex-end;min-width:0}
-.rep-row>.field{flex:1 1 110px;min-width:0}
-.form{display:grid;gap:4px 8px;grid-template-columns:minmax(0,1fr);max-width:520px}
-#view-setup .form{border-top:1px solid var(--grid)}
+.rep-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;min-width:0}
+.rep-row>.field{flex:1 1 130px;min-width:0}
+.form{display:grid;gap:0 16px;grid-template-columns:minmax(0,1fr);max-width:560px}
 .form.two{grid-template-columns:repeat(2,minmax(0,1fr));max-width:none}
 @media (max-width:599px){.form.two{grid-template-columns:minmax(0,1fr)}
 }
-.scroll,.tbl-wrap{overflow-x:auto;max-width:100%;background:var(--panel)}
-table.data caption{text-align:left}
-table.data th{font:600 10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim);background:var(--chassis);white-space:nowrap}
-table.data td{font-family:var(--f-mono);font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:middle}
-table.data td[colspan]{white-space:normal;color:var(--dim);font-family:var(--f-ui)}
-table.data tbody tr:hover>td{background:var(--grid)}
-table.data .btn,table.data .lnk{min-height:20px;height:20px}
-.row-actions,.row-btns{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.dz{display:flex;flex-direction:column;gap:8px;margin:0 0 12px;padding:14px;border:1px dashed var(--border);border-radius:var(--r);background:var(--surface)}
+.scroll,.tbl-wrap{overflow-x:auto;max-width:100%;margin:0 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.scroll table,.tbl-wrap table{border:0}
+table.data caption{text-align:left;padding:10px;font-weight:600}
+table.data th{white-space:nowrap;background:var(--surface2)}
+table.data td{font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:middle}
+table.data td[colspan]{white-space:normal;color:var(--muted)}
+table.data tbody tr:hover>td{background:var(--surface2)}
+table.data tr:last-child>td{border-bottom:0}
+.row-actions,.row-btns{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 td.row-actions{display:table-cell;white-space:nowrap}
-.badge,.tag,.count{display:inline-block;padding:0 4px;border:1px solid var(--dim);background:var(--chassis);color:var(--text);font:500 11px/14px var(--f-mono);white-space:nowrap}
-.count{border:0;background:none;color:var(--dim)}
-.plain{list-style:none;display:flex;flex-direction:column;padding:0}
-.plain li{display:flex;align-items:center;gap:6px;min-height:var(--row);padding:2px 6px;border-top:1px solid var(--grid);min-width:0}
+table.data .btn{min-height:30px;padding:4px 10px;font-size:13px}
+.badge,.tag{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--surface2);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap}
+.count{border:0;background:none}
+.plain{list-style:none;display:flex;flex-direction:column;padding:0;margin:0 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.plain li{display:flex;align-items:center;gap:10px;min-height:40px;padding:6px 12px;border-top:1px solid var(--border);min-width:0}
+.plain li:first-child{border-top:0}
 .plain li>span:first-child{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
-.kv>.kvrow{grid-column:1/-1}
-.kvrow,.kv-row{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;min-height:var(--row);min-width:0;border-top:1px solid var(--grid)}
-.kvrow>div{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:2px 12px;min-width:0}
-.kvrow dt,.kv-row dt,.k{color:var(--dim)}
-.kvrow dt{min-width:10em}
-.kvrow dd,.kv-row dd,.v{flex:1 1 auto;margin:0;min-width:0;padding:3px 6px;overflow-wrap:anywhere;font-family:var(--f-mono);font-variant-numeric:tabular-nums;text-align:right}
-.stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:4px 6px;border-right:1px solid var(--grid);border-bottom:1px solid var(--grid)}
-.stat .k{font:600 10px/12px var(--f-mono);letter-spacing:.08em;text-transform:uppercase}
-.stat .v{overflow-wrap:anywhere}
-.rail-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:0;border-top:1px solid var(--grid)}
+.kv{display:flex;flex-direction:column;margin:0 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.kv>dt,.kv>dd{margin:0;padding:8px 14px}
+.kv>dt{color:var(--muted);font-size:13px;padding-bottom:0}
+.kv>dd{border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.kvrow,.kv-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;min-height:44px;padding:6px 14px;border-top:1px solid var(--border);min-width:0}
+.kv>.kvrow:first-child{border-top:0}
+.kvrow>div{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;gap:4px 16px;min-width:0}
+.kvrow dt,.kv-row dt,.k{color:var(--muted);font-size:14px}
+.kvrow dt{min-width:12em}
+.kvrow dd,.kv-row dd,.v{flex:1 1 auto;margin:0;min-width:0;overflow-wrap:anywhere;text-align:right;font-weight:500}
+.annunciator{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.tile{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);overflow-wrap:anywhere}
+.tile .st{align-self:flex-start;text-transform:none;letter-spacing:0}
+.tile.p1{border-color:var(--err)}
+.tile.p2{border-color:var(--warn)}
+.stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:12px 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.stat .k{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.stat .v{text-align:left;font-size:18px;font-weight:600;overflow-wrap:anywhere}
+.rail-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:0 0 12px}
 .spark{display:inline-flex;align-items:center;gap:6px}
-#sparkline{fill:none;stroke:var(--text);stroke-width:1}
+#sparkline{fill:none;stroke:var(--accent);stroke-width:1.5}
 #sparkline.live{stroke:var(--live)}
-.tile.p1 .st,.tile.p2 .st{color:#000000}
-.bay-face{position:relative;border-top:1px solid var(--grid)}
-.panel{border-top:1px solid var(--grid)}
+.bay-face{position:relative}
+)html0";
+
+static const char PD_HTML_1[] =
+R"html1(.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
 #board-wrap{position:relative}
-.sigpath{display:grid;grid-template-columns:minmax(0,1fr) 2px minmax(0,1fr) 2px minmax(0,1fr);gap:0;align-items:stretch;border-top:1px solid var(--grid)}
-.bus-w{min-width:0;background:var(--dim)}
+.sigpath{display:grid;grid-template-columns:minmax(0,1fr) 3px minmax(0,1fr) 3px minmax(0,1fr);gap:8px;align-items:stretch}
+.pane{min-width:0;padding:12px 14px;background:var(--surface2);border-radius:var(--r-s)}
+.bus-w{min-width:0;align-self:center;height:3px;border-radius:2px;background:var(--border)}
 .bus-w.live{background:var(--live)}
-.jacks{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:0;padding:0;border-left:1px solid var(--grid)}
-.jack{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;padding:4px;background:var(--panel);border:0;border-right:1px solid var(--grid);border-bottom:1px solid var(--grid);color:var(--text);cursor:pointer;font:inherit}
-.jack:hover{background:var(--grid)}
-.ring{position:relative;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--dim)}
-.led{display:block;width:10px;height:10px;background:var(--dim)}
-.state-idle .led{background:var(--text)}
-.state-ringing .led{background:var(--live)}
-.state-active .led{background:var(--live)}
-.state-parked .led{background:var(--dim)}
-.state-alert .led{background:var(--p1)}
-.state-unreg .led{background:var(--grid)}
-.state-active .ring{border-color:var(--live)}
-.state-ringing .ring{border-color:var(--live)}
-.jack .label{font:600 12px/16px var(--f-mono)}
-.jack .sublabel{font:400 11px/14px var(--f-mono)}
-.jack .sublabel:not(.live):not(.p1):not(.p2){color:var(--dim)}
-.jack .sublabel.p1,.jack .sublabel.p2{color:#000000}
-.legend{display:flex;flex-wrap:wrap;gap:4px 12px;padding:4px 6px;border-top:1px solid var(--grid);color:var(--dim)}
-.legend .item,.item{display:inline-flex;align-items:center;gap:4px}
-.swatch{display:inline-block;width:10px;height:10px;border:1px solid var(--dim)}
-.sw-idle{background:var(--text)}
-.sw-ringing{background:var(--live)}
-.sw-active{background:var(--live)}
-.sw-parked{background:var(--dim)}
-.sw-alert{background:var(--p1)}
-.empty-board{grid-column:1/-1;padding:4px 6px;color:var(--dim)}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:0;border-top:1px solid var(--grid);border-left:1px solid var(--grid)}
+.bus-h{display:block;height:0;border-top:2px solid var(--border)}
+.bus-v{display:block;width:0;min-height:var(--row);margin:0 auto;border-left:2px solid var(--border)}
+.bus-h.live,.bus-v.live{border-color:var(--live)}
+@media (max-width:599px){.sigpath{grid-template-columns:minmax(0,1fr)}
+.bus-w{display:none}
+}
+.jacks{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:12px}
+.jack{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;min-height:0;padding:10px 6px;background:var(--surface2);border:1px solid transparent;border-radius:var(--r);color:var(--text);cursor:pointer;font:inherit}
+.jack:hover{border-color:var(--accent);background:var(--surface2)}
+.ring{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:2px solid var(--border);border-radius:50%}
+.led{display:block;width:10px;height:10px;border-radius:50%;background:var(--muted)}
+.state-idle .led,.sw-idle{background:var(--ok)}
+.state-ringing .led,.state-active .led,.sw-ringing,.sw-active{background:var(--live)}
+.state-parked .led,.sw-parked{background:var(--muted)}
+.state-alert .led,.sw-alert{background:var(--err)}
+.state-unreg .led{background:var(--border)}
+.state-active .ring,.state-ringing .ring{border-color:var(--live)}
+.jack .label{font-weight:700;font-size:15px}
+.jack .sublabel{font-size:12px;color:var(--muted)}
+.jack .sublabel.live{color:var(--live)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 14px;border-top:1px solid var(--border);color:var(--muted);font-size:13px}
+.legend .item,.item{display:inline-flex;align-items:center;gap:6px}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:50%}
+.empty-board{grid-column:1/-1;padding:12px;color:var(--muted)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin:0 0 12px}
 .cards.as-list{grid-template-columns:minmax(0,1fr)}
-.card{display:flex;flex-direction:column;gap:4px;min-width:0;padding:4px 6px;border-right:1px solid var(--grid);border-bottom:1px solid var(--grid)}
-.pcard-top{display:flex;align-items:center;gap:6px}
-.pname{font-weight:600}
-.callout{display:flex;gap:6px;align-items:flex-start;background:var(--chassis);border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);overflow-wrap:anywhere}
-.gempty{display:flex;align-items:center;justify-content:center;color:var(--dim);text-align:center;min-width:0}
+.card{display:flex;flex-direction:column;gap:8px;min-width:0;padding:14px 16px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow)}
+.pcard-top{display:flex;align-items:center;gap:10px}
+.pname{font-weight:600;font-size:16px}
+.gempty{display:flex;align-items:center;justify-content:center;min-height:80px;padding:16px;color:var(--muted);text-align:center;background:var(--surface);border:1px dashed var(--border);border-radius:var(--r)}
 .gempty p{overflow-wrap:anywhere}
-.term{display:flex;flex-direction:column;max-width:100%;max-height:320px;overflow:auto;background:var(--well);border-top:1px solid var(--grid);border-bottom:1px solid var(--grid);color:var(--text);font:400 12px/16px var(--f-mono);min-width:0}
+.term{display:flex;flex-direction:column;max-width:100%;max-height:420px;overflow:auto;margin:0 0 12px;padding:10px 12px;background:#0d1117;color:#d6dde6;border-radius:var(--r);font:13px/1.5 var(--f-mono);min-width:0}
 .term p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
-.term .trace{border-left:2px solid var(--live);padding-left:6px}
-.term .prompt{font-weight:bold;color:var(--text)}
-.wifi-net{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:var(--row);padding:0 6px;border:0;border-top:1px solid var(--grid);background:var(--panel);color:var(--text);cursor:pointer;text-align:left;min-width:0}
-.wifi-net:hover{background:var(--grid)}
-.wifi-net[aria-pressed='true'],.wifi-net[aria-selected='true']{background:var(--text);color:var(--chassis)}
-.dz{display:flex;flex-direction:column;gap:4px;padding:4px 6px;background:var(--panel);border:1px solid var(--grid);border-left:1px solid var(--grid);min-width:0}
-.e911{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;padding:4px 6px;background:var(--p2);color:#000000;border-bottom:1px solid #000000;min-width:0}
-.e911 a{color:#000000}
-.e911 .txt{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
-#e911-route-banner{background:var(--p1);font-weight:bold}
-.gdlg{margin:auto;width:min(400px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);overflow:auto;padding:0;border:1px solid var(--text);background:var(--panel);color:var(--text)}
-.gdlg::backdrop{background:#000000}
-.gdlg-body{display:flex;flex-direction:column;gap:4px;padding:0 6px 4px;margin:0}
-.gdlg-body>h3{margin:0 -6px}
-.gdlg-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.term .trace{border-left:2px solid var(--live);padding-left:8px}
+.term .prompt{font-weight:bold}
+.wifi-net{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0 14px;border:0;border-top:1px solid var(--border);border-radius:0;background:var(--surface);color:var(--text);text-align:left;min-width:0}
+.wifi-net:hover{background:var(--surface2)}
+.wifi-net[aria-pressed='true'],.wifi-net[aria-selected='true']{background:var(--accent-soft);color:var(--accent)}
+.tabs{display:none!important}
+.toast{padding:10px 14px}
+.gdlg{margin:auto;width:min(440px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:0;border:0;border-radius:14px;background:var(--surface);color:var(--text);box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.gdlg-wide{width:min(640px,calc(100vw - 32px))}
+.gdlg::backdrop{background:rgba(10,15,25,.55)}
+.gdlg-body{display:flex;flex-direction:column;gap:8px;padding:0;margin:0}
+.gdlg fieldset{margin:0;border:0;box-shadow:none;padding:20px}
+.gdlg legend{float:left;width:100%;margin:0 0 12px;padding:0;font-size:18px}
+.gdlg-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
 #confirm-d{white-space:pre-line;overflow-wrap:anywhere}
-#accept-d p{margin:0 0 4px;overflow-wrap:anywhere}
-#accept-t{color:var(--p1)}
-.toasts{position:fixed;left:6px;right:6px;bottom:36px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:0;pointer-events:none}
-.toasts>div{width:min(420px,100%)}
-.toasts .toast{position:static;z-index:auto;display:flex;align-items:flex-start;gap:6px;margin:0;min-height:var(--row);padding:4px 6px;border:1px solid var(--dim);font:400 12px/16px var(--f-ui);overflow-wrap:anywhere;white-space:normal;min-width:0;pointer-events:auto}
-.toasts .toast+.toast{border-top:0}
-.toast.st::before,.toast.st::after{content:none}
-.toast>.g::before{content:'[ '}
-.toast>.g::after{content:' ]'}
+#accept-d p{margin:0 0 8px;overflow-wrap:anywhere}
+#accept-t{color:var(--err)}
+.toasts{position:fixed;right:16px;bottom:16px;left:16px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
+.toasts>div{width:min(440px,100%)}
+.toasts .toast{display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:var(--r-s);box-shadow:0 8px 24px rgba(0,0,0,.15);font-size:14px;overflow-wrap:anywhere;pointer-events:auto}
+.toasts .toast.warning{border-left-color:var(--warn)}
+.toasts .toast.critical{border-left-color:var(--err)}
 .toast>span:nth-child(2){flex:1 1 auto;min-width:0}
-.toasts .toast .lnk{min-height:16px;height:16px;color:inherit}
-@media (forced-colors:active){[aria-pressed='true'],[aria-current],.tn[aria-current='page']{outline:2px solid CanvasText;outline-offset:-2px}
+.toasts .toast .lnk{color:var(--accent)}
+#view-setup{max-width:560px}
+#view-setup .form{margin-top:12px}
+@media (forced-colors:active){[aria-pressed='true'],[aria-current]{outline:2px solid CanvasText;outline-offset:-2px}
 }
 </style>
 </head>
 <body>
 <a class="sr skip" href="#main">Skip to content</a>
-<div class="alarm-bar" id="alarm-bar" role="region" aria-label="Unacknowledged alarms">
-<span id="alarm-state" class="st">&middot; IDLE</span>
-<button type="button" class="btn" id="alarm-ack">[ ACK ]</button>
-<span id="alarm-text" class="alarm-text" role="status"></span>
-</div>
 <div class="wrap">
 <header class="pagebar">
 <span class="pb-title" id="pb-title">pocket-dial</span>
@@ -368,30 +334,40 @@ td.row-actions{display:table-cell;white-space:nowrap}
 <span class="st" id="conn" role="status"><span class="g" id="conn-g" aria-hidden="true">&middot;</span><span id="conn-txt">connecting</span></span>
 <span class="build" id="sess">SESSION: LOGGED OUT</span>
 <span class="tag" id="role" hidden></span>
-<button type="button" class="btn" id="auth-btn">Log in</button>
+<button type="button" class="btn alarm-btn" id="alarm-btn" aria-haspopup="dialog" aria-controls="alarm-dlg"><span class="bell" aria-hidden="true">&#9888;</span><span>Alarms</span><span class="badge" id="alarm-count" hidden>0</span></button>
+<button type="button" class="btn btn-icon" id="lang-btn" title="Language / Idioma" aria-label="Language / Idioma">ES</button>
+<button type="button" class="btn btn-icon" id="theme-btn" title="Light / dark" aria-label="Light / dark">&#9681;</button>
+<button type="button" class="btn btn-primary" id="auth-btn">Log in</button>
 </header>
-<div class="e911" id="setup-banner" role="alert" style="display:none"></div>
-<div class="e911" id="e911-route-banner" role="alert" style="display:none"><span class="lbl-s">Emergency calling</span><span class="txt"><strong>Emergency calling is not configured.</strong> This system refuses 911 and 933 calls until a telephony provider (Interconnect) is set up. A SIP trunk never carries 911 or 933. Keep another way to call 911 near every phone. <a href="#trunks-numbers">Open Trunks &amp; numbers</a></span></div>
-<div class="e911" id="e911-banner" role="status" style="display:none"><span class="lbl-s">E911</span><span class="txt"><span id="e911-banner-text">A 911 call still routes out, but nobody on site is notified. No on-site notify extensions are set.</span> <a href="#security">Set the notify list in Security</a></span></div>
 <div class="status-strip" role="group" aria-label="System status">
+<span class="clock" title="Board date and time"><span class="well" id="s-clock" translate="no">-</span><span class="tz" id="s-tz" translate="no"></span></span>
 <span>Uptime <span class="well" id="s-uptime">-</span><span class="unit">h:m:s</span></span>
 <span>Address <span class="well" id="s-ip">-</span></span>
 <span>Phones <span class="well" id="s-phones">-</span><span class="unit">phones</span></span>
 <span>Calls <span class="well" id="s-calls">-</span><span class="unit">calls</span></span>
 </div>
 <div class="app" id="app">
-<nav class="nav" id="nav" aria-label="Sections">
+<nav id="nav" aria-label="Sections">
 <ul class="nav">
 <li><a href="#overview" data-sec="overview"><span>Overview</span></a></li>
+</ul>
+<div class="ng"><p class="ng-t">Phones</p><ul class="nav">
 <li><a href="#extensions" data-sec="extensions"><span>Extensions</span></a></li>
-<li><a href="#trunks-numbers" data-sec="trunks-numbers"><span>Trunks &amp; numbers</span></a></li>
+<li><a href="#devices" data-sec="devices"><span>Devices</span></a></li>
+</ul></div>
+<div class="ng"><p class="ng-t">Calls</p><ul class="nav">
 <li><a href="#routing" data-sec="routing"><span>Routing</span></a></li>
 <li><a href="#call-handling" data-sec="call-handling"><span>Call handling</span></a></li>
 <li><a href="#audio" data-sec="audio"><span>Audio</span></a></li>
+</ul></div>
+<div class="ng"><p class="ng-t">Outside lines</p><ul class="nav">
+<li><a href="#trunks-numbers" data-sec="trunks-numbers"><span>Trunks &amp; numbers</span></a></li>
+</ul></div>
+<div class="ng"><p class="ng-t">System</p><ul class="nav">
 <li><a href="#security" data-sec="security"><span>Security</span></a></li>
 <li><a href="#maintenance" data-sec="maintenance"><span>Maintenance</span></a></li>
 <li><a href="#console" data-sec="console"><span>Live console</span></a></li>
-</ul>
+</ul></div>
 </nav>
 <main id="main" tabindex="-1">
 <div id="view-setup" hidden>
@@ -428,17 +404,13 @@ td.row-actions{display:table-cell;white-space:nowrap}
 <div class="annunciator" role="group" aria-label="Annunciator">
 <div class="tile" id="tile-heap"><div>HEAP</div><div class="st" id="st-heap">· WAIT</div></div>
 <div class="tile" id="tile-pool"><div>POOL</div><div class="st" id="st-pool">· WAIT</div></div>
-<div class="tile" id="tile-e911"><div>E911</div><div class="st" id="st-e911">· WAIT</div></div>
 <div class="tile" id="tile-ota"><div>OTA</div><div class="st" id="st-ota">· WAIT</div></div>
 <div class="tile" id="tile-wdt"><div>WDT</div><div class="st" id="st-wdt">· WAIT</div></div>
 <div class="tile" id="tile-setup"><div>SETUP</div><div class="st" id="st-setup">· WAIT</div></div>
 <div class="tile" id="tile-nvs"><div>NVS</div><div class="st" id="st-nvs">· WAIT</div></div>
 </div>
 </fieldset>
-)html1";
-
-static const char PD_HTML_2[] =
-R"html2(<fieldset role="group" aria-label="Signal path">
+<fieldset role="group" aria-label="Signal path">
 <legend>Signal path</legend>
 <div class="sigpath">
 <div class="pane">
@@ -478,8 +450,6 @@ R"html2(<fieldset role="group" aria-label="Signal path">
 <dd><span class="well" id="ov-jacks">—</span><span class="unit">ext</span></dd>
 <dt>SBC mode</dt>
 <dd id="ov-mode">loading&hellip;</dd>
-<dt>E911 notify</dt>
-<dd><span class="well" id="ov-notify">&mdash;</span><span class="unit">ext</span> <span class="unit" id="ov-notify-note">loading&hellip;</span></dd>
 <dt>Firmware</dt>
 <dd id="ov-fw-part">loading&hellip;</dd>
 <dt>Verify</dt>
@@ -529,7 +499,10 @@ phones, another phone can register on the same extension.
 <div class="kvrow"><div><dt>Current mode</dt><dd id="reg-mode-cur">—</dd></div></div>
 </dl>
 <div class="btns">
-<div class="field">
+)html1";
+
+static const char PD_HTML_2[] =
+R"html2(<div class="field">
 <label for="reg-mode">Registration mode</label>
 <select id="reg-mode">
 <option value="learn">Learn: adopt new phones on first contact</option>
@@ -561,7 +534,7 @@ never locks: Forget it so the right phone can lock.
 </div>
 <h3 class="sect-t">SIP PnP</h3>
 <dl class="kv">
-<div class="kvrow"><div><dt>Current mode</dt><dd id="pnp-mode-cur">—</dd></div></div>
+<div class="kvrow"><div><dt>Current mode</dt><dd id="pnp-mode-cur" translate="no">—</dd></div></div>
 <div class="kvrow"><div><dt>Listening</dt><dd id="pnp-listening">—</dd></div></div>
 <div class="kvrow"><div><dt>Socket errno</dt><dd><span class="well" id="pnp-errno">—</span><span class="unit">errno</span></dd></div></div>
 <div class="kvrow"><div><dt>Netmask</dt><dd id="pnp-netmask" class="mono">—</dd></div></div>
@@ -710,7 +683,7 @@ R"html6(
 </div>
 <div class="sect"><h3 class="sect-t">SIP trunk</h3></div>
 <dl class="kv" id="tn-trunk-kv"></dl>
-<p class="hint">This shows the saved trunk settings only. The device does not report trunk registration here. A SIP trunk never carries 911 or 933.</p>
+<p class="hint">This shows the saved trunk settings only. The device does not report trunk registration here.</p>
 <div class="msg" id="tn-trunk-msg"></div>
 <div class="linkrow"><a class="lnk" href="/setup/trunk">Open SIP trunk setup</a></div>
 </section>
@@ -721,7 +694,7 @@ static const char PD_HTML_7[] =
 R"html7(<section id="sec-routing" hidden tabindex="-1" aria-label="Routing">
 <header class="sec-head">
 <h2>Routing</h2>
-<p class="note">Dial plan rules that send outside and internal numbers, and SBC mode. E911 notification is in <a href="#security">Security</a>.</p>
+<p class="note">Dial plan rules that send outside and internal numbers, and SBC mode.</p>
 </header>
 <div class="msg" id="rt-gate-msg"></div>
 <h3 class="subhead">Dial plan <span class="badge mono"><span class="well" id="rt-count">0</span><span class="unit">rules</span></span></h3>
@@ -860,7 +833,6 @@ R"html13(
 <div class="kvrow"><dt class="mono">555</dt><dd>Anchor media bridge</dd></div>
 <div class="kvrow"><dt class="mono">440</dt><dd>Busy and error tone</dd></div>
 <div class="kvrow"><dt class="mono">796</dt><dd>Voicemail retrieval</dd></div>
-<div class="kvrow"><dt class="mono">911, 933</dt><dd>Emergency numbers, handled before ring groups and the dial plan</dd></div>
 </dl>
 </section>)html13";
 #endif
@@ -978,13 +950,6 @@ R"html16(
 <div class="msg" id="ap-msg" role="status"></div>
 </div>
 <p class="hint">Phone registration mode (Learn or Secure) is set in <a href="#devices">Devices</a>.</p>
-<h3>E911 notification</h3>
-<p class="hint">Who is told on site when somebody dials 911. A factory reset clears these.</p>
-<div class="field"><label class="lbl" for="e911-exts">Notify extensions (spaces or commas)</label><input id="e911-exts" class="mono" type="text" autocomplete="off"></div>
-<div class="field"><label class="lbl" for="e911-callback">Callback number</label><input id="e911-callback" class="mono" type="text" autocomplete="off"></div>
-<div class="field"><label class="lbl" for="e911-location">Location</label><input id="e911-location" type="text" autocomplete="off"></div>
-<div class="btns"><button class="btn btn-primary" id="e911-save" disabled onclick="saveE911()">Save</button></div>
-<div class="msg" id="e911-msg" role="status"></div>
 </div>
 </section>
 <section id="sec-maintenance" hidden tabindex="-1" aria-label="Maintenance">
@@ -1252,6 +1217,18 @@ R"html18(
 <div id="toast-status" role="status" aria-live="polite"></div>
 <div id="toast-alert" role="alert"></div>
 </div>
+<dialog id="alarm-dlg" class="gdlg gdlg-wide" aria-labelledby="alarm-dlg-t">
+<div class="gdlg-body alarm-panel">
+<div class="dlg-head"><h3 id="alarm-dlg-t">Alarms</h3><button type="button" class="btn btn-icon" id="alarm-close" aria-label="Close">&#10005;</button></div>
+<div class="alarm-bar" id="alarm-bar" role="region" aria-label="Unacknowledged alarms">
+<span id="alarm-state" class="st">&middot; IDLE</span>
+<button type="button" class="btn" id="alarm-ack">Acknowledge</button>
+</div>
+<div id="alarm-text" class="alarm-text" role="status"></div>
+<div class="e911" id="setup-banner" role="alert" style="display:none"></div>
+<p class="hint alarm-none" id="alarm-none">No active alarms.</p>
+</div>
+</dialog>
 <dialog id="confirm-dlg" class="gdlg" aria-labelledby="confirm-t" aria-describedby="confirm-d">
 <form method="dialog" class="gdlg-body">
 <fieldset>
@@ -1270,7 +1247,6 @@ R"html18(
 <legend id="accept-t">Enable anchor calling? Default: NO</legend>
 <div id="accept-d">
 <p><b>Not for public deployment.</b> Do not expose this system to the internet or offer it to the public.</p>
-<p><b>E911 has limits.</b> A 911 or 933 call leaves only through the configured Telephony API route. If that route is down or not set up, the call is refused. Read the E911 and demarcation notes before you rely on it.</p>
 <p><b>The deployment is yours.</b> You, the administrator who deploys this, are responsible for how it is used, including emergency calling. Pocket-dial does not take that responsibility.</p>
 </div>
 <label class="opt"><input type="checkbox" id="accept-ck"> I have read this and I accept it.</label>
@@ -1432,7 +1408,10 @@ while(host.children.length>4)host.removeChild(host.firstChild);
 setTimeout(gone,err?15000:warn?9000:5000);};
 function showDlg(d){
 if(d.open)return;
-if(d.showModal)d.showModal();else d.setAttribute("open","");
+)html18";
+
+static const char PD_HTML_19[] =
+R"html19(if(d.showModal)d.showModal();else d.setAttribute("open","");
 }
 var armCur=null;
 function armPaint(b,on){
@@ -1450,10 +1429,7 @@ if(b===armCur)armCur=null;
 armPaint(b,false);};
 ui.arm=(b,label,onExec)=>{
 if(!b)return;
-)html18";
-
-static const char PD_HTML_19[] =
-R"html19(b._armLabel=label;
+b._armLabel=label;
 if(b._armT){ui.disarm(b);onExec();return;}
 ui.disarm(armCur);
 armCur=b;
@@ -1626,13 +1602,37 @@ var e={path:path,ms:ms,fn:fn,always:always,t:0,busy:false};
 poll.list.push(e);
 poll.sync();
 return e;};
+var LIVE_SECS=["overview","console"];
+var OTA_SECS=["overview","maintenance"];
+var pollAt={status:Date.now(),cdr:0,ota:Date.now()};
+function isLive(){
+return LIVE_SECS.indexOf(nav.current)>=0;
+}
 function setOnline(ok){
 $("conn").className="st "+(ok?"":"p2");
 $("conn-g").textContent=ok?"·":"▲";
 $("conn-txt").textContent=ok?"online":"offline";
 }
+var railClock={up:0,upAt:0,epoch:0,epochAt:0,tz:""};
+function railTick(){
+var now=Date.now(),board=railClock.epochAt>0;
+if(railClock.upAt)$("s-uptime").textContent=fmtUptime(railClock.up+Math.floor((now-railClock.upAt)/1000));
+var t=board?railClock.epoch*1000+(now-railClock.epochAt):now;
+var tz=board?(railClock.tz||"UTC"):"";
+var es=window.I18N&&I18N.lang==="es";
+var opt={year:"numeric",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false};
+var txt;
+try{if(tz)opt.timeZone=tz;txt=new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(t);}
+catch(e){delete opt.timeZone;txt=new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(t);tz="UTC?";}
+$("s-clock").textContent=txt;
+$("s-tz").textContent=tz||(Intl.DateTimeFormat().resolvedOptions().timeZone+(es?" (esta PC)":" (this PC)"));
+}
+setInterval(railTick,1000);
 function updateRail(d){
-$("s-uptime").textContent=fmtUptime(d.uptime);
+railClock.up=Number(d.uptime)||0;railClock.upAt=Date.now();
+if(typeof d.epoch==="number"&&d.epoch>0){railClock.epoch=d.epoch;railClock.epochAt=Date.now();}
+if(typeof d.timezone==="string")railClock.tz=d.timezone;
+railTick();
 $("s-ip").textContent=(d.ip||"0.0.0.0")+":"+(d.port||5060);
 $("s-phones").textContent=typeof d.clientCount==="number"?d.clientCount:(d.clients||[]).length;
 $("s-calls").textContent=typeof d.sessionCount==="number"?d.sessionCount:(d.sessions||[]).length;
@@ -1644,24 +1644,11 @@ return fetch("/api/status",{credentials:"same-origin"}).then(rj).then(d=>{
 failCount=0;
 setOnline(true);
 updateRail(d);
-applyE911(d);
-applyEmergencyRoute(d);
 if(typeof renderBoard==="function"){try{renderBoard(d);}catch(x){if(window.console)console.error(x);}}
 sig.status.set(d);
 }).catch(()=>{
 failCount++;
 if(failCount>=2)setOnline(false);});
-}
-function applyEmergencyRoute(d){
-var b=$("e911-route-banner");
-if(!b||!d||typeof d.emergencyRoute==="undefined")return;
-b.style.display=d.emergencyRoute==="none"?"":"none";
-}
-function applyE911(d){var b=$("e911-banner");if(!b||!d||typeof d.e911Configured==="undefined")return;b.style.display=(d.e911Configured||d.emergencyRoute==="none")?"none":"";
-var t=$("e911-banner-text");
-if(!t)return;
-if(t._def===undefined)t._def=t.textContent;
-t.textContent=d.emergencyRoute==="anchor"?"A 911 call goes out through the 3CX anchor, whose own E911 setup applies. This board's on-site notify list is empty.":t._def;
 }
 /* #167: wifiCapable is read from sig.status (applyApCapable in 80-security.js). Absent means capable. */
 function fetchCdr(){
@@ -1712,7 +1699,7 @@ sig.trace.set(recs||[]);
 }).catch(e=>{sig.traceErr.set(e.message);});
 }
 var ALARM_POOL_KEYS=["msgPoolRefusals","vpeerPoolRefusals","rtpTxPoolRefused","rtpTxPoolRetired","droppedNoPool","repliesRefused","trunkRefusedDialogByes","httpStatusRefusals","httpPerSourceRefusals"];
-var ALARM_IDS=["setup","e911","ota","pool"];
+var ALARM_IDS=["setup","ota","pool"];
 var ackMem={};
 var alarmSeen="";
 function ackGet(id){
@@ -1725,7 +1712,6 @@ catch(e){if(v===null)delete ackMem[id];else ackMem[id]=v;}
 function alarmsNow(){
 var out=[],s=sig.status.get(),o=sig.ota.get();
 if(adminState.needsSetup)out.push({id:"setup",p:2,sig:"on",txt:"SETUP: admin login not set, SIP stays off"});
-if(s&&s.emergencyRoute==="none")out.push({id:"e911",p:1,sig:"on",txt:"911 ROUTE NONE: 911 and 933 refused"});
 if(o&&o.pendingVerify===true)out.push({id:"ota",p:2,sig:"on",txt:"OTA: new firmware pending verification"});
 var hot=[];
 if(s)ALARM_POOL_KEYS.forEach(k=>{var v=s[k];if(typeof v==="number"&&v>0)hot.push(k+" "+v);});
@@ -1759,6 +1745,23 @@ function alarmAck(){
 alarmsNow().forEach(a=>ackSet(a.id,a.p+"|"+a.sig));
 alarmRender();
 }
+var NOTICE_IDS=["setup-banner"];
+function alarmBadge(){
+var tx=$("alarm-text"),n=tx.children.length,crit=!!tx.querySelector(".p1");
+NOTICE_IDS.forEach(id=>{
+var b=$(id);
+if(b&&b.style.display!=="none")n++;});
+$("alarm-count").hidden=!n;
+$("alarm-count").textContent=n;
+$("alarm-btn").className="btn alarm-btn"+(crit?" crit":n?" warn":"");
+$("alarm-none").hidden=n>0;
+}
+new MutationObserver(alarmBadge).observe($("alarm-dlg"),{childList:true,subtree:true,attributes:true,attributeFilter:["style"]});
+$("alarm-btn").addEventListener("click",()=>{$("alarm-dlg").showModal();});
+$("alarm-close").addEventListener("click",()=>{$("alarm-dlg").close();});
+$("alarm-dlg").addEventListener("click",e=>{
+if(e.target===$("alarm-dlg")||(e.target.closest&&e.target.closest("a[href^='#']")))$("alarm-dlg").close();});
+alarmBadge();
 function setupBanner(txt){
 var b=$("setup-banner");
 if(!b)return;
@@ -1818,7 +1821,10 @@ $("login-user").focus();
 function adminLogin(userId,passId,msgId){
 var user=$(userId).value,pass=$(passId).value;
 if(!user||!pass){setMsg(msgId,"Enter your username and password.","");return Promise.resolve(false);}
-return fetch("/api/admin/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:formBody({username:user,password:pass})}).then(r=>{
+)html19";
+
+static const char PD_HTML_20[] =
+R"html20(return fetch("/api/admin/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:formBody({username:user,password:pass})}).then(r=>{
 $(passId).value="";
 return r.text().then(t=>{
 var d=parseJsonOr(t);
@@ -1861,10 +1867,7 @@ if(pin&&!/^[0-9]{4,16}$/.test(pin)){setMsg("setup-msg","The DTMF PIN must be 4 t
 var b={username:user,password:pass};
 if(pin)b.dtmfPin=pin;
 post("/api/admin/set-credential",b).then(()=>{
-)html19";
-
-static const char PD_HTML_20[] =
-R"html20(["setup-pass","setup-pass2","setup-pin"].forEach(i=>{$(i).value="";});
+["setup-pass","setup-pass2","setup-pin"].forEach(i=>{$(i).value="";});
 setMsg("setup-msg","Login saved. The factory login is retired.","ok");
 return fetchAdminStatus();
 }).then(()=>{
@@ -1960,6 +1963,7 @@ if(!document.hidden){fetchStatus();fetchAdminStatus();fetchCdr();fetchOtaStatus(
 store.effect(()=>{
 var n=sig.nav.get();
 if(n==="audio")fetchMohStatus();
+if(LIVE_SECS.indexOf(n)>=0&&Date.now()-pollAt.cdr>3000){pollAt.cdr=Date.now();fetchCdr();}
 if(n!=="console"&&sig.traceOn.peek())stopTrace();});
 $("alarm-ack").addEventListener("click",alarmAck);
 document.querySelectorAll(".tabs [data-sec]").forEach(b=>{b.addEventListener("click",()=>{nav.show(b.getAttribute("data-sec"),true);});});
@@ -1972,10 +1976,13 @@ alarmRender();});
 nav.show(hashSection()||"overview",false,true);
 renderAdminBar();
 fetchStatus();fetchAdminStatus();fetchOtaStatus();
-setInterval(fetchStatus,2000);
-setInterval(fetchCdr,5000);
+setInterval(()=>{
+var now=Date.now();
+if(now-pollAt.status>=(isLive()?2000:10000)-100){pollAt.status=now;fetchStatus();}
+if(isLive()&&now-pollAt.cdr>=5000-100){pollAt.cdr=now;fetchCdr();}
+if(OTA_SECS.indexOf(nav.current)>=0&&!otaUploading&&now-pollAt.ota>=15000-100){pollAt.ota=now;fetchOtaStatus();}
+},1000);
 setInterval(fetchAdminStatus,15000);
-setInterval(()=>{if(!otaUploading)fetchOtaStatus();},15000);
 setInterval(()=>{if(nav.current==="audio")fetchMohStatus();},3000);
 setInterval(()=>{
 if(adminState.loggedIn&&adminState.remain>0){
@@ -1984,21 +1991,928 @@ if(adminState.remain===0)fetchAdminStatus();
  }
 },1000);
 document.documentElement.setAttribute("data-booted","1");
+var I18N_ES={
+" (active)": " (activo)",
+" (disabled, loopback runs)": " (deshabilitado, se ejecuta loopback)",
+" (max ": " (máx. ",
+" (not yet connected)": " (aún no conectado)",
+" answered · ": " contestadas · ",
+" are": " están",
+" bytes). Reboot to apply.": " bytes). Reinicie para aplicar.",
+" call is": " llamada está",
+" call parked.": " llamada estacionada.",
+" calls are": " llamadas están",
+" calls parked.": " llamadas estacionadas.",
+" cleared.": " borrado.",
+" deleted.": " eliminado.",
+" enabled without a recorded acceptance of the limitations. It keeps working. Edit it and accept to record who accepted and when.": " habilitado sin una aceptación registrada de las limitaciones. Sigue funcionando. Edítelo y acepte para registrar quién aceptó y cuándo.",
+" for ": " para ",
+" forward ": " desvío ",
+" forward target for ": " destino de desvío para ",
+" is now active.": " ahora está activo.",
+" live": " en vivo",
+" must be active and connected before testing.": " debe estar activo y conectado antes de probar.",
+" network": " red",
+" networks": " redes",
+" once encoded, and the device caps a request body at 16 KB.": " una vez codificado, y el dispositivo limita el cuerpo de una solicitud a 16 KB.",
+" other": " otra",
+" parked. Log in to see which extensions.": " estacionada(s). Inicie sesión para ver qué extensiones.",
+" rule.": " regla.",
+" saved.": " guardado.",
+" setup": " configuración",
+" unack": " sin confirmar",
+" up. Log in to see the parties.": " en curso. Inicie sesión para ver los participantes.",
+" · locked": " · bloqueado",
+" · online": " · en línea",
+" · shared": " · compartido",
+" · truncated": " · truncado",
+" · unlocked": " · desbloqueado",
+"(G.711, copied straight through).": "(G.711, copiado directamente).",
+"(SIP engine not attached yet)": "(motor SIP aún no conectado)",
+"(hidden network)": "(red oculta)",
+"). Save is off until it loads.": "). Guardar está desactivado hasta que se cargue.",
+"). Save is off until they load.": "). Guardar está desactivado hasta que se carguen.",
+"). Step 2 replaces it.": "). El paso 2 lo reemplaza.",
+", group ": ", grupo ",
+", parked by ": ", estacionada por ",
+", port ": ", puerto ",
+", slot ": ", ranura ",
+". Answer to listen.": ". Conteste para escuchar.",
+". Save stays off until they load.": ". Guardar sigue desactivado hasta que se carguen.",
+". Save to apply, or empty the members to delete it.": ". Guarde para aplicar, o vacíe los miembros para eliminarlo.",
+". Secrets are write-only: a blank secret field keeps the stored one.": ". Los secretos son de solo escritura: un campo de secreto en blanco conserva el almacenado.",
+". Skipped: ": ". Omitido: ",
+". Takes effect when the next audio stream opens, not mid-call.": ". Surte efecto cuando se abra el siguiente flujo de audio, no a mitad de llamada.",
+". This page does not read it.": ". Esta página no lo lee.",
+"0: Nagle on (default)": "0: Nagle activado (predeterminado)",
+"1: no-delay on": "1: no-delay activado",
+"8 kHz mono µ-law WAV": "WAV µ-law mono de 8 kHz",
+"911 ROUTE NONE: 911 and 933 refused": "RUTA 911 NINGUNA: 911 y 933 rechazados",
+"<mac> is 12 hex digits with no colons.": "<mac> son 12 dígitos hexadecimales sin dos puntos.",
+"A 911 call goes out through the 3CX anchor, whose own E911 setup applies. This board's on-site notify list is empty.": "Una llamada al 911 sale a través del ancla 3CX, y aplica su propia configuración E911. La lista de notificación en sitio de esta placa está vacía.",
+"A 911 call still routes out, but nobody on site is notified. No on-site notify extensions are set.": "Una llamada al 911 sigue saliendo, pero no se notifica a nadie en sitio. No hay extensiones de notificación en sitio configuradas.",
+"A 911 or 933 call leaves only through the configured Telephony API route. If that route is down or not set up, the call is refused. Read the E911 and demarcation notes before you rely on it.": "Una llamada al 911 o 933 sale solo por la ruta de Telephony API configurada. Si esa ruta está caída o no configurada, la llamada se rechaza. Lea las notas de E911 y de demarcación antes de confiar en ella.",
+"A slot with no working backend yet is labelled “not yet connected”. It stores what you enter, but nothing dials out through it until that provider is implemented.": "Una ranura sin backend funcional todavía se marca como “aún no conectado”. Guarda lo que ingrese, pero nada se marca hacia afuera por ella hasta que ese proveedor esté implementado.",
+"A username and a password of 8 or more characters are required.": "Se requieren un nombre de usuario y una contraseña de 8 o más caracteres.",
+"AP mode failed": "Falló el modo AP",
+"AP mode set. Rebooting…": "Modo AP configurado. Reiniciando…",
+"API key / secret": "Clave / secreto de API",
+"Accept and enable": "Aceptar y habilitar",
+"Access point passphrase (8–63 characters)": "Frase de acceso del punto de acceso (8–63 caracteres)",
+"Acknowledge": "Reconocer",
+"Action": "Acción",
+"Actions": "Acciones",
+"Activate": "Activar",
+"Activate slot ": "Activar ranura ",
+"Activate this slot": "Activar esta ranura",
+"Active": "Activo",
+"Active slot": "Ranura activa",
+"Add a rule": "Agregar una regla",
+"Add mapping": "Agregar asignación",
+"Address": "Dirección",
+"Admin controls stay locked until you log in. The board ships with a default login until you set a real one.": "Los controles de administrador permanecen bloqueados hasta que inicie sesión. La placa viene con un login predeterminado hasta que configure uno real.",
+"Admin login": "Login de administrador",
+"Admin login required.": "Se requiere login de administrador.",
+"Admin login updated.": "Login de administrador actualizado.",
+"Admin setup is not finished. Music on hold and media transmit are locked.": "La configuración de administrador no está terminada. La música en espera y la transmisión de medios están bloqueadas.",
+"Admin setup is not finished. Routing changes are locked.": "La configuración de administrador no está terminada. Los cambios de ruteo están bloqueados.",
+"Adopted devices": "Dispositivos adoptados",
+"Alarms": "Alarmas",
+"All-page (ring all)": "Voceo general (timbrar todos)",
+"Always": "Siempre",
+"An owner login is set. Only an owner session can change it.": "Hay un login de propietario configurado. Solo una sesión de propietario puede cambiarlo.",
+"Anchor media bridge": "Puente de medios del ancla",
+"Annunciator": "Indicadores",
+"Answered": "Contestada",
+"Applied: ": "Aplicado: ",
+"Apply": "Aplicar",
+"Apply PnP mode": "Aplicar modo PnP",
+"Apply anyway": "Aplicar de todos modos",
+"Apply mode": "Modo de aplicación",
+"Auth user": "Usuario de autenticación",
+"Authentication": "Autenticación",
+"Backup and restore": "Respaldo y restauración",
+"Base URL": "URL base",
+"Base URL / FQDN": "URL base / FQDN",
+"Blank keeps the stored secret": "En blanco conserva el secreto almacenado",
+"Board date and time": "Fecha y hora de la placa",
+"Boot / next": "Arranque / siguiente",
+"Border-element mode: calls the dial plan does not claim, including extension-to-extension, go out the selected trunk exactly as dialed. Emergency calls (911, 933) are classified first. A changed route takes effect on next reboot.": "Modo de elemento de borde: las llamadas que el plan de marcación no reclama, incluidas las de extensión a extensión, salen por la troncal seleccionada exactamente como se marcaron. Las llamadas de emergencia (911, 933) se clasifican primero. Un cambio de ruta surte efecto en el siguiente reinicio.",
+"Busy": "Ocupado",
+"Busy and error tone": "Tono de ocupado y de error",
+"CA certificate (PEM)": "Certificado CA (PEM)",
+"CALLS": "LLAMADAS",
+"Call handling": "Manejo de llamadas",
+"Call log unavailable: ": "Registro de llamadas no disponible: ",
+"Callback number": "Número de devolución de llamada",
+"Callee": "Destinatario",
+"Caller": "Llamante",
+"Caller ID": "Identificador de llamadas",
+"Calls": "Llamadas",
+"Calls up": "Llamadas en curso",
+"Calls up now": "Llamadas en curso ahora",
+"Cancel": "Cancelar",
+"Cancel edit": "Cancelar edición",
+"Cancelled": "Cancelada",
+"Cannot map a DID to a virtual/reserved extension (": "No se puede asignar un DID a una extensión virtual/reservada (",
+"Capture": "Captura",
+"Carrier API slots": "Ranuras de API de operador",
+"Carrier API slots, DID mapping and the SIP trunk. SBC mode is set in": "Ranuras de API de operador, asignación de DID y la troncal SIP. El modo SBC se configura en",
+"Change the admin username and password. Both are required.": "Cambie el nombre de usuario y la contraseña de administrador. Ambos son obligatorios.",
+"Choose a .wav file first.": "Primero elija un archivo .wav.",
 )html20";
 
-#if defined(POCKETDIAL_PROFILE_SBC)
 static const char PD_HTML_21[] =
-R"html21(window.PD_PRODUCT="POCKET-DIAL SBC";
+R"html21("Choose a firmware .bin file first.": "Primero elija un archivo de firmware .bin.",
+"Choose a network first.": "Primero elija una red.",
+"Choose an export file (.json) first.": "Primero elija un archivo de exportación (.json).",
+"Cisco SPA, keyed by model": "Cisco SPA, por modelo",
+"Cisco SPA, macro-expanded": "Cisco SPA, con macros expandidas",
+"Clear slot": "Vaciar ranura",
+"Client ID": "ID de cliente",
+"Clip length": "Duración del clip",
+"Close": "Cerrar",
+"Close window": "Cerrar ventana",
+"Collector IPv4 address": "Dirección IPv4 del colector",
+"Conference room": "Sala de conferencias",
+"Configure slot": "Configurar ranura",
+"Configure slot ": "Configurar ranura ",
+"Configured": "Configurado",
+"Configured, not yet connected": "Configurado, aún no conectado",
+"Confirm": "Confirmar",
+"Confirm this change": "Confirmar este cambio",
+"Connect": "Conectar",
+"Connect failed": "Falló la conexión",
+"Connect request sent.": "Solicitud de conexión enviada.",
+"Connected": "Conectado",
+"Connecting to ": "Conectando a ",
+"Could not hold setup mode": "No se pudo mantener el modo de configuración",
+"Could not load E911 settings (": "No se pudieron cargar los ajustes de E911 (",
+"Could not load email settings: ": "No se pudieron cargar los ajustes de correo: ",
+"Could not read PnP state (": "No se pudo leer el estado de PnP (",
+"Could not read SBC mode (": "No se pudo leer el modo SBC (",
+"Could not read access point security (": "No se pudo leer la seguridad del punto de acceso (",
+"Could not read admin status: ": "No se pudo leer el estado de administrador: ",
+"Could not read crash dump status": "No se pudo leer el estado del volcado de fallas",
+"Could not read devices (": "No se pudieron leer los dispositivos (",
+"Could not read firmware status: ": "No se pudo leer el estado del firmware: ",
+"Could not read music on hold status (": "No se pudo leer el estado de la música en espera (",
+"Could not read the syslog target": "No se pudo leer el destino de syslog",
+"Could not read zero-touch state (": "No se pudo leer el estado de zero-touch (",
+"Could not save": "No se pudo guardar",
+"Could not save the login: ": "No se pudo guardar el login: ",
+"Crash dump": "Volcado de fallas",
+"Crash dump erased.": "Volcado de fallas borrado.",
+"Current mode": "Modo actual",
+"DID and extension are both required.": "El DID y la extensión son obligatorios.",
+"DID to extension mappings": "Asignaciones de DID a extensión",
+"DID → extension": "DID → extensión",
+"DTMF PIN updated.": "PIN DTMF actualizado.",
+"DTMF PIN, 4 to 16 digits (optional; must not start with 11, 60, 69, 72, 73 or 80, the star codes that would fire first)": "PIN DTMF, de 4 a 16 dígitos (opcional; no debe empezar con 11, 60, 69, 72, 73 u 80, los códigos de asterisco que se activarían primero)",
+"DTMF admin PIN": "PIN DTMF de administrador",
+"Datagrams": "Datagramas",
+"Delete": "Eliminar",
+"Delete group": "Eliminar grupo",
+"Device forgotten.": "Dispositivo olvidado.",
+"Devices": "Dispositivos",
+"Dial plan": "Plan de marcación",
+"Dial plan rules that send outside and internal numbers, and SBC mode. E911 notification is in": "Reglas del plan de marcación que envían números externos e internos, y el modo SBC. La notificación E911 está en",
+"Disconnect": "Desconectar",
+"Disconnect signal sent to ": "Señal de desconexión enviada a ",
+"Discover: phones are recorded, never answered": "Descubrir: los teléfonos se registran en la lista, nunca se responden",
+"Do not expose this system to the internet or offer it to the public.": "No exponga este sistema a internet ni lo ofrezca al público.",
+"Download capture (.pcap)": "Descargar captura (.pcap)",
+"Download dump": "Descargar volcado",
+"Download failed": "Falló la descarga",
+"Download pcap": "Descargar pcap",
+"Download started: ": "Descarga iniciada: ",
+"Duration": "Duración",
+"E911 has limits.": "E911 tiene limitaciones.",
+"E911 notification": "Notificación E911",
+"E911 notify": "Notificar E911",
+"EXT MATRIX": "MATRIZ EXT",
+"Echo test": "Prueba de eco",
+"Edit": "Editar",
+"Edit group ": "Editar grupo ",
+"Edit rule ": "Editar regla ",
+"Edit slot ": "Editar ranura ",
+"Editing group ": "Editando grupo ",
+"Emergency calling": "Llamadas de emergencia",
+"Emergency calling is not configured.": "Las llamadas de emergencia no están configuradas.",
+"Emergency numbers, handled before ring groups and the dial plan": "Números de emergencia, manejados antes que los grupos de timbrado y el plan de marcación",
+"Empty members deletes the group.": "Dejar los miembros vacíos elimina el grupo.",
+"Enable SBC mode": "Habilitar modo SBC",
+"Enable anchor calling? Default: NO": "¿Habilitar llamadas por el ancla? Predeterminado: NO",
+"Enabled": "Habilitado",
+"Enabled (needs an https:// base URL to take effect)": "Habilitado (requiere una URL base https:// para surtir efecto)",
+"Enabling AP mode…": "Habilitando modo AP…",
+"Ending": "Finalizando",
+"Enter": "Entrar",
+"Enter an extension to ring.": "Ingrese una extensión a la cual timbrar.",
+"Enter the first and last extension and the minutes.": "Ingrese la primera y la última extensión y los minutos.",
+"Enter your username and password.": "Ingrese su nombre de usuario y contraseña.",
+"Erase dump": "Borrar volcado",
+"Erase failed": "Falló el borrado",
+"Experimental (#985). Turns off Nagle (TCP no-delay) on the anchor's audio POST socket for an A/B listening test.": "Experimental (#985). Desactiva Nagle (TCP no-delay) en el socket POST de audio del ancla para una prueba de escucha A/B.",
+"Export downloaded. It has no encrypted secrets block.": "Exportación descargada. No tiene bloque de secretos cifrados.",
+"Export downloads the device settings as JSON. Without a password the file has no encrypted secrets block. A password adds that block and needs an owner login. The password must be at least 12 characters.": "Exportar descarga los ajustes del dispositivo como JSON. Sin contraseña, el archivo no tiene bloque de secretos cifrados. Una contraseña agrega ese bloque y requiere un login de propietario. La contraseña debe tener al menos 12 caracteres.",
+"Export failed": "Falló la exportación",
+"Export password, optional": "Contraseña de exportación, opcional",
+"Export settings": "Exportar ajustes",
+"Extension": "Extensión",
+"Extension secured.": "Extensión asegurada.",
+"Extension to ring": "Extensión a timbrar",
+"Extensions": "Extensiones",
+"Extensions and devices": "Extensiones y dispositivos",
+"Extensions come from Learn or zero-touch. This page does not create, rename or delete them.": "Las extensiones provienen de Aprender o zero-touch. Esta página no las crea, renombra ni elimina.",
+"Extensions failed to start: ": "Las extensiones no pudieron iniciar: ",
+"Factory reset": "Restablecer de fábrica",
+"Factory reset erases: the admin login and DTMF PIN, device settings (AP password, registrar mode), carrier trunk and Telephony API credentials, email and Google service secrets, every extension's SIP password, call forwards, the E911 notify list, DID mappings, call history (including the SD archive), voicemail, the stored crash dump and saved Wi-Fi. Settings from the install-time seed are re-applied. The board then reboots. This cannot be undone.": "Restablecer de fábrica borra: el login de administrador y el PIN DTMF, los ajustes del dispositivo (contraseña del AP, modo de registrador), las credenciales de la troncal del operador y de Telephony API, los secretos de correo y de servicios de Google, la contraseña SIP de cada extensión, los desvíos de llamadas, la lista de notificación E911, las asignaciones de DID, el historial de llamadas (incluido el archivo en la SD), el buzón de voz, el volcado de fallas almacenado y el Wi-Fi guardado. Se vuelven a aplicar los ajustes de la semilla de instalación. Luego la placa se reinicia. Esto no se puede deshacer.",
+"Factory reset failed": "Falló el restablecimiento de fábrica",
+"Factory resetting…": "Restableciendo de fábrica…",
+"Failed": "Falló",
+"File is too large (8 MB max).": "El archivo es demasiado grande (máximo 8 MB).",
+"File rejected: wrong format or content": "Archivo rechazado: formato o contenido incorrecto",
+"File too large": "Archivo demasiado grande",
+"Finish admin setup first.": "Primero termine la configuración de administrador.",
+"Finish admin setup first. Trunks and numbers are unavailable until then.": "Primero termine la configuración de administrador. Las troncales y números no están disponibles hasta entonces.",
+"Finish first-time setup before changing settings.": "Termine la configuración inicial antes de cambiar ajustes.",
+"Finish first-time setup first.": "Primero termine la configuración inicial.",
+"Finish the admin setup first.": "Primero termine la configuración de administrador.",
+"Finish the first-time admin setup first.": "Primero termine la configuración inicial de administrador.",
+"Firmware ELF SHA": "SHA del ELF del firmware",
+"Firmware image (.bin)": "Imagen de firmware (.bin)",
+"Firmware update support": "Soporte de actualización de firmware",
+"Firmware, settings backup, reset, network, notifications, logging, crash data and captures. Changes need an admin login. Actions marked": "Firmware, respaldo de ajustes, restablecimiento, red, notificaciones, registro, datos de fallas y capturas. Los cambios requieren un login de administrador. Las acciones marcadas",
+"First extension": "Primera extensión",
+"First-time setup": "Configuración inicial",
+"Fixed in firmware and checked before any dial-plan rule: park orbits 700–709 and paging zones 980–989, plus the fixed feature codes. A rule cannot use them as its pattern.": "Fijos en el firmware y verificados antes de cualquier regla del plan de marcación: órbitas de estacionamiento 700–709 y zonas de voceo 980–989, además de los códigos de función fijos. Una regla no puede usarlos como patrón.",
+"Fixed in firmware and shown for reference. The firmware refuses these numbers for registration and in config, so they cannot be used as extensions, group members or forward targets. Not editable here.": "Fijos en el firmware y mostrados como referencia. El firmware rechaza estos números para registro y en la configuración, así que no pueden usarse como extensiones, miembros de grupo ni destinos de desvío. No se pueden editar aquí.",
+"Forget": "Olvidar",
+"Forget all": "Olvidar todos",
+"Format": "Formato",
+"Found ": "Se encontraron ",
+"Free in range": "Libres en el rango",
+"From": "De",
+"From user": "Usuario remitente",
+"Function keys": "Teclas de función",
+"Generate new passphrase": "Generar nueva frase de acceso",
+"Group ": "Grupo ",
+"Group extension": "Extensión del grupo",
+"Group extension required.": "Se requiere la extensión del grupo.",
+"Hide": "Ocultar",
+"Hold setup mode": "Mantener modo de configuración",
+"I have read this and I accept it.": "Leí esto y lo acepto.",
+"Implicit TLS (465)": "TLS implícito (465)",
+"Import failed": "Falló la importación",
+"Import file (.json)": "Archivo de importación (.json)",
+"Import password, only for a file exported with one": "Contraseña de importación, solo para un archivo exportado con una",
+"Import replaces the settings the file contains. It does not merge them. Whatever the device cannot take back is listed as skipped.": "Importar reemplaza los ajustes que contiene el archivo. No los combina. Lo que el dispositivo no pueda recuperar se lista como omitido.",
+"Import settings": "Importar ajustes",
+"Incorrect username or password.": "Nombre de usuario o contraseña incorrectos.",
+"Invited": "Invitado",
+"Jack Board": "Placa de jacks",
+"LIVE": "EN VIVO",
+"Language / Idioma": "Idioma / Language",
+"Last extension": "Última extensión",
+"Last refusal": "Último rechazo",
+"Last seen": "Visto por última vez",
+"Last status read ": "Última lectura de estado ",
+"Learn": "Aprender",
+"Learn only": "Solo aprender",
+"Learn: adopt new phones on first contact": "Aprender: adoptar teléfonos nuevos en el primer contacto",
+"Learned devices forgotten.": "Dispositivos aprendidos olvidados.",
+"Length": "Longitud",
+"Length required: the upload had no size": "Longitud requerida: la subida no tenía tamaño",
+"Light / dark": "Claro / oscuro",
+"Lines come from the device's SIP trace ring.": "Las líneas provienen del búfer circular de traza SIP del dispositivo.",
+"Listening": "Escuchando",
+"Listening now": "Escuchando ahora",
+"Live console": "Consola en vivo",
+"Live counts": "Conteos en vivo",
+"Loading extensions.": "Cargando extensiones.",
+"Loading…": "Cargando…",
+"Location": "Ubicación",
+"Log in": "Iniciar sesión",
+"Log in as admin to change routing.": "Inicie sesión como administrador para cambiar el ruteo.",
+"Log in as admin to change this.": "Inicie sesión como administrador para cambiar esto.",
+"Log in as admin to manage music on hold.": "Inicie sesión como administrador para gestionar la música en espera.",
+"Log in before changing call handling.": "Inicie sesión antes de cambiar el manejo de llamadas.",
+"Log in before changing devices.": "Inicie sesión antes de cambiar dispositivos.",
+"Log in before changing settings.": "Inicie sesión antes de cambiar ajustes.",
+"Log in to change extension settings.": "Inicie sesión para cambiar los ajustes de extensiones.",
+"Log in to continue.": "Inicie sesión para continuar.",
+"Log in to read paging settings.": "Inicie sesión para leer los ajustes de voceo.",
+"Log in to see extensions.": "Inicie sesión para ver las extensiones.",
+"Log in to see ring and hunt groups.": "Inicie sesión para ver los grupos de timbrado y de búsqueda.",
+"Log in to see the orbit and parker for each parked call.": "Inicie sesión para ver la órbita y quién estacionó cada llamada estacionada.",
+"Log in to start the trace.": "Inicie sesión para iniciar la traza.",
+"Log in to use this control.": "Inicie sesión para usar este control.",
+"Log in to view devices.": "Inicie sesión para ver los dispositivos.",
+"Log in to view dial plan rules.": "Inicie sesión para ver las reglas del plan de marcación.",
+"Log in to view or change trunks and numbers.": "Inicie sesión para ver o cambiar troncales y números.",
+"Log in to view the call log": "Inicie sesión para ver el registro de llamadas",
+"Log out": "Cerrar sesión",
+"Log out failed: ": "Falló el cierre de sesión: ",
+"Logged in": "Sesión iniciada",
+"Logged in.": "Sesión iniciada.",
+"Logged out.": "Sesión cerrada.",
+"Logging": "Registro",
+"Login failed (HTTP ": "Falló el inicio de sesión (HTTP ",
+"Login failed: ": "Falló el inicio de sesión: ",
+"Login saved. Log in with the new credentials.": "Login guardado. Inicie sesión con las nuevas credenciales.",
+"Login saved. The factory login is retired.": "Login guardado. El login de fábrica queda retirado.",
+"MAIN": "PRINCIPAL",
+"MAIN · overview": "PRINCIPAL · resumen",
+"MAINT": "MANT",
+"Maintenance": "Mantenimiento",
+"Mapping removed.": "Asignación eliminada.",
+"Mapping saved.": "Asignación guardada.",
+"Media transmit": "Transmisión de medios",
+"Members (comma separated)": "Miembros (separados por comas)",
+"Metrics": "Métricas",
+"Minutes 1 to 120. First and last extension take 3 to 6 digits, the first must not exceed the last, and the two must be fewer than 500 apart.": "Minutos de 1 a 120. La primera y la última extensión llevan de 3 a 6 dígitos, la primera no debe ser mayor que la última, y la diferencia entre ambas debe ser menor a 500.",
+"Minutes open": "Minutos abierta",
+"Mode": "Modo",
+"Model": "Modelo",
+"Multicast group (dotted IPv4)": "Grupo multicast (IPv4 con puntos)",
+"Multicast paging": "Voceo multicast",
+"Music on hold": "Música en espera",
+"Music on hold for parked callers, a preview that rings a handset, and the media transmit switch.": "Música en espera para llamantes estacionados, una vista previa que timbra un auricular, y el interruptor de transmisión de medios.",
+"Must be": "Debe ser",
+"Must match the route DN": "Debe coincidir con el Route DN",
+)html21";
+
+static const char PD_HTML_22[] =
+R"html22("NONE SET: nobody on site is notified": "NINGUNA CONFIGURADA: no se notifica a nadie en sitio",
+"Needs a SIP password, which this UI cannot set": "Requiere una contraseña SIP, que esta interfaz no puede configurar",
+"Netmask": "Máscara de red",
+"Network": "Red",
+"Network:": "Red:",
+"New DTMF PIN (4 to 16 digits; must not start with 11, 60, 69, 72, 73 or 80, the star codes that would fire first)": "Nuevo PIN DTMF (de 4 a 16 dígitos; no debe empezar con 11, 60, 69, 72, 73 u 80, los códigos de asterisco que se activarían primero)",
+"New passphrase generated. Write it down before the access point restarts.": "Nueva frase de acceso generada. Anótela antes de que el punto de acceso se reinicie.",
+"New password (8+ characters)": "Nueva contraseña (8+ caracteres)",
+"New rules go to the end of the list.": "Las reglas nuevas van al final de la lista.",
+"Newest first, 20 at most. The device can stop recording calls without showing an error, so an old or short list does not prove that no calls were made.": "Más recientes primero, 20 como máximo. El dispositivo puede dejar de registrar llamadas sin mostrar un error, así que una lista antigua o corta no prueba que no se hayan hecho llamadas.",
+"No DID mappings configured. Add one below to route an incoming number to an extension.": "No hay asignaciones de DID configuradas. Agregue una abajo para rutear un número entrante a una extensión.",
+"No SIP messages yet.": "Aún no hay mensajes SIP.",
+"No active alarms.": "No hay alarmas activas.",
+"No answer": "Sin respuesta",
+"No calls recorded yet": "Aún no hay llamadas registradas",
+"No calls recorded yet.": "Aún no hay llamadas registradas.",
+"No calls up right now.": "No hay llamadas en curso ahora.",
+"No extensions yet. Learn or zero-touch creates them when a phone registers.": "Aún no hay extensiones. Aprender o zero-touch las crea cuando un teléfono se registra.",
+"No networks found.": "No se encontraron redes.",
+"No owner login exists yet. Any admin session can create the first one.": "Aún no existe un login de propietario. Cualquier sesión de administrador puede crear el primero.",
+"No phones adopted yet. Register one now and it will appear here.": "Aún no hay teléfonos adoptados. Registre uno ahora y aparecerá aquí.",
+"No phones adopted. Switch to Learn mode to onboard them.": "No hay teléfonos adoptados. Cambie al modo Aprender para incorporarlos.",
+"No phones registered.": "No hay teléfonos registrados.",
+"No phones seen yet.": "Aún no se han visto teléfonos.",
+"No ring or hunt groups defined.": "No hay grupos de timbrado ni de búsqueda definidos.",
+"No rules. Outside numbers are not routed until a trunk rule exists.": "No hay reglas. Los números externos no se rutean hasta que exista una regla de troncal.",
+"No secret stored.": "No hay secreto almacenado.",
+"No state": "Sin estado",
+"No, keep it off": "No, mantenerlo desactivado",
+"None": "Ninguno",
+"None (loopback default)": "Ninguno (loopback predeterminado)",
+"Not PnP": "No PnP",
+"Not a valid 8 kHz mono mu-law WAV. Convert it with tools/gen_moh.py.": "No es un WAV mu-law mono de 8 kHz válido. Conviértalo con tools/gen_moh.py.",
+"Not accepted": "No aceptado",
+"Not activated. The slot stays off until you accept the limitations.": "No activada. La ranura permanece apagada hasta que acepte las limitaciones.",
+"Not available right now.": "No disponible en este momento.",
+"Not configured": "No configurado",
+"Not enabled. SBC mode stays as it was until you accept the limitations.": "No habilitado. El modo SBC queda como estaba hasta que acepte las limitaciones.",
+"Not enabled. The slot stays off until you accept the limitations.": "No habilitada. La ranura permanece apagada hasta que acepte las limitaciones.",
+"Not for public deployment.": "No apto para despliegue público.",
+"Not set": "No configurado",
+"Not supported on this build": "No soportado en esta versión",
+"Nothing is parked.": "No hay nada estacionado.",
+"Nothing parked.": "Nada estacionado.",
+"Notifications": "Notificaciones",
+"Notified": "Notificado",
+"Notify extensions (spaces or commas)": "Extensiones a notificar (espacios o comas)",
+"OTA: new firmware pending verification": "OTA: nuevo firmware pendiente de verificación",
+"Off": "Apagado",
+"Off (default): nothing is parsed or recorded": "Apagado (predeterminado): no se analiza ni registra nada",
+"Off subnet": "Fuera de subred",
+"Oldest call": "Llamada más antigua",
+"Only an owner session can change the owner login.": "Solo una sesión de propietario puede cambiar el login de propietario.",
+"Only one route point is supported. A DID must match the Route DN of the active slot to ever match. Other DIDs are stored but never match. An unmatched call rings all, the same as with no mapping.": "Solo se admite un punto de ruta. Un DID debe coincidir con el Route DN de la ranura activa para poder coincidir. Los demás DID se almacenan pero nunca coinciden. Una llamada sin coincidencia timbra a todos, igual que sin asignación.",
+"Only phones on this board's own subnet are recorded or answered.": "Solo se registran o responden los teléfonos de la subred propia de esta placa.",
+"Open Live console": "Abrir consola en vivo",
+"Open SIP trunk setup": "Abrir configuración de troncal SIP",
+"Open Trunks & numbers": "Abrir Troncales y números",
+"Open window": "Abrir ventana",
+"Operator login": "Login de operador",
+"Orbit ": "Órbita ",
+"Ordered rules, first match wins.": "Reglas ordenadas, gana la primera coincidencia.",
+"Outbound proxy": "Proxy de salida",
+"Outside lines": "Líneas externas",
+"Overview": "Resumen",
+"Owner login": "Login de propietario",
+"Owner login required for this action.": "Se requiere login de propietario para esta acción.",
+"Owner login required to change this switch.": "Se requiere login de propietario para cambiar este interruptor.",
+"Owner login required.": "Se requiere login de propietario.",
+"Owner login saved.": "Login de propietario guardado.",
+"Owner password": "Contraseña de propietario",
+"Owner username": "Usuario propietario",
+"Owner username and password are required.": "El usuario y la contraseña de propietario son obligatorios.",
+"Owner-only: OTA upload, factory reset, coredump download, media TX, and backup export or import with a password. Once an owner login exists, Sysop sessions cannot use them.": "Solo propietario: subida OTA, restablecimiento de fábrica, descarga de coredump, TX de medios, y exportación o importación de respaldo con contraseña. Una vez que existe un login de propietario, las sesiones Sysop no pueden usarlos.",
+"POOL/REFUSAL: ": "POOL/RECHAZO: ",
+"Packets": "Paquetes",
+"Page zone": "Zona de voceo",
+"Paging enabled": "Voceo habilitado",
+"Paging is dialed as 997. The group is an IPv4 address in 224.0.0.0/4, outside 224.0.0.0/24. A blank group or port keeps the stored value.": "El voceo se marca como 997. El grupo es una dirección IPv4 en 224.0.0.0/4, fuera de 224.0.0.0/24. Un grupo o puerto en blanco conserva el valor almacenado.",
+"Paging off": "Voceo apagado",
+"Paging settings could not be read. This firmware build may not include multicast paging.": "No se pudieron leer los ajustes de voceo. Esta versión de firmware puede no incluir voceo multicast.",
+"Paging settings have not loaded. Use Reload paging first.": "Los ajustes de voceo no se han cargado. Primero use Recargar voceo.",
+"Paging settings not loaded yet.": "Los ajustes de voceo aún no se cargan.",
+"Paging settings saved.": "Ajustes de voceo guardados.",
+"Paging zone (980–989)": "Zona de voceo (980–989)",
+"Paging zones": "Zonas de voceo",
+"Park orbit": "Órbita de estacionamiento",
+"Park orbit (700–709)": "Órbita de estacionamiento (700–709)",
+"Park orbits": "Órbitas de estacionamiento",
+"Parked": "Estacionada",
+"Parked calls": "Llamadas estacionadas",
+"Parked calls are listed here.": "Las llamadas estacionadas se listan aquí.",
+"Passphrase must be 8–63 characters.": "La frase de acceso debe tener de 8 a 63 caracteres.",
+"Password": "Contraseña",
+"Password, 8 or more characters": "Contraseña, 8 o más caracteres",
+"Pattern": "Patrón",
+"Pattern required.": "Se requiere el patrón.",
+"Phone provisioning URLs": "URLs de aprovisionamiento de teléfonos",
+"Phone registration mode (Learn or Secure) is set in": "El modo de registro de teléfonos (Aprender o Seguro) se configura en",
+"Phones": "Teléfonos",
+"Phones cannot register and SIP stays off until a real admin login is set. Step 1 signs in with the factory default login (": "Los teléfonos no pueden registrarse y SIP permanece apagado hasta que se configure un login de administrador real. El paso 1 inicia sesión con el login predeterminado de fábrica (",
+"Phones fetch these URLs themselves. This page does not push configuration to a phone. The board serves a file only for an adopted MAC, or for the fixed master and bootstrap names.": "Los teléfonos obtienen estas URLs por sí mismos. Esta página no envía configuración a ningún teléfono. La placa sirve un archivo solo para una MAC adoptada, o para los nombres fijos maestro y de arranque.",
+"Phones registered": "Teléfonos registrados",
+"Phones seen while in Learn mode.": "Teléfonos vistos en modo Aprender.",
+"Plain (25), LAN relay only": "Simple (25), solo relay LAN",
+"Play": "Reproducir",
+"Played to callers parked on an orbit (700–709), streamed from memory. Every listener hears the same position in the track.": "Se reproduce a los llamantes estacionados en una órbita (700–709), transmitida desde memoria. Todos los oyentes escuchan la misma posición de la pista.",
+"PnP mode": "Modo PnP",
+"PnP mode is now ": "El modo PnP ahora es ",
+"Polycom master (fixed name)": "Polycom maestro (nombre fijo)",
+"Polycom, per phone": "Polycom, por teléfono",
+"Port": "Puerto",
+"Port (1-65535)": "Puerto (1-65535)",
+"Prepend after stripping (blank = prepend nothing)": "Prefijo tras recortar (en blanco = sin prefijo)",
+"Prepend nothing:": "Sin prefijo:",
+"Preview": "Vista previa",
+"Preview stopped.": "Vista previa detenida.",
+"Program counter": "Contador de programa",
+"Prometheus text, readable without a login:": "Texto Prometheus, legible sin iniciar sesión:",
+"Provision: answers snom and Yealink phones this board has a config for": "Aprovisionar: responde a teléfonos snom y Yealink para los que esta placa tiene configuración",
+"REFRESH": "ACTUALIZAR",
+"ROUTES": "RUTAS",
+"Range": "Rango",
+"Read-only. Park and pick-up are not controlled from this page.": "Solo lectura. Estacionar y recoger no se controlan desde esta página.",
+"Read-only. The device has no push channel, so this view polls: status (calls, roster, parked) every 2 s, the call log every 5 s, and the SIP trace every 1.5 s while it is on.": "Solo lectura. El dispositivo no tiene canal push, así que esta vista consulta periódicamente: estado (llamadas, lista, estacionadas) cada 2 s, el registro de llamadas cada 5 s, y la traza SIP cada 1.5 s mientras está activa.",
+"Reading paging settings...": "Leyendo ajustes de voceo...",
+"Readouts": "Lecturas",
+"Reason": "Motivo",
+"Reboot": "Reiniciar",
+"Reboot failed": "Falló el reinicio",
+"Reboot signal sent. Restarting…": "Señal de reinicio enviada. Reiniciando…",
+"Rebooting device…": "Reiniciando dispositivo…",
+"Recent calls": "Llamadas recientes",
+"Recent calls, newest first": "Llamadas recientes, más recientes primero",
+"Refresh": "Actualizar",
+"Refresh now": "Actualizar ahora",
+"Refreshed": "Actualizado",
+"Refusals": "Rechazos",
+"Registered": "Registrado",
+"Registered phones": "Teléfonos registrados",
+"Registration": "Registro",
+"Registration and Learn": "Registro y Aprender",
+"Registration mode": "Modo de registro",
+"Registration mode is now ": "El modo de registro ahora es ",
+"Registration, SIP PnP and zero-touch for phones on this board. State is read when you open this section; use Refresh to read it again.": "Registro, SIP PnP y zero-touch para los teléfonos de esta placa. El estado se lee al abrir esta sección; use Actualizar para leerlo de nuevo.",
+"Rejected: stale security token or cross-origin request. Reload the page.": "Rechazado: token de seguridad vencido o solicitud de origen cruzado. Recargue la página.",
+"Reload": "Recargar",
+"Reload paging": "Recargar voceo",
+"Reload required": "Se requiere recargar",
+"Remote logging": "Registro remoto",
+"Remote syslog sends log lines to one collector, by IPv4 address. An empty host turns remote logging off.": "El syslog remoto envía líneas de registro a un colector, por dirección IPv4. Un host vacío desactiva el registro remoto.",
+"Remove": "Quitar",
+"Repeat password": "Repetir contraseña",
+"Replace clip": "Reemplazar clip",
+"Replace owner login": "Reemplazar login de propietario",
+"Require WPA2 on the access point": "Exigir WPA2 en el punto de acceso",
+"Reserved extension ranges": "Rangos de extensiones reservadas",
+"Reserved extensions": "Extensiones reservadas",
+"Result": "Resultado",
+"Returns the device to its install-time seed settings and reboots it. Erases stored logins, credentials, call history and saved Wi-Fi. Owner login required.": "Devuelve el dispositivo a los ajustes de la semilla de instalación y lo reinicia. Borra los logins almacenados, credenciales, historial de llamadas y Wi-Fi guardado. Se requiere login de propietario.",
+"Ring all": "Timbrar todos",
+"Ring all or hunt. Members are extension numbers, separated by commas. Outside lines are routed under Routing.": "Timbrar todos o búsqueda (hunt). Los miembros son números de extensión, separados por comas. Las líneas externas se rutean en Ruteo.",
+"Ring and hunt groups": "Grupos de timbrado y de búsqueda",
+"Ring group": "Grupo de timbrado",
+"Ring group extension": "Extensión del grupo de timbrado",
+"Ring time ": "Tiempo de timbrado ",
+"Ring time (s)": "Tiempo de timbrado (s)",
+"Ring time in seconds for ": "Tiempo de timbrado en segundos para ",
+"Ringing": "Timbrando",
+"Ringing ": "Timbrando ",
+"Rings an extension and plays the clip to it. Answer to listen; hang up or press Stop to end it.": "Timbra una extensión y le reproduce el clip. Conteste para escuchar; cuelgue o presione Detener para terminar.",
+"Role: ": "Rol: ",
+"Route (telephony slot)": "Ruta (ranura de telefonía)",
+"Route point / source DN": "Punto de ruta / DN de origen",
+"Routing": "Ruteo",
+"Routing failed to start: ": "El ruteo no pudo iniciar: ",
+"Row actions": "Acciones de fila",
+"Rule ": "Regla ",
+"Running partition": "Partición en ejecución",
+"SBC mode": "Modo SBC",
+"SBC mode disabled.": "Modo SBC deshabilitado.",
+"SBC mode enabled, slot ": "Modo SBC habilitado, ranura ",
+"SBC mode has not loaded. Save is off until it does.": "El modo SBC no se ha cargado. Guardar está desactivado hasta que cargue.",
+"SBC mode: host-tested only": "Modo SBC: probado solo en host",
+"SBC off": "SBC apagado",
+"SBC on, route ": "SBC encendido, ruta ",
+"SEC": "SEG",
+"SESSION: ": "SESIÓN: ",
+"SESSION: ACTIVE": "SESIÓN: ACTIVA",
+"SESSION: EXPIRED": "SESIÓN: VENCIDA",
+"SESSION: LOGGED OUT": "SESIÓN: CERRADA",
+"SETUP": "CONFIG",
+"SETUP: admin login not set, SIP stays off": "CONFIG: login de administrador no configurado, SIP permanece apagado",
+"SIP CORE": "NÚCLEO SIP",
+"SIP trace": "Traza SIP",
+"SIP trace lines": "Líneas de traza SIP",
+"SIP trunk": "Troncal SIP",
+"SMTP host": "Host SMTP",
+"SMTP settings for alert email. Save stays off until the current settings load. A blank password, service key or CA certificate keeps the stored one.": "Ajustes SMTP para correos de alerta. Guardar sigue desactivado hasta que se carguen los ajustes actuales. Una contraseña, clave de servicio o certificado CA en blanco conserva el almacenado.",
+"Save": "Guardar",
+"Save PIN": "Guardar PIN",
+"Save SBC mode": "Guardar modo SBC",
+"Save email settings": "Guardar ajustes de correo",
+"Save group": "Guardar grupo",
+"Save login": "Guardar login",
+"Save owner login": "Guardar login de propietario",
+"Save paging": "Guardar voceo",
+"Save rule": "Guardar regla",
+"Save slot": "Guardar ranura",
+)html22";
+
+static const char PD_HTML_23[] =
+R"html23("Save syslog target": "Guardar destino de syslog",
+"Saved. Takes effect the next time the access point starts.": "Guardado. Surte efecto la próxima vez que inicie el punto de acceso.",
+"Saved. The fields show what the device kept.": "Guardado. Los campos muestran lo que conservó el dispositivo.",
+"Saved. The fields show what was kept.": "Guardado. Los campos muestran lo que se conservó.",
+"Saving ": "Guardando ",
+"Scan Wi-Fi": "Escanear Wi-Fi",
+"Scan failed": "Falló el escaneo",
+"Seconds left (at last read)": "Segundos restantes (en la última lectura)",
+"Secret stored. Leave blank to keep it.": "Secreto almacenado. Déjelo en blanco para conservarlo.",
+"Sections": "Secciones",
+"Secure": "Seguro",
+"Secure needs a SIP password (not yet supported).": "Seguro requiere una contraseña SIP (aún no soportado).",
+"Secure: digest auth required": "Seguro: se requiere autenticación digest",
+"Security": "Seguridad",
+"Seen": "Visto",
+"Selected, disabled": "Seleccionado, deshabilitado",
+"Send test email": "Enviar correo de prueba",
+"Sending the test message…": "Enviando el mensaje de prueba…",
+"Service account email": "Correo de la cuenta de servicio",
+"Service account key": "Clave de la cuenta de servicio",
+"Session expired. Log in again to continue.": "Sesión vencida. Inicie sesión de nuevo para continuar.",
+"Session expired: log in again to continue.": "Sesión vencida: inicie sesión de nuevo para continuar.",
+"Set": "Configurado",
+"Set from this page": "Configurar desde esta página",
+"Set the admin login first. Phones cannot register until you do: SIP stays off until a real admin login is set.": "Configure primero el login de administrador. Los teléfonos no pueden registrarse hasta que lo haga: SIP permanece apagado hasta que se configure un login de administrador real.",
+"Set the notify list in Security": "Configure la lista de notificación en Seguridad",
+"Setup mode held.": "Modo de configuración mantenido.",
+"Show": "Mostrar",
+"Sign in": "Iniciar sesión",
+"Signal path": "Ruta de señal",
+"Size": "Tamaño",
+"Skip TLS certificate checks (insecure)": "Omitir verificación de certificados TLS (inseguro)",
+"Skip to content": "Saltar al contenido",
+"Slot": "Ranura",
+"Slot ": "Ranura ",
+"Socket errno": "Errno del socket",
+"Standalone AP stores that as the operating mode and reboots the board about one second later. Hold setup mode pauses the automatic switch to Standalone while you configure the board.": "AP independiente guarda eso como modo de operación y reinicia la placa aproximadamente un segundo después. Mantener modo de configuración pausa el cambio automático a AP independiente mientras configura la placa.",
+"Start trace": "Iniciar traza",
+"State": "Estado",
+"Status": "Estado",
+"Step 1 of 2: sign in with the factory login": "Paso 1 de 2: inicie sesión con el login de fábrica",
+"Step 2 of 2: set the admin login": "Paso 2 de 2: configure el login de administrador",
+"Stop": "Detener",
+"Stop trace": "Detener traza",
+"Stored": "Almacenado",
+"Stored dump": "Volcado almacenado",
+"Strip": "Recortar",
+"Strip is longer than this pattern's fixed length.": "El recorte es más largo que la longitud fija de este patrón.",
+"Strip leading digits": "Recortar dígitos iniciales",
+"Strip must be a small non-negative integer.": "El recorte debe ser un entero pequeño no negativo.",
+"Supported": "Soportado",
+"Switch to Standalone AP": "Cambiar a AP independiente",
+"System": "Sistema",
+"System status": "Estado del sistema",
+"TRUNKS": "TRONCALES",
+"Target": "Destino",
+"Target / prepend": "Destino / prefijo",
+"Target required for a ": "Se requiere destino para una ",
+"Task": "Tarea",
+"Test dial": "Marcación de prueba",
+"Test dial places a real probe call through the active slot’s live provider connection. It works only on an active, connected slot.": "La marcación de prueba realiza una llamada de sondeo real a través de la conexión en vivo con el proveedor de la ranura activa. Solo funciona en una ranura activa y conectada.",
+"Test failed": "Falló la prueba",
+"Test failed: ": "Falló la prueba: ",
+"Test message sent.": "Mensaje de prueba enviado.",
+"Test recipient, optional": "Destinatario de prueba, opcional",
+"The DTMF PIN must be 4 to 16 digits.": "El PIN DTMF debe tener de 4 a 16 dígitos.",
+"The adopted-phone roster, Forget and Forget all learned are in": "La lista de teléfonos adoptados, Olvidar y Olvidar todos los aprendidos están en",
+"The deployment is yours.": "El despliegue es suyo.",
+"The email settings have not loaded. Reload them before saving.": "Los ajustes de correo no se han cargado. Recárguelos antes de guardar.",
+"The export password must be at least 12 characters.": "La contraseña de exportación debe tener al menos 12 caracteres.",
+"The file is empty. Choose a WAV file with content.": "El archivo está vacío. Elija un archivo WAV con contenido.",
+"The file is empty. Choose the firmware image again.": "El archivo está vacío. Elija de nuevo la imagen de firmware.",
+"The list is in Live console.": "La lista está en Consola en vivo.",
+"The pcap holds raw SIP bytes, so it needs a login.": "El pcap contiene bytes SIP sin procesar, así que requiere iniciar sesión.",
+"The phone-keypad admin menu stays off until a PIN is set. Enter 4 to 16 digits.": "El menú de administrador por teclado del teléfono permanece apagado hasta que se configure un PIN. Ingrese de 4 a 16 dígitos.",
+"The security token for this page was rejected, or the request came from another origin. Reload to get a fresh token. Anything typed into a form will be lost.": "El token de seguridad de esta página fue rechazado, o la solicitud vino de otro origen. Recargue para obtener un token nuevo. Se perderá lo que haya escrito en un formulario.",
+"The test uses the saved settings, so save first. A blank recipient uses the saved To address.": "La prueba usa los ajustes guardados, así que guarde primero. Un destinatario en blanco usa la dirección Para guardada.",
+"The two passwords differ.": "Las dos contraseñas no coinciden.",
+"This board's own access point carries the dashboard, SIP signalling and call audio. Left open, anyone in radio range can join and record calls. WPA2 encrypts all three at once.": "El punto de acceso propio de esta placa transporta el panel, la señalización SIP y el audio de las llamadas. Si se deja abierto, cualquiera dentro del alcance de radio puede unirse y grabar llamadas. WPA2 cifra los tres a la vez.",
+"This file is too large for one import request: ": "Este archivo es demasiado grande para una sola solicitud de importación: ",
+"This shows the saved trunk settings only. The device does not report trunk registration here. A SIP trunk never carries 911 or 933.": "Esto muestra solo los ajustes guardados de la troncal. El dispositivo no informa aquí el registro de la troncal. Una troncal SIP nunca transporta 911 ni 933.",
+"This system refuses 911 and 933 calls until a telephony provider (Interconnect) is set up. A SIP trunk never carries 911 or 933. Keep another way to call 911 near every phone.": "Este sistema rechaza las llamadas al 911 y 933 hasta que se configure un proveedor de telefonía (Interconnect). Una troncal SIP nunca transporta 911 ni 933. Mantenga otra forma de llamar al 911 cerca de cada teléfono.",
+"To": "Para",
+"Trace is off.": "La traza está apagada.",
+"Trace off": "Traza apagada",
+"Trace on": "Traza encendida",
+"Trace read failed, retrying: ": "Falló la lectura de la traza, reintentando: ",
+"Transport": "Transporte",
+"Trunk": "Troncal",
+"Trunk (outside line)": "Troncal (línea externa)",
+"Trunks & numbers": "Troncales y números",
+"Trunks and numbers": "Troncales y números",
+"Turn on WPA2": "Activar WPA2",
+"Turn on provisioning": "Activar aprovisionamiento",
+"Turning WPA2 on means every phone already on this access point must re-join using the passphrase below. Nothing changes until the access point next comes up.": "Activar WPA2 significa que cada teléfono que ya está en este punto de acceso debe volver a unirse usando la frase de acceso de abajo. Nada cambia hasta que el punto de acceso vuelva a levantarse.",
+"Type ERASE in the box first.": "Primero escriba ERASE en el cuadro.",
+"Type ERASE to confirm": "Escriba ERASE para confirmar",
+"URL pattern": "Patrón de URL",
+"Unacknowledged alarms": "Alarmas sin confirmar",
+"Unavailable": "No disponible",
+"Unclaimed": "Sin reclamar",
+"Unknown": "Desconocido",
+"Update": "Actualizar",
+"Upload clip": "Subir clip",
+"Upload complete (": "Subida completa (",
+"Upload complete. Reboot to load the new clip.": "Subida completa. Reinicie para cargar el nuevo clip.",
+"Upload failed: network error": "Falló la subida: error de red",
+"Upload image": "Subir imagen",
+"Upload progress": "Progreso de subida",
+"Uploading ": "Subiendo ",
+"Uptime": "Tiempo activo",
+"User": "Usuario",
+"Username": "Nombre de usuario",
+"Username and an 8+ character password are required.": "Se requieren un nombre de usuario y una contraseña de 8+ caracteres.",
+"Valid": "Válido",
+"Vendor": "Fabricante",
+"Verification": "Verificación",
+"Verify": "Verificar",
+"Version": "Versión",
+"Voicemail": "Buzón de voz",
+"Voicemail ": "Buzón de voz ",
+"Voicemail retrieval": "Consulta de buzón de voz",
+"Waiting for the first status read": "Esperando la primera lectura de estado",
+"When": "Cuándo",
+"Who is told on site when somebody dials 911. A factory reset clears these.": "A quién se avisa en sitio cuando alguien marca 911. Un restablecimiento de fábrica los borra.",
+"Wi-Fi access point security": "Seguridad del punto de acceso Wi-Fi",
+"Wi-Fi networks": "Redes Wi-Fi",
+"Window": "Ventana",
+"Window closed.": "Ventana cerrada.",
+"Window open.": "Ventana abierta.",
+"XOAUTH2 (Workspace service account)": "XOAUTH2 (cuenta de servicio de Workspace)",
+"Yealink (not hardware-verified)": "Yealink (hardware no verificado)",
+"You are signed in as owner.": "Ha iniciado sesión como propietario.",
+"You, the administrator who deploys this, are responsible for how it is used, including emergency calling. Pocket-dial does not take that responsibility.": "Usted, el administrador que despliega esto, es responsable de cómo se usa, incluidas las llamadas de emergencia. Pocket-dial no asume esa responsabilidad.",
+"Zero-touch claim window": "Ventana de reclamo zero-touch",
+"[ ARM ] ": "[ ARMAR ] ",
+"[ ARM ] Clear slot": "[ ARMAR ] Vaciar ranura",
+"[ ARM ] Delete": "[ ARMAR ] Eliminar",
+"[ ARM ] Delete group": "[ ARMAR ] Eliminar grupo",
+"[ ARM ] Delete group ": "[ ARMAR ] Eliminar grupo ",
+"[ ARM ] Delete rule ": "[ ARMAR ] Eliminar regla ",
+"[ ARM ] Disconnect": "[ ARMAR ] Desconectar",
+"[ ARM ] Erase dump": "[ ARMAR ] Borrar volcado",
+"[ ARM ] Factory reset": "[ ARMAR ] Restablecer de fábrica",
+"[ ARM ] Force disconnect ": "[ ARMAR ] Forzar desconexión de ",
+"[ ARM ] Forget": "[ ARMAR ] Olvidar",
+"[ ARM ] Forget ": "[ ARMAR ] Olvidar ",
+"[ ARM ] Forget all": "[ ARMAR ] Olvidar todos",
+"[ ARM ] Forget all learned": "[ ARMAR ] Olvidar todos los aprendidos",
+"[ ARM ] Generate new passphrase": "[ ARMAR ] Generar nueva frase de acceso",
+"[ ARM ] Import settings": "[ ARMAR ] Importar ajustes",
+"[ ARM ] Reboot": "[ ARMAR ] Reiniciar",
+"[ ARM ] Reboot device": "[ ARMAR ] Reiniciar dispositivo",
+"[ ARM ] Remove": "[ ARMAR ] Quitar",
+"[ ARM ] Remove DID ": "[ ARMAR ] Quitar DID ",
+"[ ARM ] Replace owner login": "[ ARMAR ] Reemplazar login de propietario",
+"[ ARM ] Switch to Standalone AP": "[ ARMAR ] Cambiar a AP independiente",
+"[ ARM ] Turn on WPA2": "[ ARMAR ] Activar WPA2",
+"[ ARM ] Turn on provisioning": "[ ARMAR ] Activar aprovisionamiento",
+"[ EXEC ] ": "[ EJEC ] ",
+"[ ▲ WARN ] ": "[ ▲ AVISO ] ",
+"[ ◆ FAULT ] ": "[ ◆ FALLA ] ",
+"active": "activo",
+"adopts an unknown phone on first contact and locks the extension to that device on its next registration, if no other phone claimed it first. Until then, or if the phone is on another subnet or shares a router's MAC with other phones, another phone can register on the same extension.": "adopta un teléfono desconocido en el primer contacto y bloquea la extensión a ese dispositivo en su siguiente registro, si ningún otro teléfono la reclamó antes. Hasta entonces, o si el teléfono está en otra subred o comparte la MAC de un router con otros teléfonos, otro teléfono puede registrarse en la misma extensión.",
+"also need an owner login.": "también necesitan un login de propietario.",
+"callers": "llamantes",
+"calls": "llamadas",
+"connecting": "conectando",
+"converts anything else. 8 MB max; a failed upload leaves the existing clip untouched.": "convierte cualquier otra cosa. Máximo 8 MB; una subida fallida deja intacto el clip existente.",
+"datagrams": "datagramas",
+"digits, X, or a trailing *": "dígitos, X, o un * final",
+"drop": "descartados",
+"drops the record so the phone is re-adopted on its next registration. A": "elimina el registro para que el teléfono se vuelva a adoptar en su siguiente registro. Una",
+"h ago": "h atrás",
+"idle": "inactivo",
+"includes the preview": "incluye la vista previa",
+"last test: ": "última prueba: ",
+"leaves Nagle on (default);": "deja Nagle activado (predeterminado);",
+"loading…": "cargando…",
+"locked": "bloqueado",
+"locks one to its extension and starts enforcing digest auth for it;": "bloquea uno a su extensión y empieza a exigir autenticación digest para él;",
+"log in again": "inicie sesión de nuevo",
+"log in to view": "inicie sesión para ver",
+"m ago": "min atrás",
+"matches one digit; a trailing": "coincide con un dígito; un",
+"matches the rest. Rules are checked after the reserved feature extensions. Emergency calls (911, 933) are classified before the dial plan.": "final coincide con el resto. Las reglas se verifican después de las extensiones de funciones reservadas. Las llamadas de emergencia (911, 933) se clasifican antes del plan de marcación.",
+"no members": "sin miembros",
+"no signal reading": "sin lectura de señal",
+"not registered": "no registrado",
+"not set": "no configurado",
+"on a trunk rule, leave the prepend field blank. The dialed digits go out with only the strip applied. It is still saved as a rule, never a delete.": "en una regla de troncal, deje en blanco el campo de prefijo. Los dígitos marcados salen solo con el recorte aplicado. Aun así se guarda como regla, nunca como eliminación.",
+"on call": "en llamada",
+"orbit ": "órbita ",
+"owner": "propietario",
+"parked": "estacionadas",
+"phones": "teléfonos",
+"pkts": "paq",
+"refusals": "rechazos",
+"reset to 20 s": "restablecido a 20 s",
+"ringing": "timbrando",
+"row (a NAT router, or a phone moved while unlocked) never locks: Forget it so the right phone can lock.": "fila (un router NAT, o un teléfono movido mientras estaba desbloqueado) nunca se bloquea: Olvídela para que el teléfono correcto pueda bloquearse.",
+"row is bound to its phone's MAC. A": "fila queda vinculada a la MAC de su teléfono. Una",
+"rules": "reglas",
+"s ago": "s atrás",
+"session expired": "sesión vencida",
+"shared": "compartido",
+"target ext": "ext destino",
+"this build has no telephony slots": "esta versión no tiene ranuras de telefonía",
+"turns it off. Off at every boot; applies when the next audio stream opens, not mid-call.": "lo desactiva. Apagado en cada arranque; se aplica cuando se abre el siguiente flujo de audio, no a mitad de llamada.",
+"unavail": "no disp",
+"unavailable: ": "no disponible: ",
+"· ACKED": "· CONFIRMADA",
+"· ANCHOR": "· ANCLA",
+"· BREAKING CHANGE": "· CAMBIO INCOMPATIBLE",
+"· CLEAR": "· DESPEJADO",
+"· CLOSED": "· CERRADA",
+"· E911 VIA 3CX": "· E911 VÍA 3CX",
+"· IDLE": "· INACTIVO",
+"· LOADED": "· CARGADO",
+"· NO CLIP ON THE CARD": "· NO HAY CLIP EN LA TARJETA",
+"· NO OTA": "· SIN OTA",
+"· NO PREVIEW RUNNING": "· SIN VISTA PREVIA EN CURSO",
+"· NONE": "· NINGUNO",
+"· NONE PENDING": "· NADA PENDIENTE",
+"· NOT AVAILABLE: NO SD CARD SUPPORT": "· NO DISPONIBLE: SIN SOPORTE PARA TARJETA SD",
+"· NOT SET": "· NO CONFIGURADO",
+)html23";
+
+static const char PD_HTML_24[] =
+R"html24("· NOT SUPPORTED ON THIS BUILD": "· NO SOPORTADO EN ESTA VERSIÓN",
+"· OFF": "· APAGADO",
+"· ON, SENDING TO ": "· ENCENDIDO, ENVIANDO A ",
+"· OPEN": "· ABIERTA",
+"· STORED": "· ALMACENADO",
+"· VIEW ONLY": "· SOLO LECTURA",
+"· WAIT": "· ESPERA",
+"· WAIT (SMTP reply ": "· ESPERA (respuesta SMTP ",
+"· WPA2 (ENCRYPTED)": "· WPA2 (CIFRADA)",
+"· YES": "· SÍ",
+"→ OUT ": "→ SALIENTE ",
+"■ PARK ": "■ ESTACIONADA ",
+"■ UNREG": "■ NO REG",
+"▲ FAILED": "▲ FALLÓ",
+"▲ LOW": "▲ BAJO",
+"▲ NEEDED": "▲ REQUERIDO",
+"▲ NO NOTIFY": "▲ SIN NOTIFICACIÓN",
+"▲ OPEN (UNENCRYPTED)": "▲ ABIERTA (SIN CIFRAR)",
+"▲ PENDING": "▲ PENDIENTE",
+"▲ PENDING VERIFICATION": "▲ VERIFICACIÓN PENDIENTE",
+"▲ PLAYING TO ": "▲ REPRODUCIENDO A ",
+"▲ PRESENT": "▲ PRESENTE",
+"▲ REFUSED": "▲ RECHAZADA",
+"▲ UPDATING": "▲ ACTUALIZANDO",
+"▲ WARN": "▲ AVISO",
+"▲ WDT RESET": "▲ REINICIO WDT",
+"◆ FAULT": "◆ FALLA",
+"◆ NO DATA": "◆ SIN DATOS",
+"◆ NO ROUTE": "◆ SIN RUTA",
+"◆ RINGING": "◆ TIMBRANDO",
+"◆ UNAVAIL": "◆ NO DISP"
+};
+var I18N={lang:"en"};
+(function(){
+var D=window.I18N_ES||{};
+var LKEY="pd-lang",TKEY="pd-theme";
+var ATTRS=["title","placeholder","aria-label"];
+var orig=new WeakMap();
+var FRAG=Object.keys(D).filter(k=>/\S:\s*$/.test(k)||(k.length>=8&&/^\s|\s$/.test(k))).sort((a,b)=>b.length-a.length);
+function own(k){
+return Object.prototype.hasOwnProperty.call(D,k);
+ }
+function tr(s){
+if(own(s))return D[s];
+var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(s);
+if(m[2]&&own(m[2]))return m[1]+D[m[2]]+m[3];
+if(!/[A-Za-z]{2}/.test(s))return null;
+var out=s,hit=false;
+FRAG.forEach(k=>{if(out.indexOf(k)>=0){out=out.split(k).join(D[k]);hit=true;}});
+return hit?out:null;
+ }
+I18N.t=s=>(I18N.lang==="es"?(tr(s)||s):s);
+function skip(el){
+return el.closest&&el.closest("[translate=no],.term,script,style,textarea");
+ }
+function textNode(n){
+var rec=orig.get(n),cur=n.nodeValue;
+if(rec&&cur===rec.es){if(I18N.lang!=="es")n.nodeValue=rec.en;return;}
+if(I18N.lang!=="es"||!cur||!/[A-Za-z]/.test(cur))return;
+if(n.parentNode&&skip(n.parentNode))return;
+var es=tr(cur);
+if(es!==null&&es!==cur){orig.set(n,{en:cur,es:es});n.nodeValue=es;}
+ }
+function attrs(el){
+var rec=orig.get(el)||{};
+ATTRS.forEach(a=>{
+var cur=el.getAttribute(a);
+if(cur===null)return;
+var r=rec[a];
+if(r&&cur===r.es){if(I18N.lang!=="es")el.setAttribute(a,r.en);return;}
+if(I18N.lang!=="es")return;
+var es=tr(cur);
+if(es!==null&&es!==cur){rec[a]={en:cur,es:es};orig.set(el,rec);el.setAttribute(a,es);}});
+ }
+function walk(root){
+if(root.nodeType===3){textNode(root);return;}
+if(root.nodeType!==1||skip(root))return;
+attrs(root);
+var w=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+var n;
+while((n=w.nextNode())){
+if(n.nodeType===3)textNode(n);
+else if(!skip(n))attrs(n);}
+ }
+var obs=new MutationObserver(list=>{
+list.forEach(m=>{
+if(m.type==="characterData")textNode(m.target);
+else if(m.type==="attributes")attrs(m.target);
+else m.addedNodes.forEach(walk);});});
+function setLang(l,save){
+I18N.lang=l==="es"?"es":"en";
+document.documentElement.lang=I18N.lang;
+if(save)try{localStorage.setItem(LKEY,I18N.lang);}catch(e){}
+obs.disconnect();
+walk(document.body);
+document.title=I18N.t(document.title.replace(/ - pocket-dial$/,""))+" - pocket-dial";
+obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});
+var b=$("lang-btn");
+if(b)b.textContent=I18N.lang==="es"?"EN":"ES";
+ }
+function setTheme(t,save){
+document.documentElement.setAttribute("data-theme",t);
+if(save)try{localStorage.setItem(TKEY,t);}catch(e){}
+ }
+var lang="en",theme="";
+try{lang=localStorage.getItem(LKEY)||"en";theme=localStorage.getItem(TKEY)||"";}catch(e){}
+var q=/[?&]lang=(en|es)/.exec(location.search);
+if(q){lang=q[1];try{localStorage.setItem(LKEY,lang);}catch(e){}}
+if(!theme)theme=window.matchMedia&&matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";
+setTheme(theme,false);
+setLang(lang,false);
+$("lang-btn").addEventListener("click",()=>setLang(I18N.lang==="es"?"en":"es",true));
+$("theme-btn").addEventListener("click",()=>setTheme(document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark",true));
+})();
+)html24";
+
+#if defined(POCKETDIAL_PROFILE_SBC)
+static const char PD_HTML_25[] =
+R"html25(window.PD_PRODUCT="POCKET-DIAL SBC";
 window.PD_TITLES={"trunks-numbers":"3CX"};
-window.PD_E911_ANCHOR="· E911 VIA 3CX";
 window.PD_VERIFY="SBC mode: host-tested only";
 document.body.classList.add("sbc");
 document.querySelectorAll('[data-sec="trunks-numbers"]').forEach(a=>{if(a.lastChild)a.lastChild.textContent="3CX";});
-)html21";
+)html25";
 #endif
 
-static const char PD_HTML_22[] =
-R"html22(var ovPktHistory=new Array(24).fill(0);
+static const char PD_HTML_26[] =
+R"html26(var ovPktHistory=new Array(24).fill(0);
 var ovLastPkts=null;
 var ovLastDelta=0;
 var OV_WAIT="· WAIT",OV_IDLE="· IDLE",OV_NA="· N/A",OV_CLEAR="· CLEAR",OV_NODATA="◆ NO DATA";
@@ -2136,13 +3050,6 @@ var refused=(d.msgPoolRefusals||0)+(d.vpeerPoolRefusals||0)+(d.rtpTxPoolRefused|
 if(refused>0)return ["p2","▲ REFUSED"];
 return ["",OV_IDLE];
 }},
-{id:"e911",src:"status",
-has:function(d){return typeof d.emergencyRoute==="string";},
-f:function(d){
-if(d.emergencyRoute==="none")return ["p1","◆ NO ROUTE"];
-if(d.emergencyRoute==="anchor")return d.e911Configured===false?["p2","▲ NO NOTIFY"]:["",window.PD_E911_ANCHOR||"· ANCHOR"];
-return ["",OV_NA];
-}},
 {id:"ota",src:"ota",f:function(o){
 if(o.fetchError)return ["p1",OV_NODATA];
 if(o.pendingVerify===true)return ["p2","▲ PENDING"];
@@ -2241,27 +3148,12 @@ function ovRenderSbc(s){
 var on=s.enabled===true||s.enabled===1||s.enabled==="1"||s.enabled==="true";
 ovSetText("ov-mode",on?("SBC on, route "+s.route+" (max "+s.maxRoute+")"):"SBC off");
 }
-function ovRenderNotify(c){
-var list=String(c.notifyExts||"").split(/[\s,]+/).filter(Boolean);
-var n=list.length;
-ovSetText("ov-notify",String(n));
-ovSetText("ov-notify-note",n?"":"NONE SET: nobody on site is notified");
-ovSetClass("ov-notify",n?"well":"well p2");
-}
 function fetchOverview(){
 if(!adminState.loggedIn||adminState.needsSetup){
 ovSetText("ov-mode","log in to view");
-ovSetText("ov-notify","—");
-ovSetText("ov-notify-note","log in to view");
-ovSetClass("ov-notify","well");
 return;
  }
 httpMethod("GET","/api/sbc-mode").then(r=>{ovRenderSbc(ovBody(r));}).catch(e=>{ovSetText("ov-mode","unavailable: "+e.message);});
-httpMethod("GET","/api/e911-config").then(r=>{ovRenderNotify(ovBody(r));}).catch(e=>{
-ovSetText("ov-notify","—");
-ovSetText("ov-notify-note","unavailable: "+e.message);
-ovSetClass("ov-notify","well");
-});
 }
 function refreshNow(){
 fetchStatus();
@@ -2412,10 +3304,7 @@ post("/api/kill","extension="+encodeURIComponent(ext))
 });
 }
 function extOnChange(ev){
-)html22";
-
-static const char PD_HTML_23[] =
-R"html23(var t=ev.target;
+var t=ev.target;
 var act=t.getAttribute?t.getAttribute("data-act"):null;
 if(act!=="dnd"&&act!=="vm")return;
 extSetFlag(t.closest(".card").getAttribute("data-ext"),act,t);
@@ -2442,7 +3331,10 @@ if(ev.key!=="Enter"||!t.getAttribute||!t.getAttribute("data-fwd"))return;
 extSaveForward(t.closest(".card").getAttribute("data-ext"),t.getAttribute("data-fwd"),t);
 }
 function extGate(){
-$("ext-gate").hidden=canWrite();
+)html26";
+
+static const char PD_HTML_27[] =
+R"html27($("ext-gate").hidden=canWrite();
 }
 function extStatusValue(){
 sig.admin.get();
@@ -2895,10 +3787,7 @@ var i=tnSelected;
 ui.arm($("tn-tapi-clear"),"Clear slot",()=>tnThen(del("/api/telephony-config/"+i,""),tnSlotMsg,"Slot "+(i+1)+" cleared.",()=>tnFetchSlots(false)));
 }
 function tnFetchTrunk(){
-)html23";
-
-static const char PD_HTML_24[] =
-R"html24(return tnGet("/api/trunk","tn-trunk-msg",tnRenderTrunk);
+return tnGet("/api/trunk","tn-trunk-msg",tnRenderTrunk);
 }
 function tnKvRow(dl,label,valueEl){
 var row=tnEl("div",0,"kvrow");
@@ -2916,11 +3805,11 @@ store.effect(()=>{
 sig.admin.get();
 if(sig.nav.get()==="trunks-numbers")tnLoad();
 });
-)html24";
+)html27";
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_25[] =
-R"html25(var tnDidMsg="tn-did-msg";
+static const char PD_HTML_28[] =
+R"html28(var tnDidMsg="tn-did-msg";
 var tnDidWriteIds=["tn-did-new","tn-did-ext","tn-did-add"];
 var tnReserved={"777":1,"999":1,"555":1,"888":1,"440":1,"796":1,"997":1,"pbx":1,"moh":1,"server":1};
 function tnDidLoad(){
@@ -2957,12 +3846,12 @@ function tnRemoveDid(did,btn){
 if(!tnGuard())return;
 ui.arm(btn,"Remove",()=>tnThen(del("/api/did-mapping",new URLSearchParams({did:did}).toString()),tnDidMsg,"Mapping removed.",tnFetchDids));
 }
-)html25";
+)html28";
 #endif
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_26[] =
-R"html26(var RT_ACTION_LABEL={trunk:"Trunk",group:"Ring group",page:"Page zone",park:"Park orbit"};
+static const char PD_HTML_29[] =
+R"html29(var RT_ACTION_LABEL={trunk:"Trunk",group:"Ring group",page:"Page zone",park:"Park orbit"};
 var RT_TARGET_LABEL={trunk:"Prepend after stripping (blank = prepend nothing)",group:"Ring group extension",page:"Paging zone (980–989)",park:"Park orbit (700–709)"};
 var rtLoaded=false;
 var rtSbcReady=false;
@@ -3205,12 +4094,12 @@ rtActionChanged();
 rtGate();
 }
 try{rtBind();}catch(e){setMsg("rt-gate-msg","Routing failed to start: "+e.message,"err");}
-)html26";
+)html29";
 #endif
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_27[] =
-R"html27(var chPaint={groups:"",parked:""};
+static const char PD_HTML_30[] =
+R"html30(var chPaint={groups:"",parked:""};
 function chSecHidden(){
 var s=$("sec-call-handling");
 return !s||s.hidden;
@@ -3342,12 +4231,12 @@ sig.admin.get();
 var d=sig.status.get();
 if(sig.nav.get()==="call-handling")renderCallHandling(d);
 });
-)html27";
+)html30";
 #endif
 
 #if ((defined(POCKETDIAL_MULTICAST_PAGING) && (POCKETDIAL_MULTICAST_PAGING) != 0) && !defined(POCKETDIAL_PROFILE_SBC)) || !defined(ESP_PLATFORM)
-static const char PD_HTML_28[] =
-R"html28(var chMc={loaded:false,ok:false};
+static const char PD_HTML_31[] =
+R"html31(var chMc={loaded:false,ok:false};
 function chPagingTick(authed){
 if(!adminState.loggedIn)chMc.loaded=false;
 if(authed&&!chMc.loaded)chLoadMulticast();
@@ -3392,12 +4281,12 @@ chLoadMulticast();
 })
 .catch(fm("ch-mc-msg",""));
 }
-)html28";
+)html31";
 #endif
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_29[] =
-R"html29(var mohUploading=false;
+static const char PD_HTML_32[] =
+R"html32(var mohUploading=false;
 var MOH_MAX_BYTES=8*1024*1024;
 function audioOwner(){
 return canWrite()&&isOwner();
@@ -3524,11 +4413,11 @@ store.effect(()=>{
 sig.admin.get();
 audioRenderMoh(sig.moh.get());
 });
-)html29";
+)html32";
 #endif
 
-static const char PD_HTML_30[] =
-R"html30(var secApSecure=false;
+static const char PD_HTML_33[] =
+R"html33(var secApSecure=false;
 function secWriteGate(msgId){
 if(canWrite())return true;
 setMsg(msgId,adminState.needsSetup?"Finish the admin setup first.":"Log in before changing settings.","");
@@ -3537,7 +4426,6 @@ return false;
 function securityShown(){
 securityRender();
 if(!adminState.loggedIn||adminState.needsSetup)return;
-fetchE911();
 fetchApSecurity();
 }
 function securityRender(){
@@ -3637,36 +4525,6 @@ setMsg("ap-msg","New passphrase generated. Write it down before the access point
 });
 }
 $("ap-secure").addEventListener("change",secApLabel);
-function fillE911(d){
-if(!d)return;
-if(d.notifyExts!==undefined)$("e911-exts").value=d.notifyExts;
-if(d.callback!==undefined)$("e911-callback").value=d.callback;
-if(d.location!==undefined)$("e911-location").value=d.location;
-}
-function fetchE911(){
-fetch("/api/e911-config",{credentials:"same-origin"}).then(r=>{
-if(r.status===401)throw new Error("log in again");
-return rj(r);
-}).then(d=>{
-fillE911(d);
-$("e911-save").disabled=false;
-setMsg("e911-msg","","");
-})
-.catch(e=>{
-$("e911-save").disabled=true;
-setMsg("e911-msg","Could not load E911 settings ("+e.message+"). Save is off until they load.",msgCls(e));
-});
-}
-function saveE911(){
-if(!secWriteGate("e911-msg"))return;
-put("/api/e911-config",{notifyExts:$("e911-exts").value.trim(),callback:$("e911-callback").value.trim(),location:$("e911-location").value.trim()})
-.then(d=>{
-fillE911(d);
-setMsg("e911-msg","Saved. The fields show what was kept.","ok");
-fetchStatus();
-})
-.catch(fm("e911-msg",""));
-}
 /* #167: the board states whether it has a radio. The AP section is hidden when
 /api/status reports wifiCapable false. An ABSENT wifiCapable (older firmware) shows it,
 so the page never infers "no radio" from an empty scan. */
@@ -3930,10 +4788,7 @@ if(mntBlocked("mnt-sys-msg",false))return;
 post("/api/syslog",{host:$("mnt-sys-host").value.trim(),port:$("mnt-sys-port").value.trim()}).then(d=>{
 setMsg("mnt-sys-msg",d.message||"Saved.","ok");
 return mntLoadSyslog();
-)html30";
-
-static const char PD_HTML_31[] =
-R"html31(}).catch(mntCatch("mnt-sys-msg","Could not save"));
+}).catch(mntCatch("mnt-sys-msg","Could not save"));
 }
 function mntLoadCoredump(){
 return getJson("/api/coredump/info").then(d=>{
@@ -3960,7 +4815,10 @@ ui.arm($("mnt-core-erase"),"Erase dump",()=>{
 post("/api/coredump/erase","").then(()=>{
 setMsg("mnt-core-msg","Crash dump erased.","ok");
 return mntLoadCoredump();
-}).catch(mntCatch("mnt-core-msg","Erase failed"));
+)html33";
+
+static const char PD_HTML_34[] =
+R"html34(}).catch(mntCatch("mnt-core-msg","Erase failed"));
 });
 }
 function mntPcap(){
@@ -3984,11 +4842,11 @@ mntLoadSyslog();
 mntLoadEmail();
 mntLoadCoredump();
 });
-)html31";
+)html34";
 
 #if defined(POCKETDIAL_HAS_WIFI) || !defined(ESP_PLATFORM)
-static const char PD_HTML_32[] =
-R"html32(var mntWifiSelected="";
+static const char PD_HTML_35[] =
+R"html35(var mntWifiSelected="";
 function mntBars(rssi){
 if(!isFinite(rssi))return "—";
 return rssi>-50?"▂▄▆█":rssi>-65?"▂▄▆ ":rssi>-75?"▂▄  ":"▂   ";
@@ -4068,11 +4926,11 @@ function mntWifiBind(){
 ].forEach(p=>{$("mnt-"+p[0]).addEventListener("click",p[1]);});
 }
 mntWifiBind();
-)html32";
+)html35";
 #endif
 
-static const char PD_HTML_33[] =
-R"html33(var CON_GLYPH={ok:"·",standby:"·",warning:"▲",critical:"■"};
+static const char PD_HTML_36[] =
+R"html36(var CON_GLYPH={ok:"·",standby:"·",warning:"▲",critical:"■"};
 var CON_TRACE_MAX=200;
 var CON_CDR_MAX=20;
 function conNode(tag,cls,txt){
@@ -4255,7 +5113,7 @@ store.effect(()=>{conRenderTrace(sig.trace.get(),sig.traceOn.get(),sig.traceErr.
 </script>
 </body>
 </html>
-)html33";
+)html36";
 
 // Issue #159 (SMTP client): the standalone /setup/email admin page.
 // Deliberately its OWN top-level document (own <html>/<head>/<body>), served
@@ -4701,33 +5559,36 @@ static const HtmlPart CGA_INDEX_HTML_PARTS[] = {
 	{ PD_HTML_18, sizeof(PD_HTML_18) - 1 },
 	{ PD_HTML_19, sizeof(PD_HTML_19) - 1 },
 	{ PD_HTML_20, sizeof(PD_HTML_20) - 1 },
-#if defined(POCKETDIAL_PROFILE_SBC)
 	{ PD_HTML_21, sizeof(PD_HTML_21) - 1 },
-#endif
 	{ PD_HTML_22, sizeof(PD_HTML_22) - 1 },
 	{ PD_HTML_23, sizeof(PD_HTML_23) - 1 },
 	{ PD_HTML_24, sizeof(PD_HTML_24) - 1 },
-#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
+#if defined(POCKETDIAL_PROFILE_SBC)
 	{ PD_HTML_25, sizeof(PD_HTML_25) - 1 },
 #endif
-#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_26, sizeof(PD_HTML_26) - 1 },
-#endif
-#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_27, sizeof(PD_HTML_27) - 1 },
-#endif
-#if ((defined(POCKETDIAL_MULTICAST_PAGING) && (POCKETDIAL_MULTICAST_PAGING) != 0) && !defined(POCKETDIAL_PROFILE_SBC)) || !defined(ESP_PLATFORM)
+#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_28, sizeof(PD_HTML_28) - 1 },
 #endif
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_29, sizeof(PD_HTML_29) - 1 },
 #endif
+#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_30, sizeof(PD_HTML_30) - 1 },
+#endif
+#if ((defined(POCKETDIAL_MULTICAST_PAGING) && (POCKETDIAL_MULTICAST_PAGING) != 0) && !defined(POCKETDIAL_PROFILE_SBC)) || !defined(ESP_PLATFORM)
 	{ PD_HTML_31, sizeof(PD_HTML_31) - 1 },
-#if defined(POCKETDIAL_HAS_WIFI) || !defined(ESP_PLATFORM)
+#endif
+#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_32, sizeof(PD_HTML_32) - 1 },
 #endif
 	{ PD_HTML_33, sizeof(PD_HTML_33) - 1 },
+	{ PD_HTML_34, sizeof(PD_HTML_34) - 1 },
+#if defined(POCKETDIAL_HAS_WIFI) || !defined(ESP_PLATFORM)
+	{ PD_HTML_35, sizeof(PD_HTML_35) - 1 },
+#endif
+	{ PD_HTML_36, sizeof(PD_HTML_36) - 1 },
 };
 static constexpr size_t CGA_INDEX_HTML_PART_COUNT =
 	sizeof(CGA_INDEX_HTML_PARTS) / sizeof(CGA_INDEX_HTML_PARTS[0]);
