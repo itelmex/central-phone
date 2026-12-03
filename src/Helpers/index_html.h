@@ -307,6 +307,9 @@ R"html1(.panel{margin:0 0 12px;background:var(--surface);border:1px solid var(--
 .gdlg-body{display:flex;flex-direction:column;gap:8px;padding:0;margin:0}
 .gdlg fieldset{margin:0;border:0;box-shadow:none;padding:20px}
 .gdlg legend{float:left;width:100%;margin:0 0 12px;padding:0;font-size:18px}
+.gdlg fieldset>:not(legend){clear:both}
+.gdlg .field{display:flex;flex-direction:column;gap:4px;margin:0 0 12px}
+.gdlg .field input{width:100%;box-sizing:border-box}
 .gdlg-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px}
 #confirm-d{white-space:pre-line;overflow-wrap:anywhere}
 #accept-d p{margin:0 0 8px;overflow-wrap:anywhere}
@@ -494,15 +497,15 @@ phones, another phone can register on the same extension.
 <div class="tabs" role="group" aria-label="Extensions and devices"><button type="button" data-sec="extensions">Extensions</button><button type="button" data-sec="devices">Devices</button></div>
 <h2>Devices</h2>
 <p class="hint">Registration, SIP PnP and zero-touch for phones on this board. State is read when you open this section; use Refresh to read it again.</p>
-<h3 class="sect-t">Registration</h3>
+)html1";
+
+static const char PD_HTML_2[] =
+R"html2(<h3 class="sect-t">Registration</h3>
 <dl class="kv">
 <div class="kvrow"><div><dt>Current mode</dt><dd id="reg-mode-cur">—</dd></div></div>
 </dl>
 <div class="btns">
-)html1";
-
-static const char PD_HTML_2[] =
-R"html2(<div class="field">
+<div class="field">
 <label for="reg-mode">Registration mode</label>
 <select id="reg-mode">
 <option value="learn">Learn: adopt new phones on first contact</option>

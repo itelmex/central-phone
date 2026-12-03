@@ -36,7 +36,14 @@
 #include "PsramAllocator.hpp"  // Issue #466: psram::internalFallbacks() on /api/status
 #include "BootTaskSlots.hpp"   // #1126: telSweepWorker + bootSlotFailures
 #include "index_html.h"
-#include "index_html_gz.h"   // generated at build time (main/ and host CMakeLists)
+#if defined(__CPPCHECK__)
+// cppcheck runs on the sources alone, without the build directory the page is generated
+// into; a stand-in keeps the macro known. Every real build includes the generated header.
+#define PD_INDEX_GZ_ETAG "0000000000000000"
+static const uint8_t PD_INDEX_GZ[1] = {0};
+#else
+#include "index_html_gz.h"   // generated at build time (cmake/IndexHtmlGz.cmake)
+#endif
 #include "IPHelper.hpp"
 #include "UrlEncode.hpp"
 #include "Syslog.hpp"        // single source of truth for urlDecode (see below)
@@ -1927,6 +1934,14 @@ static constexpr char kSecurityHeaders[] =
 // any more (the CSRF token arrives with /api/admin/status), so the browser may keep it,
 // but must revalidate it (If-None-Match -> 304) on every load so a firmware update is
 // picked up at once.
+// phone-central: the routes added or reshaped here keep their buffers in their own
+// frames, never in handleClient()'s -- that frame sits on the http_conn stack's
+// worst chain (Stack Depth Gate, #457).
+#if defined(_MSC_VER)
+#define PD_ROUTE_NOINLINE __declspec(noinline)
+#else
+#define PD_ROUTE_NOINLINE __attribute__((noinline))
+#endif
 static constexpr char kSecurityHeadersRevalidate[] =
 	"Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; "
 	"style-src 'unsafe-inline'; img-src data:; connect-src 'self'; "
@@ -2163,6 +2178,7 @@ void HttpServer::sendStaticHtml(int sock, const char* const* parts, const size_t
 	}
 }
 
+PD_ROUTE_NOINLINE
 void HttpServer::sendHtml(int sock, const HttpRequest& req)
 {
 	// phone-central: the dashboard is one gzip blob made at build time from the
@@ -4632,6 +4648,7 @@ void HttpServer::sendApiSbcModeGet(int sock)
 	sendResponse(sock, 200, "OK", "application/json", std::string_view(buf, json.len));
 }
 
+PD_ROUTE_NOINLINE
 void HttpServer::sendApiTimezoneGet(int sock)
 {
 	char tz[TimezoneConfig::kMaxChars];
@@ -4648,6 +4665,7 @@ void HttpServer::sendApiTimezoneGet(int sock)
 	sendResponse(sock, 200, "OK", "application/json", std::string_view(buf, json.len));
 }
 
+PD_ROUTE_NOINLINE
 void HttpServer::sendApiTimezoneSet(int sock, const std::string& body)
 {
 	const std::string name = getFormParam(body, "timezone");
@@ -5991,6 +6009,7 @@ void HttpServer::sendApiApSecuritySet(int sock, const std::string& body)
 	sendApiApSecurity(sock);
 }
 
+PD_ROUTE_NOINLINE
 void HttpServer::sendApiAdminStatus(int sock, const HttpRequest& req)
 {
 	bool provisioned = AdminAuth::isProvisioned();
