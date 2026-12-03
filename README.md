@@ -264,6 +264,7 @@ docs/       guides, design notes, and the GitHub Pages site (index.html, flasher
 
 ## Documentation
 
+- **[Manual de Central Phone (PDF, español)](docs/Manual-Central-Phone.pdf)**: everything in one place, with the credits to pocket-dial, SipServer and Central Phone. Source: [docs/manual/manual.html](docs/manual/manual.html)
 - [Setup guide](docs/SETUP_GUIDE.md) · [Flashing](docs/FLASHING.md) · [Hardware](docs/HARDWARE.md) · [Phone compatibility](docs/PHONE_COMPATIBILITY.md)
 - [Architecture](docs/ARCHITECTURE.md) · [HTTP API](docs/API.md) · [Provisioning](docs/PROVISIONING.md) · [OTA](docs/OTA.md)
 - [Threat model](docs/THREAT_MODEL.md) · [Feature roadmap](docs/FEATURE_ROADMAP.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)

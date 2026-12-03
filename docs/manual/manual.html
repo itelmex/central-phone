@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Central Phone — Manual</title>
+<!-- Fuente del manual en PDF. Para regenerar docs/Manual-Central-Phone.pdf:
+     google-chrome --headless=new --no-pdf-header-footer --print-to-pdf=docs/Manual-Central-Phone.pdf docs/manual/manual.html -->
+<style>
+@page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+:root { --ink:#1d2433; --muted:#5b6478; --line:#d9deea; --blue:#3557d4; --teal:#0f8a7e; --purple:#7a3fc4; --orange:#c25a12; --red:#c62828; --amber:#f2b705; }
+* { box-sizing: border-box; }
+body { font: 10.5pt/1.5 "Noto Sans", "DejaVu Sans", Arial, sans-serif; color: var(--ink); margin: 0; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { font-size: 17pt; color: var(--blue); border-bottom: 3px solid; border-image: linear-gradient(90deg,var(--blue),var(--teal),var(--purple),var(--orange)) 1; padding-bottom: 4px; margin: 0 0 12px; page-break-before: always; }
+h3 { font-size: 12.5pt; color: var(--purple); margin: 18px 0 6px; }
+p { margin: 0 0 8px; }
+code, .mono { font-family: "DejaVu Sans Mono", "Noto Sans Mono", monospace; font-size: 9.2pt; background: #eef1f8; padding: 0 3px; border-radius: 3px; }
+pre { font: 8.8pt/1.45 "DejaVu Sans Mono", monospace; background: #f3f5fa; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; page-break-inside: avoid; }
+table { border-collapse: collapse; width: 100%; margin: 6px 0 12px; font-size: 9.6pt; page-break-inside: avoid; }
+th, td { border: 1px solid var(--line); padding: 4px 7px; text-align: left; vertical-align: top; }
+th { background: #eef1fb; color: #24315f; }
+ul, ol { margin: 0 0 8px; padding-left: 20px; }
+li { margin: 2px 0; }
+.note { border-left: 4px solid var(--teal); background: #eaf7f5; padding: 7px 10px; border-radius: 4px; margin: 8px 0 12px; page-break-inside: avoid; }
+.warn { border-left: 4px solid var(--red); background: #fdeeee; padding: 7px 10px; border-radius: 4px; margin: 8px 0 12px; page-break-inside: avoid; }
+figure { margin: 10px 0 14px; text-align: center; page-break-inside: avoid; }
+figure img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+figcaption { font-size: 9pt; color: var(--muted); margin-top: 4px; }
+.cover { height: 255mm; display: flex; flex-direction: column; justify-content: center; }
+.cover .t { font-size: 40pt; font-weight: 700; background: linear-gradient(90deg,var(--blue),var(--purple)); -webkit-background-clip: text; color: transparent; margin: 0; }
+.cover .s { font: 16pt "DejaVu Sans Mono", monospace; color: var(--muted); margin: 0 0 18px; }
+.cover .bar { height: 6px; width: 100%; background: linear-gradient(90deg,var(--blue),var(--teal),#2e9d47,var(--amber),var(--orange),var(--red),var(--purple)); border-radius: 3px; margin: 10px 0 24px; }
+.cover .d { font-size: 13pt; margin: 0 0 4px; }
+.cover .meta { margin-top: 40px; color: var(--muted); font-size: 10pt; }
+.toc ol { columns: 2; column-gap: 24px; font-size: 11pt; }
+.credit { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 10px 0; page-break-inside: avoid; }
+.credit h4 { margin: 0 0 4px; font-size: 12pt; }
+.credit.c1 { border-top: 4px solid var(--orange); }
+.credit.c2 { border-top: 4px solid var(--teal); }
+.credit.c3 { border-top: 4px solid var(--blue); }
+.k { display: inline-block; font: 8.5pt "DejaVu Sans Mono", monospace; border: 1px solid var(--line); border-radius: 10px; padding: 0 6px; background: #fff; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <p class="t">Central Phone</p>
+  <p class="s">pocket-dial</p>
+  <div class="bar"></div>
+  <p class="d"><b>Manual de usuario y técnico</b></p>
+  <p class="d">Central telefónica SIP (PBX) en un solo microcontrolador ESP32-S3</p>
+  <div class="meta">
+    <p>Repositorio: <span class="mono">github.com/itelmex/central-phone</span> · rama <span class="mono">ui-redesign</span></p>
+    <p>Firmware documentado: <span class="mono">9a013d5</span> (basado en pocket-dial v1.8.0)</p>
+    <p>Edición: diciembre de 2026</p>
+    <p>Basado en <b>pocket-dial</b> de GlomarGadaffi, que a su vez deriva de <b>SipServer</b> de BarGabriel. Ver «Créditos y licencias».</p>
+  </div>
+</section>
+
+<section class="toc">
+<h2>Contenido</h2>
+<ol>
+  <li>Qué es Central Phone</li>
+  <li>Cómo funciona</li>
+  <li>Hardware y variantes de firmware</li>
+  <li>Instalación y primer arranque</li>
+  <li>El panel web</li>
+  <li>Extensiones y registro de teléfonos</li>
+  <li>Configurar un teléfono o softphone</li>
+  <li>Funciones de llamada y códigos de marcación</li>
+  <li>Líneas externas: troncal SIP</li>
+  <li>Registro de llamadas y etiqueta «troncal»</li>
+  <li>Fecha, hora y zona horaria</li>
+  <li>Actualizar el firmware</li>
+  <li>Seguridad</li>
+  <li>Llamadas de emergencia</li>
+  <li>Solución de problemas</li>
+  <li>API HTTP</li>
+  <li>Compilación y desarrollo</li>
+  <li>Cambios de Central Phone frente a pocket-dial</li>
+  <li>Créditos y licencias</li>
+</ol>
+</section>
+
+<h2>1. Qué es Central Phone</h2>
+<p><b>Central Phone</b> es una central telefónica IP (PBX SIP) que corre completa en una placa <b>ESP32-S3</b>. No necesita servidor, computadora ni nube: los teléfonos SIP (de escritorio o aplicaciones en el celular o la PC) se registran en la placa y pueden llamarse entre sí, transferir, estacionar, vocear y desviar llamadas como en una central de rack.</p>
+<p>Es una versión derivada de <b>pocket-dial</b>. Conserva su motor telefónico y agrega una interfaz web rediseñada (más legible, con tema claro y oscuro, en inglés y español), reloj con zona horaria, el registro de llamadas que distingue las llamadas por troncal y correcciones de firmware. El título del panel es «Central Phone» y el subtítulo «pocket-dial» reconoce su origen.</p>
+<figure>
+  <img src="img/panel-es-light.png" alt="Panel de Central Phone, tema claro, en español">
+  <figcaption>Figura 1. Panel web, tema claro, en español (vista previa sin placa conectada).</figcaption>
+</figure>
+
+<h2>2. Cómo funciona</h2>
+<p><b>La placa hace la señalización; los teléfonos hacen el audio.</b> En una llamada normal entre extensiones, el audio (RTP) viaja directo de teléfono a teléfono y la placa nunca lo transporta. Eso es lo que permite que un microcontrolador funcione como central.</p>
+<ul>
+  <li>Los teléfonos hablan SIP con la placa por <b>UDP 5060</b>.</li>
+  <li>El navegador abre el panel por <b>HTTP 80</b>.</li>
+  <li>El motor es un <b>B2BUA</b> (agente de usuario espalda con espalda): termina cada tramo de la llamada y crea el siguiente él mismo, reescribiendo el encabezado <code>Contact</code> para quedarse en el diálogo.</li>
+  <li>El SDP pasa sin cambios: si ambos teléfonos hablan G.722, la llamada es de banda ancha. Una oferta sin PCMU, PCMA ni G.722 se rechaza (488) antes de timbrar.</li>
+</ul>
+<pre>Teléfono 1001 --SIP UDP 5060-- [ Central Phone / ESP32-S3 ] --SIP UDP 5060-- Teléfono 1002
+       \_____________________ RTP directo, teléfono a teléfono _______________________/
+Navegador --HTTP 80--> panel web           Troncal SIP <--> central en línea / operador</pre>
+<h3>Cuándo la placa sí toca el audio</h3>
+<p>Algunas funciones necesitan reproducir, grabar o mezclar sonido. En esas, la placa contesta la llamada y maneja el audio (solo PCMU): tono de prueba, conferencia, buzón de voz, música en espera, voceo multicast, estacionamiento y el puente con el ancla de medios. La prueba de eco <code>777</code> no la cuenta: la placa devuelve la propia oferta del llamante, así que el audio regresa a él sin pasar por la placa.</p>
+
+<h2>3. Hardware y variantes de firmware</h2>
+<table>
+  <tr><th>Imagen</th><th>Placa</th><th>Para qué sirve</th></tr>
+  <tr><td><code>wifi</code></td><td>Cualquier ESP32-S3 (la de este proyecto: ESP32-S3 por WiFi)</td><td>Se une a tu red WiFi o crea su propio punto de acceso. Sin cables.</td></tr>
+  <tr><td><code>eth</code></td><td>W5500 Ethernet por SPI (LilyGO T-ETH-ELITE, con PoE; Waveshare ESP32-S3-ETH desde fuente)</td><td>Instalación fija en oficina; es la ruta más probada.</td></tr>
+  <tr><td><code>display</code></td><td>Guition JC3248W535, pantalla táctil de 3.5"</td><td>Tablero de pared que muestra lo que hace la central.</td></tr>
+  <tr><td><code>lan8720</code></td><td>ESP32 clásico + PHY LAN8720 (LilyGO T-Internet-COM)</td><td>Placas antiguas; se compila desde el código fuente.</td></tr>
+</table>
+<p>Requisitos: memoria flash de 8 MB o más para el ESP32-S3 (hay una tabla de particiones de 4 MB para placas limitadas). La placa se conecta por USB (aparece como <code>/dev/ttyACM0</code> en Linux) para la primera carga; después se actualiza por la red desde el panel.</p>
+<p>Detalles de pines, cableado y compatibilidad: <code>docs/HARDWARE.md</code>, <code>docs/HARDWARE_SELECTION.md</code> y <code>docs/PHONE_COMPATIBILITY.md</code>.</p>
+
+<h2>4. Instalación y primer arranque</h2>
+<h3>Cargar el firmware por primera vez (USB)</h3>
+<ol>
+  <li>Descarga el firmware para tu placa (sección 17 explica cómo se compila en GitHub Actions).</li>
+  <li>Conecta la placa por USB y grábala con <code>esptool</code> o con el grabador web de pocket-dial (Chrome o Edge de escritorio). Instrucciones completas: <code>docs/FLASHING.md</code>.</li>
+  <li>Si compilas tú mismo con ESP-IDF v6:
+<pre>idf.py set-target esp32s3
+idf.py -D SIP_TRANSPORT=wifi build
+idf.py -p /dev/ttyACM0 -D SIP_TRANSPORT=wifi flash monitor</pre></li>
+</ol>
+<h3>Primer arranque de la imagen WiFi</h3>
+<ul>
+  <li>Sin red configurada, la placa crea un punto de acceso <b>abierto</b> llamado <code>esp32-sipserver</code>. Su dirección es <code>192.168.4.1</code>: panel en <code>http://192.168.4.1</code> y registro SIP en <code>192.168.4.1:5060</code>.</li>
+  <li>Para unirla a tu red WiFi, usa el aprovisionamiento descrito en <code>docs/SETUP_GUIDE.md</code> y <code>docs/PROVISIONING.md</code>. Ya en tu red, la placa toma una dirección de tu router (en la instalación de este proyecto, <code>192.168.1.106</code>). Conviene reservarle esa dirección en el DHCP del router.</li>
+  <li>El panel trae el usuario <code>admin</code> / <code>admin</code> y <b>no permite hacer nada hasta que lo cambies</b>. Hazlo de inmediato: en una placa nueva, el control real lo tiene quien entre primero al panel.</li>
+</ul>
+<h3>En una PC o Raspberry Pi</h3>
+<p>El mismo motor compila como programa de escritorio (Linux, macOS, Windows), útil para pruebas:</p>
+<pre>cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+./build/SipServer --ip 127.0.0.1 --port 5060 --web 8080</pre>
+
+<h2>5. El panel web</h2>
+<p>Abre <code>http://&lt;IP de la placa&gt;/</code> en el navegador. La página va comprimida (gzip) dentro del firmware y el navegador la guarda en caché, así que carga rápido aun en la placa.</p>
+<h3>Barra superior</h3>
+<table>
+  <tr><th>Elemento</th><th>Qué hace</th></tr>
+  <tr><td><b>Central Phone</b> / pocket-dial</td><td>Título. Si pasas el ratón por encima, muestra la versión del firmware (por ejemplo <code>fw 9a013d5</code>).</td></tr>
+  <tr><td><span class="k">▲ sin conexión</span></td><td>Aparece solo si el panel pierde contacto con la placa. Con conexión normal no se muestra nada: el reloj avanzando es la señal de que todo está en línea.</td></tr>
+  <tr><td>Sesión</td><td>Estado de la sesión. El rol (p. ej. sysop) aparece como texto emergente.</td></tr>
+  <tr><td><span class="k" style="background:#f2b705">⚠ Alarmas</span></td><td>Botón ámbar; se vuelve rojo con alarmas críticas. Abre una ventana con la lista de alarmas y el número de alarmas activas.</td></tr>
+  <tr><td><span class="k">🌐 EN / ES</span></td><td>Cambia el idioma (inglés por defecto, español). También se puede forzar con <code>?lang=es</code> en la dirección.</td></tr>
+  <tr><td><span class="k">◑</span></td><td>Alterna tema claro y oscuro (por defecto sigue al sistema operativo).</td></tr>
+  <tr><td>Iniciar sesión</td><td>Entrar como administrador. Sin sesión, el panel solo muestra lectura.</td></tr>
+</table>
+<h3>Franja de estado</h3>
+<p>Debajo del título: <b>fecha y hora de la placa con su zona horaria</b>, tiempo activo, dirección IP, teléfonos registrados y llamadas en curso.</p>
+<h3>Secciones (menú lateral)</h3>
+<table>
+  <tr><th>Grupo</th><th>Sección</th><th>Contenido</th></tr>
+  <tr><td>—</td><td>Resumen</td><td>Indicadores (memoria, pool, OTA, watchdog, configuración, NVS), ruta de señal (paquetes SIP, llamadas, extensiones registradas), lecturas y firmware.</td></tr>
+  <tr><td rowspan="2">Teléfonos</td><td>Extensiones</td><td>Alta, baja y edición de extensiones; contraseña SIP; desvíos, no molestar, buzón, grupos.</td></tr>
+  <tr><td>Dispositivos</td><td>Teléfonos registrados, su IP/MAC, estado aprendido/bloqueado/seguro; aprovisionamiento.</td></tr>
+  <tr><td rowspan="3">Llamadas</td><td>Ruteo</td><td>Plan de marcación (hasta 16 reglas; gana la primera que coincide).</td></tr>
+  <tr><td>Manejo de llamadas</td><td>Grupos de timbrado y de búsqueda, estacionamiento, captura, voceo.</td></tr>
+  <tr><td>Audio</td><td>Códecs, música en espera, buzón de voz, tonos.</td></tr>
+  <tr><td>Líneas externas</td><td>Troncales y números</td><td>Troncal SIP hacia una central en línea u operador, ancla de medios, números entrantes.</td></tr>
+  <tr><td rowspan="3">Sistema</td><td>Seguridad</td><td>Contraseña del panel, modo del registrador (Learn / Secure), WPA2 del punto de acceso.</td></tr>
+  <tr><td>Mantenimiento</td><td>Actualización de firmware (OTA), fecha, hora y zona horaria, respaldo y restauración, reinicio.</td></tr>
+  <tr><td>Consola en vivo</td><td>Llamadas en curso, <b>registro de llamadas</b> (con la etiqueta «troncal»), eventos en tiempo real.</td></tr>
+</table>
+<figure>
+  <img src="img/panel-en-dark.png" alt="Panel de Central Phone, tema oscuro, en inglés">
+  <figcaption>Figura 2. El mismo panel en tema oscuro y en inglés. Cada grupo del menú y cada tarjeta tiene su color.</figcaption>
+</figure>
+
+<h2>6. Extensiones y registro de teléfonos</h2>
+<p>Una extensión puede estar en uno de estos estados:</p>
+<table>
+  <tr><th>Estado</th><th>Cómo se llega</th><th>Qué significa</th></tr>
+  <tr><td><b>Aprendida</b></td><td>Primer REGISTER de un equipo nuevo en modo Learn</td><td>Se adopta sin contraseña (confianza en el primer uso).</td></tr>
+  <tr><td><b>Aprendida y bloqueada</b></td><td>El mismo equipo (misma MAC) se vuelve a registrar 30 s o más después</td><td>Otro equipo que intente usar la extensión recibe <code>403 Extension Locked To Another Device</code>.</td></tr>
+  <tr><td><b>Segura</b></td><td>El administrador le asigna contraseña SIP</td><td>Cada REGISTER pide autenticación digest (401).</td></tr>
+</table>
+<div class="warn"><b>Importante:</b> el bloqueo por MAC solo funciona si el teléfono está en la <b>misma subred</b> que la placa; desde otra red la placa no ve la MAC. Para teléfonos fuera de tu red local, o si quieres seguridad real, <b>asigna contraseña SIP a cada extensión</b> o cambia el registrador a modo <b>Secure</b>, en el que una extensión sin contraseña no puede registrarse.</div>
+
+<h2>7. Configurar un teléfono o softphone</h2>
+<table>
+  <tr><th>Campo</th><th>Valor</th></tr>
+  <tr><td>Servidor / registrador / proxy</td><td>IP de la placa (p. ej. <code>192.168.1.106</code>), o <code>192.168.4.1</code> en su punto de acceso</td></tr>
+  <tr><td>Puerto y transporte</td><td><code>5060</code>, <b>UDP</b></td></tr>
+  <tr><td>Usuario / extensión</td><td>Número de extensión, p. ej. <code>1001</code></td></tr>
+  <tr><td>Contraseña</td><td>La contraseña SIP de la extensión si es segura; en modo Learn, sin asegurar, se ignora</td></tr>
+  <tr><td>Códecs</td><td>G.711 (PCMU/PCMA) y, si ambos lados lo tienen, G.722</td></tr>
+</table>
+<p>Prueba rápida: marca <code>777</code> (eco) para comprobar que oyes tu propia voz y <code>440</code> para un tono de prueba.</p>
+
+<h2>8. Funciones de llamada y códigos de marcación</h2>
+<table>
+  <tr><th>Marca</th><th>Función</th></tr>
+  <tr><td><code>777</code></td><td>Prueba de eco</td></tr>
+  <tr><td><code>440</code></td><td>Tono de prueba</td></tr>
+  <tr><td><code>999</code></td><td>Vocear a todos los teléfonos (contestación automática)</td></tr>
+  <tr><td><code>980</code>–<code>989</code></td><td>Vocear una zona</td></tr>
+  <tr><td><code>997</code></td><td>Voceo multicast</td></tr>
+  <tr><td><code>888</code></td><td>Sala de conferencia (hasta 4 participantes, mezclados en la placa)</td></tr>
+  <tr><td><code>796</code></td><td>Escuchar el buzón de voz</td></tr>
+  <tr><td><code>700</code>–<code>709</code></td><td>Estacionar / recuperar llamada (con música; si nadie la toma en 90 s vuelve a timbrar a quien la estacionó)</td></tr>
+  <tr><td><code>*8</code> · <code>**&lt;ext&gt;</code></td><td>Capturar una llamada de tu grupo · capturar la de una extensión</td></tr>
+  <tr><td><code>555</code></td><td>Puente con el ancla de medios 3CX (si está configurada)</td></tr>
+</table>
+<h3>Códigos de servicio durante una llamada (DTMF por SIP INFO)</h3>
+<table>
+  <tr><th>Código</th><th>Función</th></tr>
+  <tr><td><code>*60</code> / <code>*80</code></td><td>Activar / desactivar No molestar</td></tr>
+  <tr><td><code>*72NNNN</code> / <code>*73</code></td><td>Activar desvío incondicional a NNNN / desactivarlo</td></tr>
+  <tr><td><code>*69</code></td><td>Escuchar la extensión que te llamó por última vez</td></tr>
+  <tr><td><code>*11</code></td><td>Eco en la llamada en curso</td></tr>
+</table>
+<h3>Otras funciones</h3>
+<ul>
+  <li>Llamadas entre extensiones con PCMU, PCMA o G.722; retención y recuperación; UPDATE (RFC 3311); temporizadores de sesión (RFC 4028).</li>
+  <li>Transferencia ciega y atendida (REFER + Replaces, RFC 3891).</li>
+  <li>Grupos de timbrado simultáneo o en secuencia (hunt).</li>
+  <li>Por extensión: desvío siempre, si está ocupada o si no contesta; no molestar; buzón de voz.</li>
+  <li>Lámparas BLF mediante el paquete de eventos <code>dialog</code> (RFC 4235).</li>
+  <li>Plan de marcación ordenado de hasta 16 reglas.</li>
+  <li>Panel web, API HTTP, aprovisionamiento de teléfonos, actualización OTA y correo saliente.</li>
+</ul>
+<p>Qué funciones están probadas en hardware y cuáles solo en pruebas de PC: <code>docs/FEATURE_ROADMAP.md</code>.</p>
+
+<h2>9. Líneas externas: troncal SIP</h2>
+<p>Central Phone puede registrarse como cliente en una <b>central en línea</b> o en un operador SIP mediante una troncal SIP (Líneas externas → Troncales y números). Así las extensiones locales pueden llamar hacia fuera y recibir llamadas de la central en línea.</p>
+<ul>
+  <li>Las llamadas a números que no son extensiones locales salen por la troncal según el plan de marcación.</li>
+  <li>Las llamadas que entran por la troncal se entregan a la extensión configurada.</li>
+  <li>Las llamadas por troncal pasan por la placa (la placa retransmite el audio), a diferencia de las internas.</li>
+</ul>
+<div class="note">En pocket-dial original, la troncal SIP directa está marcada como <b>obsoleta</b>: la ruta recomendada hacia la red pública es un ancla de medios en la nube (3CX, Apidaze; ver <code>docs/ADR-002-PROGRAMMABLE-MEDIA-ANCHOR.md</code>). En la instalación de Central Phone la troncal SIP hacia la central en línea funciona y se usa a diario.</div>
+<p>Si en la central en línea existen extensiones con los mismos números que las locales (p. ej. 1002), una llamada que llega por la troncal puede verse igual que una interna. Por eso se agregó la etiqueta «troncal» del registro de llamadas (sección siguiente).</p>
+
+<h2>10. Registro de llamadas y etiqueta «troncal»</h2>
+<p>La placa guarda un registro (CDR) de las últimas 32 llamadas, de la más reciente a la más antigua, y lo respalda en su memoria no volátil (NVS) para que sobreviva a los reinicios. Para verlo hay que iniciar sesión. Se consulta en <b>Consola en vivo → Llamadas recientes</b> y por la API <code>GET /api/cdr</code>.</p>
+<table>
+  <tr><th>Campo</th><th>Significado</th></tr>
+  <tr><td>Llamante → Llamado</td><td>Extensiones o números de origen y destino</td></tr>
+  <tr><td>Inicio</td><td>Hora de inicio (con la zona horaria configurada)</td></tr>
+  <tr><td>Duración</td><td>En segundos</td></tr>
+  <tr><td>Resultado</td><td>Contestada, ocupado, cancelada, no disponible o fallida</td></tr>
+  <tr><td><span class="k" style="background:#fdebdc;color:#c25a12">troncal</span></td><td><b>Nuevo en Central Phone.</b> Aparece cuando la llamada entró o salió por la troncal SIP. Las llamadas internas no la llevan.</td></tr>
+</table>
+<p>Cómo leerlo: una llamada «1002 → 1001» <b>con</b> la etiqueta «troncal» vino de la central en línea; <b>sin</b> ella, vino de un teléfono de tu red local.</p>
+<div class="note">Las llamadas registradas antes de instalar el firmware <code>9a013d5</code> no tienen la etiqueta, porque entonces no se guardaba ese dato. El formato es compatible hacia atrás: un firmware anterior lee el registro nuevo sin problema.</div>
+
+<h2>11. Fecha, hora y zona horaria</h2>
+<ul>
+  <li>La placa sincroniza su reloj por <b>SNTP</b> (internet) al obtener dirección IP. Central Phone corrigió que las imágenes WiFi, LAN8720 y de pantalla nunca iniciaban SNTP; antes solo lo hacía la de Ethernet W5500.</li>
+  <li>La zona horaria se ajusta en <b>Mantenimiento → Fecha y hora</b> y se guarda en la placa (NVS, <code>pbxcfg/tz_name</code>). Mientras no se configure, el panel muestra la hora con la zona de tu computadora y lo indica con «(esta PC)».</li>
+  <li>API: <code>GET/PUT /api/timezone</code>; <code>/api/status</code> incluye <code>epoch</code> y <code>timezone</code>.</li>
+</ul>
+
+<h2>12. Actualizar el firmware</h2>
+<ol>
+  <li>Obtén el archivo <code>.bin</code> de la aplicación (en GitHub Actions es <code>build/SipServer.bin</code> dentro del artefacto <code>firmware-esp32s3-wifi</code> o <code>firmware-esp32s3-eth</code>).</li>
+  <li>Entra al panel como administrador → <b>Mantenimiento → Firmware</b>, elige la imagen de firmware (.bin) y súbelo.</li>
+  <li>La placa escribe la imagen en la partición OTA libre, la verifica y reinicia. Si la nueva imagen no arranca bien, el cargador vuelve a la anterior.</li>
+  <li>Comprueba la versión pasando el ratón sobre el título «Central Phone».</li>
+</ol>
+<p>Detalles y recuperación: <code>docs/OTA.md</code> y <code>docs/COREDUMP.md</code>.</p>
+
+<h2>13. Seguridad</h2>
+<p>Central Phone está pensada para una <b>red local plana y de confianza</b>.</p>
+<ul>
+  <li><b>No expongas UDP 5060 ni el panel a internet</b>: nada de reenvío de puertos, ni «solo un minuto». Los escáneres de SIP encuentran un puerto abierto en minutos.</li>
+  <li>Cambia la contraseña <code>admin</code>/<code>admin</code> en el primer arranque.</li>
+  <li>Asigna contraseña SIP a las extensiones (sobre todo a las que usan teléfonos móviles) o usa el modo <b>Secure</b> del registrador.</li>
+  <li>En el punto de acceso propio de la imagen WiFi, activa WPA2: cifra el panel, la señalización y el audio a la vez.</li>
+  <li>No hay cifrado de flash ni arranque seguro: quien tenga la placa en la mano tiene sus secretos.</li>
+  <li>Si necesitas acceso remoto, usa una VPN o un proxy inverso con HTTPS (<code>docs/HTTPS_REVERSE_PROXY.md</code>).</li>
+</ul>
+<p>Modelo de amenazas completo: <code>docs/THREAT_MODEL.md</code> y <code>docs/SECURITY_AUDIT.md</code>.</p>
+
+<h2>14. Llamadas de emergencia</h2>
+<div class="warn"><b>No uses Central Phone como único medio para llamar a emergencias (911).</b> Ten siempre a mano un teléfono celular o una línea convencional.</div>
+<p>A petición del usuario, Central Phone <b>quitó del panel las pantallas de 911/E911</b>. El firmware conserva intacta la lógica de seguridad de pocket-dial:</p>
+<ul>
+  <li>Un 911 o 933 (también 9911/9933, o uno que produzca una regla del plan de marcación) se detecta antes que cualquier otra regla.</li>
+  <li>La única ruta permitida es el ancla de medios 3CX. <b>Nunca</b> sale por una troncal SIP.</li>
+  <li>Sin ancla conectada, la llamada se rechaza con <code>503 Emergency Call Not Routable</code>. En la configuración típica de Central Phone (troncal SIP sin ancla 3CX) <b>no se puede marcar al 911</b>.</li>
+</ul>
+<p>Responsabilidades de despliegue: <code>docs/DEMARCATION.md</code> y <code>docs/AUDIT-LEGAL-E911-COMPLIANCE.md</code>.</p>
+
+<h2>15. Solución de problemas</h2>
+<table>
+  <tr><th>Síntoma</th><th>Qué revisar</th></tr>
+  <tr><td>El panel no abre</td><td>Dirección IP correcta, misma red, la placa terminó de arrancar. El panel siempre está disponible; una conexión rechazada es una falla real (red o dirección).</td></tr>
+  <tr><td>Aparece «sin conexión»</td><td>El navegador dejó de recibir respuesta de la placa: WiFi, alimentación, reinicio en curso.</td></tr>
+  <tr><td>Un teléfono no se registra (403)</td><td>La extensión está bloqueada a otro equipo. Hazla «olvidar» en Dispositivos o asígnale contraseña.</td></tr>
+  <tr><td>Un teléfono no se registra (401)</td><td>La extensión es segura: revisa la contraseña SIP en el teléfono.</td></tr>
+  <tr><td>Llamada sin audio o en un solo sentido</td><td>NAT o firewall entre los teléfonos (el audio va directo entre ellos), códecs incompatibles, VPN en el celular.</td></tr>
+  <tr><td>Timbra una llamada que nadie hizo y se corta</td><td>Revisa el registro de llamadas: si lleva «troncal», vino de la central en línea (otra extensión o un escáner allí). Pon contraseñas SIP y no abras el puerto 5060 a internet.</td></tr>
+  <tr><td>La hora es incorrecta</td><td>Falta zona horaria (Mantenimiento → Fecha y hora) o la placa no tiene salida a internet para SNTP.</td></tr>
+  <tr><td>Alarmas activas</td><td>Ábrelas con el botón Alarmas; cada una indica su causa.</td></tr>
+</table>
+<p>Guía completa: <code>docs/TROUBLESHOOTING.md</code> e <code>docs/INCIDENT_PLAYBOOK.md</code>.</p>
+
+<h2>16. API HTTP</h2>
+<p>Todo lo que hace el panel se puede hacer por HTTP. Las operaciones de escritura requieren sesión de administrador y el token CSRF que entrega <code>/api/admin/status</code>. Algunos puntos útiles:</p>
+<table>
+  <tr><th>Método y ruta</th><th>Uso</th></tr>
+  <tr><td><code>GET /api/status</code></td><td>Estado general: versión, tiempo activo, registros, llamadas, <code>epoch</code>, <code>timezone</code></td></tr>
+  <tr><td><code>GET /api/cdr</code></td><td>Registro de llamadas (requiere sesión); cada registro incluye <code>"trunk": true|false</code></td></tr>
+  <tr><td><code>GET/PUT /api/timezone</code></td><td>Leer o fijar la zona horaria</td></tr>
+  <tr><td><code>POST /api/registrar</code></td><td>Modo del registrador (learn / secure)</td></tr>
+  <tr><td><code>GET /metrics</code></td><td>Métricas en formato Prometheus</td></tr>
+</table>
+<p>Ejemplo de un registro de <code>/api/cdr</code>:</p>
+<pre>[ { "caller": "5551234567", "callee": "1001", "startMs": 1764787200000,
+    "ageSec": 42, "duration": 37, "result": "answered", "trunk": true } ]</pre>
+<p>Referencia completa: <code>docs/API.md</code>.</p>
+
+<h2>17. Compilación y desarrollo</h2>
+<h3>Estructura del repositorio</h3>
+<pre>src/     motor de la central (SIP, medios, HTTP, utilidades), común a todos los destinos
+main/    puntos de entrada de ESP-IDF por placa, controladores, interfaz de pantalla
+web/     fuentes del panel: index.html, app.css y web/app/*.js (incluye 01-lang-es.js)
+tests/   pruebas unitarias y de escenarios para PC, pruebas de interoperabilidad
+tools/   gen_index_html.py, preview.py, herramientas de banco, soak, OTA y CI
+docs/    guías, notas de diseño y este manual (docs/manual/)</pre>
+<h3>Firmware (ESP-IDF v6) en GitHub Actions</h3>
+<ul>
+  <li>El flujo <code>ci.yml</code> se lanza a mano (workflow_dispatch) sobre la rama; un push a <code>main</code> también lo dispara. <code>release.yml</code> corre con etiquetas <code>v*</code>.</li>
+  <li>Genera los artefactos <code>firmware-esp32s3-wifi</code> y <code>firmware-esp32s3-eth</code>.</li>
+  <li>El trabajo de hardware en el circuito (HIL) necesita un ejecutor propio y puede ignorarse.</li>
+</ul>
+<h3>Panel web</h3>
+<ul>
+  <li><code>tools/gen_index_html.py</code> arma la página a partir de <code>web/</code> y genera <code>index_html.h</code>; CI verifica que esté al día con <code>--check</code>. La versión gzip se genera por destino durante la compilación.</li>
+  <li><code>python3 tools/preview.py --board &lt;IP&gt;</code> sirve el panel desde <code>web/</code> y reenvía la API a una placa real, para probar cambios sin grabar firmware.</li>
+  <li>Restricciones del CSS: sin barras invertidas, comillas dobles ni <code>url()</code> con esquema.</li>
+</ul>
+<h3>Pruebas en PC</h3>
+<pre>cmake -B build-host -S . &amp;&amp; cmake --build build-host
+./build-host/sip_parser_tests          # pruebas de Google Test
+python3 -m unittest tests.tools.test_gen_index_html</pre>
+
+<h2>18. Cambios de Central Phone frente a pocket-dial</h2>
+<p>Rama <code>ui-redesign</code> de <code>itelmex/central-phone</code>, sobre pocket-dial v1.8.0:</p>
+<table>
+  <tr><th>Commit</th><th>Cambio</th></tr>
+  <tr><td><code>d1a68b5</code></td><td>Tema claro/oscuro legible, navegación agrupada, selector EN/ES, consulta a la placa solo de la sección visible</td></tr>
+  <tr><td><code>a542a8a</code></td><td>Todo el panel en español (807 textos), parámetro <code>?lang=</code></td></tr>
+  <tr><td><code>ac12601</code></td><td>Alarmas en botón y ventana; fecha, hora y zona en la franja de estado</td></tr>
+  <tr><td><code>ac724ec</code></td><td>Se quitan las pantallas de 911/E911 (la protección del firmware se mantiene)</td></tr>
+  <tr><td><code>b19d192</code></td><td>Panel estático comprimido con gzip y ETag/304; reloj de la placa con zona horaria; token CSRF por <code>/api/admin/status</code></td></tr>
+  <tr><td><code>78914bf</code> · <code>0512da3</code> · <code>a136aab</code></td><td>Correcciones del diálogo de inicio de sesión, de encabezados HTTP y de análisis estático</td></tr>
+  <tr><td><code>f880b3c</code> · <code>a1cfdf6</code></td><td>CI publica también el firmware WiFi; prueba de humo con página comprimida</td></tr>
+  <tr><td><code>0798e7c</code></td><td>Paleta de color tonal para ambos temas; botón de alarmas ámbar/rojo; se ocultan «online» y el rol</td></tr>
+  <tr><td><code>6682f65</code></td><td>Título «Central Phone» con subtítulo «pocket-dial»; versión del firmware como texto emergente</td></tr>
+  <tr><td><code>79f434d</code></td><td>SNTP también en las imágenes WiFi, LAN8720 y de pantalla</td></tr>
+  <tr><td><code>9cfa7f7</code></td><td>El proyecto pasa a llamarse central-phone</td></tr>
+  <tr><td><code>488c039</code> · <code>88798c2</code></td><td>Títulos de tarjetas y grupos en color; pestaña del navegador con «Central Phone»</td></tr>
+  <tr><td><code>9a013d5</code></td><td>Registro de llamadas: etiqueta «troncal» en las llamadas que cruzan la troncal SIP</td></tr>
+</table>
+
+<h2>19. Créditos y licencias</h2>
+<div class="credit c1">
+  <h4>Versión original: SipServer</h4>
+  <p>Autor: <b>BarGabriel</b> — <span class="mono">github.com/BarGabriel/SipServer</span></p>
+  <p>Servidor SIP en C++ del que nació pocket-dial. Copyright © 2022 BarGabriel. Licencia <b>MIT</b>; su texto se conserva en <code>LICENSE-MIT</code>.</p>
+</div>
+<div class="credit c2">
+  <h4>Versión base: pocket-dial</h4>
+  <p>Autor: <b>GlomarGadaffi</b> (Glomar) — <span class="mono">github.com/GlomarGadaffi/pocket-dial</span> · sitio <span class="mono">glomargadaffi.github.io/pocket-dial</span></p>
+  <p>Convirtió SipServer en una central completa para ESP32/ESP32-S3: motor B2BUA, registrador con modos Learn/Secure, transferencias, estacionamiento, grupos, voceo, conferencia, buzón, plan de marcación, troncal y anclas de medios, protección de emergencias, panel web, API HTTP, OTA, aprovisionamiento, grabador web, pruebas y documentación. Copyright © 2024–2026 GlomarGadaffi. Licencia <b>Apache 2.0</b> (<code>LICENSE</code>, <code>NOTICE</code>).</p>
+  <p>Todo el motor telefónico que describe este manual es obra de pocket-dial; Central Phone lo usa tal cual, con las correcciones de la sección 18.</p>
+</div>
+<div class="credit c3">
+  <h4>Nueva versión: Central Phone</h4>
+  <p>Autor: <b>itelmex</b> — <span class="mono">github.com/itelmex/central-phone</span> (2026)</p>
+  <p>Rediseño del panel web (tema claro/oscuro con color, navegación agrupada, inglés y español, alarmas en ventana, reloj y zona horaria), panel comprimido con caché, sincronización SNTP en todas las imágenes, etiqueta «troncal» en el registro de llamadas, publicación del firmware WiFi en CI, nuevo nombre e identidad «Central Phone» y este manual.</p>
+  <p>Desarrollado con la asistencia de <b>Claude Code</b> (Anthropic), que figura como coautor en los commits.</p>
+  <p>Las modificaciones de Central Phone se distribuyen bajo la misma licencia <b>Apache 2.0</b> del proyecto base, conservando los avisos de copyright y atribución de los autores anteriores.</p>
+</div>
+<p style="margin-top:14px;color:var(--muted);font-size:9pt">Marcas mencionadas (ESP32, Espressif, 3CX, Apidaze, LilyGO, Waveshare, Guition, Google Chrome) pertenecen a sus respectivos dueños y se citan solo como referencia. El software se ofrece «tal cual», sin garantías, según los términos de sus licencias.</p>
+
+</body>
+</html>

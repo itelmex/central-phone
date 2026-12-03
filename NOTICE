@@ -7,3 +7,9 @@ The original MIT license text is preserved in LICENSE-MIT.
 
 All modifications and additions made since the fork are licensed under the
 Apache License, Version 2.0 (see LICENSE).
+
+Central Phone (https://github.com/itelmex/central-phone)
+Copyright (c) 2026 itelmex
+A derivative of pocket-dial: redesigned web dashboard, time zone and SNTP on every
+build, trunk-tagged call log. Modifications licensed under the Apache License,
+Version 2.0, like the work they modify.
