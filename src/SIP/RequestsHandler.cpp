@@ -10191,6 +10191,27 @@ static void retargetRequest(SipMessage& msg, const SipClient& leg)
 	msg.setRequestUri(memberRequestUri(leg));
 }
 
+// A response to the caller's INVITE goes back where that INVITE came from (RFC 3261
+// s18.2.2, RFC 3581 rport), not to the caller's registered address. The two differ
+// when a phone sends its INVITE from another socket than its last REGISTER: an iOS
+// softphone that re-registers every second from a new port got its 200 OK on the
+// newest REGISTER port, never matched it to the call, sent no ACK, and kept hearing
+// ringback until the callee gave up and hung up. Anything else, or an INVITE with
+// no usable source, keeps the registered address.
+sockaddr_in RequestsHandler::callerTxnAddress(std::string_view destNumber, const SipMessage& message,
+                                              const sockaddr_in& registered)
+{
+	if (!message.getStatusInfo().has_value()) return registered;
+	auto session = getSession(message.getCallID());
+	if (!session.has_value()) return registered;
+	const auto invite = session.value()->getInviteMessage();
+	if (!invite || invite->getFromNumber() != destNumber) return registered;
+	if (invite->getCSeq() != message.getCSeq()) return registered;
+	const sockaddr_in src = invite->getSource();
+	if (src.sin_port == 0 || src.sin_addr.s_addr == 0) return registered;
+	return src;
+}
+
 void RequestsHandler::endHandle(std::string_view destNumber, std::shared_ptr<SipMessage> message)
 {
 	auto destClient = findClient(destNumber);
@@ -10201,7 +10222,8 @@ void RequestsHandler::endHandle(std::string_view destNumber, std::shared_ptr<Sip
 		message->removeHeaders("Authorization");
 		message->removeHeaders("Proxy-Authorization");
 		markRelay(message.get());   // #424: a relay, exempt from the no-reply guard
-		_outbox.emplace_back(destClient.value()->getAddress(), std::move(message));
+		_outbox.emplace_back(callerTxnAddress(destNumber, *message, destClient.value()->getAddress()),
+		                     std::move(message));
 	}
 	else
 	{

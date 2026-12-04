@@ -521,6 +521,8 @@ add_executable(sip_parser_tests
     # Issue #746: a callee's 415/420/488/603 (and a ring-group member's refusal or
     # loser's 487) reached onFinalFailure() and went nowhere: no relay, no ACK.
     FinalFailureRelay_test.cpp
+    # Responses to the caller go to the INVITE source port, not the newest REGISTER port.
+    CallerTxnAddress_test.cpp
     # Audit row 1: a CANCEL after a CFU/CFB/CFNA forward went to the original callee.
     CancelAfterForward_test.cpp
     # Issue #802: the caller's ACK/BYE/CANCEL on a ring-group / zone / alias call

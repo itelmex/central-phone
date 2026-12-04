@@ -2672,6 +2672,8 @@ private:
 	static constexpr double kEmergencySpillPerSec = 1.0;
 
 	void endHandle(std::string_view destNumber, std::shared_ptr<SipMessage> message);
+	sockaddr_in callerTxnAddress(std::string_view destNumber, const SipMessage& message,
+	                             const sockaddr_in& registered);
 	std::string buildContact(std::string_view number) const;
 	// Sets `msg`'s Contact to the one buildContact(number) builds, writing the line in its own buffer
 	// instead of through a temporary string (#172 step 3: once per reliable 180, #284). Falls back to
