@@ -2626,3 +2626,35 @@ TEST(SipTrunkListener, InviteTimerBReleasesADialogHungUpInTryingWithNoSecondEven
 	trunk.sweep(std::chrono::steady_clock::now() + std::chrono::seconds(33));
 	EXPECT_TRUE(lis.events.empty()) << "and #794's own Timer B deadline finds nothing left";
 }
+
+// central-phone: the 200 OK MikoPBX (Asterisk, rewrite_contact) sends a trunk
+// that registers from behind a NAT: our Contact rewritten to the address in the
+// top Via's received/rport, with no +sip.instance. Before, the board stayed
+// "failed" and re-registered every few seconds while the PBX showed it online.
+TEST(SipTrunkRegister, AContactRewrittenBehindNatToTheViaReceivedAddressRegisters)
+{
+	FakePbxEnv env;
+	SipTrunk trunk(env);
+	trunk.setConfig(regConfig());
+	ASSERT_TRUE(trunk.setCredentials("s3cret-reg"));
+	trunk.tickRegistration(steadyMs(), sbcAddr());
+	ASSERT_EQ(env.sent.size(), 1u);
+	const std::string reg = env.sentRaw(0);
+
+	std::string via = headerValue(reg, "Via");
+	const size_t rp = via.find(";rport");
+	ASSERT_NE(rp, std::string::npos) << via;
+	via.replace(rp, 6, ";rport=5060;received=203.0.113.77");
+	const std::string contact = headerValue(reg, "Contact");
+	const size_t u = contact.find("sip:"), at = contact.find('@');
+	ASSERT_TRUE(u != std::string::npos && at != std::string::npos) << contact;
+	const std::string user = contact.substr(u + 4, at - u - 4);
+
+	std::string resp = regResponse(reg, "SIP/2.0 200 OK",
+		"Contact: <sip:" + user + "@203.0.113.77:5060>;expires=3599\r\nExpires: 3600\r\n");
+	resp.replace(resp.find(headerValue(reg, "Via")), headerValue(reg, "Via").size(), via);
+	ASSERT_TRUE(trunk.handleResponse(responseFor(resp)));
+	EXPECT_EQ(trunk.registration().state(), SipRegistrationClient::State::Registered)
+		<< trunk.registration().status().lastError;
+	EXPECT_EQ(trunk.registration().status().grantedExpiresSec, 3599u);
+}

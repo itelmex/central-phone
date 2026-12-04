@@ -186,6 +186,10 @@ public:
 		                                    //  ;expires= per binding)
 		std::string_view minExpires;        // "Min-Expires" VALUE (423)
 		std::string_view retryAfter;        // "Retry-After" VALUE (5xx/486/600)
+		// central-phone: the top Via's ;received= and ;rport= -- the address the
+		// registrar saw this REGISTER come from (RFC 3581). Empty when absent.
+		std::string_view viaReceived;
+		std::string_view viaRport;
 	};
 
 	SipRegistrationClient() = default;

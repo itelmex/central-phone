@@ -26,6 +26,7 @@ Central Phone is itelmex's derivative of pocket-dial v1.8.0. Its user manual is 
 - Spanish translation of text that wraps across lines in the page sources.
 - `central-phone.yml`: short CI for the ESP32-S3 Wi-Fi and Ethernet boards plus host tests; tagged releases are named Central Phone and say which file to upload.
 - Removed the tracked `build_host_log.txt`.
+- Trunk registers behind NAT with registrars that rewrite the Contact to the Via received/rport address and drop +sip.instance (MikoPBX/Asterisk `rewrite_contact`); before, the board showed "failed" and re-registered every few seconds.
 - Developer manual (Spanish, `docs/Manual-Desarrollador-Central-Phone.pdf`, sources `docs/manual/dev.html` + `docs/manual/dev/`): prerequisites, environment, firmware structure, annotated code.
 - Call log shows each call's date and time (board time zone) instead of "x ago": records store their wall-clock start (`epoch` in `/api/cdr`, a seventh CDR field older firmware ignores).
 

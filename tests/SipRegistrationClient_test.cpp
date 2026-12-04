@@ -953,3 +953,53 @@ TEST(SipRegistrationClient, ChallengeRetryAndRefreshAllocateNothing)
     EXPECT_NE(wire(refresh).find("nc=00000002"), std::string::npos);
     EXPECT_EQ(allocs, 0u) << "the REGISTER path touched the heap";
 }
+
+// ---------------------------------------------------------------------------
+// central-phone: a registrar that rewrites our Contact behind NAT. MikoPBX
+// (Asterisk, rewrite_contact) answered 192.0.2.10:5060's REGISTER with only
+// <sip:user@PUBLIC:PORT>;expires=3599 -- the address in the top Via's
+// received/rport -- and no +sip.instance. That binding is ours.
+// ---------------------------------------------------------------------------
+
+TEST(SipRegistrationClientNatRewrite, AContactRewrittenToTheViaReceivedAddressIsOurBinding)
+{
+    SipRegistrationClient c;
+    ASSERT_TRUE(c.configure(makeConfig(), "hunter2"));
+
+    uint64_t now = 1000;
+    SipRegistrationClient::Request req;
+    c.start(now);
+    ASSERT_TRUE(c.tick(now, req));
+    auto r = ok200("3600", "<sip:15551234567@203.0.113.77:5060>;expires=3599");
+    r.viaReceived = "203.0.113.77";
+    r.viaRport = "5060";
+    c.onResponse(now, r);
+
+    EXPECT_EQ(c.state(), State::Registered) << c.status().lastError;
+    EXPECT_EQ(c.status().grantedExpiresSec, 3599u) << "the rewritten binding's own lease";
+}
+
+TEST(SipRegistrationClientNatRewrite, TheRewriteCountsOnlyForTheSeenAddressAndOurUser)
+{
+    auto attempt = [](std::string_view contact, std::string_view received, std::string_view rport) {
+        SipRegistrationClient c;
+        EXPECT_TRUE(c.configure(makeConfig(), "hunter2"));
+        uint64_t now = 1000;
+        SipRegistrationClient::Request req;
+        c.start(now);
+        EXPECT_TRUE(c.tick(now, req));
+        auto r = ok200("3600", contact);
+        r.viaReceived = received;
+        r.viaRport = rport;
+        c.onResponse(now, r);
+        return c.state();
+    };
+    // Another port, another address, another user, or no Via evidence: not ours.
+    EXPECT_EQ(attempt("<sip:15551234567@203.0.113.77:61000>", "203.0.113.77", "5060"), State::Failed);
+    EXPECT_EQ(attempt("<sip:15551234567@203.0.113.78:5060>", "203.0.113.77", "5060"), State::Failed);
+    EXPECT_EQ(attempt("<sip:15559999999@203.0.113.77:5060>", "203.0.113.77", "5060"), State::Failed);
+    EXPECT_EQ(attempt("<sip:15551234567@203.0.113.77:5060>", "", ""), State::Failed);
+    // #686 still holds: the carrier listing only its own address is no registration,
+    // whatever the Via says about us.
+    EXPECT_EQ(attempt("<sip:203.0.113.5:5065>", "203.0.113.77", "5060"), State::Failed);
+}

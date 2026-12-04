@@ -1654,6 +1654,19 @@ bool SipTrunk::handleRegisterResponse(const std::shared_ptr<SipMessage>& data)
 	v.contact           = siphdr::stripHeaderNameView(data->getContact());   // #686: "m:" too
 	v.minExpires        = value("Min-Expires");
 	v.retryAfter        = value("Retry-After");
+	// central-phone: where the registrar saw us (top Via ;received= / ;rport=), so a
+	// Contact it rewrote to that address behind our NAT still counts as ours.
+	{
+		const std::string_view via = data->getVia();
+		auto viaParam = [&](std::string_view key) -> std::string_view {
+			const size_t p = via.find(key);
+			if (p == std::string_view::npos) return {};
+			const std::string_view rest = via.substr(p + key.size());
+			return rest.substr(0, rest.find_first_of(";, \t\r\n"));
+		};
+		v.viaReceived = viaParam(";received=");
+		v.viaRport    = viaParam(";rport=");
+	}
 
 	const uint64_t nowMs = static_cast<uint64_t>(
 		std::chrono::duration_cast<std::chrono::milliseconds>(

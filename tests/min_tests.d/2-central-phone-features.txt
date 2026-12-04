@@ -1,4 +1,4 @@
 # central-phone features: trunk calls marked in the call log (CdrRing: +3), per-extension SIP
 # passwords from the dashboard (RegistrarSecret: +1), trunk registration state in GET /api/trunk (TrunkHttp: +1),
-# wall-clock start time of each call (CdrRingWallClock: +1).
-6
+# wall-clock start time of each call (CdrRingWallClock: +1), NAT-rewritten trunk Contact (SipRegistrationClientNatRewrite: +2, SipTrunkRegister: +1).
+9

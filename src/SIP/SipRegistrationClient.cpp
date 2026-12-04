@@ -89,7 +89,7 @@ namespace
 		if (at >= entry.size() || entry[at] != '@') return false;
 		const size_t end = entry.find_first_of(";>", at);
 		return entry.compare(at + 1, end - at - 1, hostPort) == 0 ||
-		       ifind(entry, instance) != std::string_view::npos;
+		       (!instance.empty() && ifind(entry, instance) != std::string_view::npos);
 	}
 
 	// Split a Contact header value on the commas that separate BINDINGS, honouring
@@ -522,11 +522,27 @@ void SipRegistrationClient::onResponse(uint64_t nowMs, const ResponseView& r)
 		char mine[kMaxIp + 16];
 		std::snprintf(mine, sizeof(mine), "%s:%u", _cfg.localIp,
 		              static_cast<unsigned>(_cfg.localPort));
+		// central-phone: a registrar behind which we sit on a NAT (Asterisk/
+		// MikoPBX with rewrite_contact) rewrites our Contact to the address it saw
+		// the REGISTER come from -- the top Via's received:rport -- and drops our
+		// +sip.instance. That rewritten binding is ours too. It is never the
+		// carrier's own address, so the "200 Authorization failure" case above
+		// (#686) still fails.
+		char seen[kMaxIp + 16] = "";
+		if (!r.viaReceived.empty() && !r.viaRport.empty() &&
+		    r.viaReceived.size() <= kMaxIp && r.viaRport.size() <= 5)
+		{
+			std::snprintf(seen, sizeof(seen), "%.*s:%.*s",
+			              static_cast<int>(r.viaReceived.size()), r.viaReceived.data(),
+			              static_cast<int>(r.viaRport.size()), r.viaRport.data());
+		}
 		uint32_t granted = 0;
 		bool ours = false;
 		bool haveGranted = false;
 		forEachContact(r.contact, [&](std::string_view entry) {
-			if (ours || !isOurBinding(entry, _cfg.aorUser, mine, _instance)) return;
+			if (ours) return;
+			if (!isOurBinding(entry, _cfg.aorUser, mine, _instance) &&
+			    !(seen[0] && isOurBinding(entry, _cfg.aorUser, seen, {}))) return;
 			ours = true;
 			haveGranted = expiresParamOf(entry, granted);
 		});
