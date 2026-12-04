@@ -1291,12 +1291,18 @@ TEST(Dashboard, HttpMethodSurfacesTheServersErrorMessage)
 	EXPECT_NE(body.find("handleAuthExpired()"), std::string::npos) << body;
 }
 
-TEST(Dashboard, SecureIsDisabledUntilASipPasswordCanBeSet)
+// central-phone: a SIP password can be set from the dashboard now (POST /api/registrar/secret),
+// so Secure mode is selectable and a device's Secure button is enabled once its extension
+// has a password, and stays disabled until then.
+TEST(Dashboard, SecureIsEnabledOnceTheExtensionHasASipPassword)
 {
 	const std::string page = indexPage();
-	EXPECT_NE(page.find("<option value=\"secure\" disabled>"), std::string::npos);
-	EXPECT_NE(jsFunction(page, "renderRegistrar").find("b.disabled=true"), std::string::npos);
-	EXPECT_NE(page.find("needs a SIP password (not yet supported)"), std::string::npos);
+	EXPECT_NE(page.find("<option value=\"secure\">"), std::string::npos);
+	EXPECT_EQ(page.find("<option value=\"secure\" disabled>"), std::string::npos);
+	const std::string render = jsFunction(page, "renderRegistrar");
+	EXPECT_NE(render.find("if(x.hasSecret)"), std::string::npos) << render;
+	EXPECT_NE(render.find("b.disabled=true"), std::string::npos) << render;
+	EXPECT_NE(page.find("/api/registrar/secret"), std::string::npos);
 }
 
 TEST(Registrar, MutatingEndpointsRequireTheCsrfToken)

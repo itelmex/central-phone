@@ -121,7 +121,10 @@ namespace
 		// renders the CSRF token keeps just that one string.
 		{"GET /", 1}, {"GET /index.html", 1}, {"GET /setup/email", 1}, {"GET /setup/trunk", 1},
 		{"GET /api/pcap", 1}, {"GET /api/coredump", 1}, {"GET /api/diagnostics/pcap", 1},
-		{"GET /api/syslog", 2}, {"GET /api/trunk", 2}, {"GET /api/moh", 2},
+		{"GET /api/syslog", 2}, {"GET /api/moh", 2},
+		// central-phone: the trunk read also reports the trunk's registration state
+		// (state, last error), built as strings under the handler lock: 2 + 3.
+		{"GET /api/trunk", 5},
 		{"GET /api/coredump/info", 2}, {"GET /api/e911-config", 2},
 		{"GET /api/registrar", 2},
 		{"GET /api/email", 3},

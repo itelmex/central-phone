@@ -48,8 +48,11 @@ TEST(DashboardLearnText, RosterShowsWhichRowIsLockedSharedOrPlainTofu)
 
 	EXPECT_NE(render.find("x.locked"), std::string::npos) << "the roster never reads the row's locked flag";
 	EXPECT_NE(render.find("x.shared"), std::string::npos) << "the roster never reads the row's shared flag";
+	// central-phone: each state word is its own span (so each one translates),
+	// joined by " \u00b7 " separators.
+	EXPECT_NE(render.find("\" \\u00b7 \""), std::string::npos) << "the state words lost their separator";
 	for (const char* word : {"locked", "shared", "unlocked"})
-		EXPECT_NE(render.find(std::string("\\u00b7 ") + word), std::string::npos)
+		EXPECT_NE(render.find(std::string("\"") + word + "\""), std::string::npos)
 			<< "the state cell never says '" << word << "'";
 
 	const size_t note = p.find("id=\"reg-roster-note\"");

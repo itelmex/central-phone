@@ -293,6 +293,9 @@ jobs:
       # block above is tags-only. Runs after the Release is published so a Pages
       # failure can never cost us the Release itself.
       - name: Publish firmware to Pages (docs/firmware/<tag>/)
+        # central-phone: only upstream publishes to Pages. A fork's release would
+        # otherwise commit the images to its own main branch.
+        if: github.repository == 'GlomarGadaffi/pocket-dial'
         run: |
           set -euo pipefail
           git clone --depth 1 --branch main \
