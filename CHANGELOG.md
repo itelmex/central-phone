@@ -29,6 +29,7 @@ Central Phone is itelmex's derivative of pocket-dial v1.8.0. Its user manual is 
 - Trunk registers behind NAT with registrars that rewrite the Contact to the Via received/rport address and drop +sip.instance (MikoPBX/Asterisk `rewrite_contact`); before, the board showed "failed" and re-registered every few seconds.
 - Developer manual (Spanish, `docs/Manual-Desarrollador-Central-Phone.pdf`, sources `docs/manual/dev.html` + `docs/manual/dev/`): prerequisites, environment, firmware structure, annotated code.
 - Calls between extensions: the callee's 180/200 to the caller goes to the address and port the INVITE came from (RFC 3261 s18.2.2, RFC 3581), not to the newest REGISTER port. A softphone that re-registers from a new socket every second (seen with an iOS app) never got the 200 OK, sent no ACK and kept hearing ringback after the call was answered.
+- ESP32-S3 boards with PSRAM keep the last 64 SIP packets for `/api/pcap` instead of 16 (about 135 KB of PSRAM), enough to capture a whole call.
 - Call log shows each call's date and time (board time zone) instead of "x ago": records store their wall-clock start (`epoch` in `/api/cdr`, a seventh CDR field older firmware ignores).
 
 ## v1.8.0 — 2026-11-18

@@ -433,6 +433,14 @@ if(POCKETDIAL_HTTP_DRAM_ACCOUNT)
     message(WARNING "SipServer: HTTP DRAM ACCOUNTING image -- bench only, httpDramAccount on /api/status (#410, #328)")
 endif()
 
+# Central Phone: an ESP32-S3 with PSRAM keeps 64 packets, not 16. The ring lives in the
+# heap-allocated SipServer, so on these boards it is PSRAM (~135 KB of 8 MB), never internal
+# DRAM, and the /api/pcap file it builds is a large allocation that goes to PSRAM too. 16 slots
+# was too few to see a whole call next to a phone that sends REGISTER/OPTIONS every few seconds.
+if(NOT DEFINED POCKETDIAL_PCAP_RING_SIZE AND IDF_TARGET STREQUAL "esp32s3" AND CONFIG_SPIRAM)
+    set(POCKETDIAL_PCAP_RING_SIZE 64)
+endif()
+
 if(DEFINED POCKETDIAL_PCAP_RING_SIZE)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE
         POCKETDIAL_PCAP_RING_SIZE=${POCKETDIAL_PCAP_RING_SIZE})
