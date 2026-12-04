@@ -1,0 +1,74 @@
+<h2 id="d-pruebas" data-part="Trabajo diario">15. Pruebas</h2>
+<p>El proyecto tiene más de 1 300 pruebas de C++ y otras tantas de Python. Corren en la PC en pocos minutos y son la red de seguridad: <b>ningún cambio se sube sin que pasen</b>.</p>
+<table>
+  <tr><th>Tipo</th><th>Dónde</th><th>Cómo se corre</th></tr>
+  <tr><td>Unitarias y de integración C++ (GoogleTest)</td><td><code>tests/*_test.cpp</code>, todo en un solo binario <code>sip_parser_tests</code></td><td><code>ctest --test-dir build/tests</code> o el binario con <code>--gtest_filter</code></td></tr>
+  <tr><td>Herramientas y «cableado» (Python <code>unittest</code>)</td><td><code>tests/tools/test_*.py</code></td><td><code>python3 -m unittest discover -s tests/tools -p 'test_*.py'</code></td></tr>
+  <tr><td>Humo de la API HTTP</td><td><code>tests/http/test_api.sh</code></td><td>Contra un <code>SipServer</code> de PC en marcha (lo hace <code>ci.yml</code>)</td></tr>
+  <tr><td>Interoperabilidad con pilas SIP reales</td><td><code>tests/interop/</code></td><td><code>.github/workflows/interop.yml</code></td></tr>
+  <tr><td>Conformidad de mensajes emitidos</td><td><code>tests/conformance/</code></td><td>Dentro de <code>ctest</code></td></tr>
+</table>
+<h3>Cómo se escribe una prueba</h3>
+<p>Las pruebas no abren sockets reales salvo que lo necesiten: llaman directo a las clases. Por ejemplo, la del historial de llamadas guarda tres registros, los serializa como se guardarían en la NVS y los vuelve a cargar:</p>
+<p class="src">tests/CdrRing_test.cpp, extracto de la prueba <code>CdrRingWallClock</code> (añadida por Central Phone)</p>
+<table class="ann">
+<tr><td class="c"><pre>TEST(CdrRingWallClock, TheStartTimeSurvivesARoundTripAndOlderBlobsLoadWithoutOne)
+{</pre></td><td><code>TEST(Grupo, Nombre)</code> declara una prueba. El nombre describe en una frase lo que debe ser cierto: así, cuando falla, el nombre ya dice qué se rompió.</td></tr>
+<tr><td class="c"><pre>  std::array&lt;CallDetailRecord, POCKETDIAL_CDR_RECORDS&gt; src{};
+  src[0] = makeRecord("5551234567", "1001", 1000, 42, CdrResult::Answered);
+  src[0].wallSec = 1796342400;   // 2026-12-03T00:00:00Z</pre></td><td>Prepara datos: un anillo de registros con la misma forma que usa el firmware, y un registro con hora real conocida.</td></tr>
+<tr><td class="c"><pre>  CdrRingBlob blob;
+  CdrRing::serializeForPersist(src, /*head=*/3, /*count=*/3, blob);</pre></td><td>Ejecuta el código bajo prueba: lo convierte al texto que se escribiría en la flash.</td></tr>
+<tr><td class="c"><pre>  CdrRing ring;
+  ASSERT_EQ(ring.loadFromText(blob.text), 3u);</pre></td><td>Lo vuelve a leer como lo haría la placa al arrancar. <code>ASSERT_*</code> detiene la prueba si falla; <code>EXPECT_*</code> anota el fallo y sigue.</td></tr>
+<tr><td class="c"><pre>  EXPECT_EQ(snap[2].wallSec, 1796342400u);</pre></td><td>Comprueba que la hora sobrevivió el viaje de ida y vuelta.</td></tr>
+<tr><td class="c"><pre>  ASSERT_EQ(ring.loadFromText("5551234567\t1001\t1000\t42\t0\n..."), 2u);</pre></td><td>Y que un historial escrito por un firmware anterior (sin el campo nuevo) todavía se carga: compatibilidad hacia atrás.</td></tr>
+</table>
+<h3>Reglas que vigila el CI</h3>
+<ul>
+  <li><b>Piso de número de pruebas.</b> <code>tests/tools/check_test_count.py</code> exige que corran al menos <code>tests/EXPECTED_MIN_TESTS</code> más la suma de los archivos de <code>tests/min_tests.d/</code>. Quien añade pruebas añade (o actualiza) su archivo ahí; Central Phone usa <code>1-central-phone-ui.txt</code> y <code>2-central-phone-features.txt</code>. Así nadie puede borrar pruebas sin que se note.</li>
+  <li><b>Asignaciones de memoria por ruta HTTP.</b> <code>tests/HttpRouteAlloc_test.cpp</code> cuenta cuántas veces cada ruta pide memoria dinámica y la compara con un tope. Si una ruta nueva o modificada asigna más, hay que reducirlo o subir su tope con un comentario que lo justifique.</li>
+  <li><b>La página incluida está al día.</b> <code>gen_index_html.py --check</code>.</li>
+  <li><b>Textos del panel.</b> Varias pruebas (<code>tests/Dashboard*_test.cpp</code>, <code>AdminHttpGate_test.cpp</code>) leen el JavaScript generado y exigen frases o funciones concretas. Si cambias un texto o una función del panel y una de estas falla, revisa si la prueba protege algo que sigue siendo cierto (entonces corrige tu cambio) o si describe el comportamiento viejo (entonces actualiza la prueba explicando por qué).</li>
+</ul>
+<div class="note"><b>En la compilación para PC con Clang/libc++</b> (por ejemplo, con la cadena zig), unas pocas pruebas dan resultados distintos a los del CI: <code>HttpRouteAlloc.*</code> (la librería estándar asigna distinto), <code>SmtpDialogueE2E.*</code> y <code>AudioSocketTest.AudioFrameEncode20msExact</code>. La referencia es siempre el CI (GCC/libstdc++ en Ubuntu).</div>
+
+<h2 id="d-ci" data-part="Trabajo diario">16. Integración continua y versiones</h2>
+<table>
+  <tr><th>Workflow</th><th>Cuándo corre</th><th>Qué hace</th></tr>
+  <tr><td><code>central-phone.yml</code><br>«Central Phone CI»</td><td>Cada push a <code>ui-redesign</code>; a mano</td><td>El CI corto de Central Phone: compila y prueba en PC (con el piso de pruebas y <code>--check</code> del panel) y compila el firmware ESP32-S3 WiFi y Ethernet. Deja los artefactos <code>firmware-esp32s3-wifi</code> y <code>-eth</code> (14 días).</td></tr>
+  <tr><td><code>ci.yml</code><br>«ESP32 Pocket-Dial Firmware CI»</td><td>Push a <code>main</code>, pull requests, a mano</td><td>El CI completo heredado de pocket-dial: todas las placas, análisis estático, compuerta de profundidad de pila por tarea, imágenes de depuración de memoria. Su trabajo «Hardware-in-the-loop» necesita un equipo propio de pocket-dial y se queda esperando: cancélalo.</td></tr>
+  <tr><td><code>release.yml</code></td><td>Push de una etiqueta <code>v*</code></td><td>Compila ESP32-S3 WiFi, Ethernet y pantalla más el binario de PC, calcula <code>SHA256SUMS</code> y publica un <i>Release</i> en GitHub con todos los archivos y una nota de cuál subir. Las etiquetas con <code>-rc</code>, <code>-beta</code> o <code>-alpha</code> salen como pre-release.</td></tr>
+  <tr><td><code>codeql.yml</code>, <code>commit-hygiene.yml</code>, <code>interop.yml</code>, <code>site-gate.yml</code>, <code>ci-glolab.yml</code></td><td>Ver cada archivo</td><td>Análisis de seguridad, reglas de commits, interoperabilidad, y trabajos del equipo de pocket-dial.</td></tr>
+</table>
+<h3>Publicar una versión</h3>
+<ol class="steps">
+  <li>Asegúrate de que <b>Central Phone CI</b> está en verde para el commit que vas a publicar.</li>
+  <li>Añade al <code>CHANGELOG.md</code> lo que cambió.</li>
+  <li>Etiqueta y sube: <code>git tag -a v1.9.0-cp.2 -m "Central Phone v1.9.0-cp.2"</code> y <code>git push origin v1.9.0-cp.2</code>.</li>
+  <li>Espera a <code>release.yml</code> (unos 25 minutos). La versión aparece en <b>Releases</b>, y la placa la muestra como su versión.</li>
+</ol>
+<div class="warn"><b><code>[skip ci]</code> también detiene los releases.</b> GitHub no corre ningún workflow por un push cuyo commit lleva <code>[skip ci]</code> en el mensaje, y eso incluye el push de una etiqueta que apunta a ese commit. Etiqueta siempre un commit sin esa marca.</div>
+<h3>La versión dentro de la imagen</h3>
+<p><code>cmake/FirmwareVersion.cmake</code> toma <code>git describe</code> (por ejemplo <code>v1.9.0-cp.1</code>, o el hash corto si el commit no tiene etiqueta) y lo graba en la descripción de la aplicación de ESP-IDF. <code>tools/ci/check_app_version.py</code> verifica en el CI que el <code>.bin</code> trae esa versión. El panel la muestra al pasar el ratón sobre el título y <code>/api/status</code> la devuelve en <code>version</code>.</p>
+
+<h2 id="d-receta" data-part="Trabajo diario">17. Receta: agregar una función de punta a punta</h2>
+<p>Como ejemplo real, así se hicieron las <b>contraseñas SIP por extensión</b> de Central Phone (commit <code>2f0af39</code>). El mismo orden sirve para cualquier función.</p>
+<ol class="steps">
+  <li><b>Entender lo que ya existe.</b> El almacén de contraseñas (<code>src/Helpers/SipSecretStore.cpp</code>) y la exigencia en el registro (<code>Registrar::secure()</code>, <code>admitSecure()</code>) ya estaban hechos y probados; faltaba una forma de fijar la contraseña. Busca siempre antes de escribir: <code>grep -rn "setSecret\|generateSecret" src tests</code>.</li>
+  <li><b>La API.</b> Declarar <code>sendApiRegistrarSecret</code> en <code>src/Helpers/HttpServer.hpp</code>; añadir la ruta <code>POST /api/registrar/secret</code> en el enrutador de <code>HttpServer.cpp</code> detrás de <code>requireAdmin(..., true)</code> (sesión + CSRF); escribir la función: validar la extensión y la contraseña, nunca devolver la contraseña guardada, y responder JSON pequeño. Añadir <code>hasSecret</code> a cada fila de <code>GET /api/registrar</code>.</li>
+  <li><b>Las pruebas de C++.</b> <code>tests/AdminHttpGate_test.cpp</code>: prueba <code>RegistrarSecret...</code> que fija, genera y borra una contraseña, comprueba el HA1 guardado, los rechazos (400, 409) y que sin sesión responde 401. Sumar las pruebas nuevas en <code>tests/min_tests.d/</code>.</li>
+  <li><b>El panel.</b> <code>web/sections/30-devices.html</code> (columna y texto de ayuda), <code>web/app/30-devices.js</code> (botón, editor, llamadas a <code>post()</code>), <code>web/app/01-lang-es.js</code> (cada texto nuevo en español). Previsualizar con <code>tools/preview.py</code> o contra el servidor de PC.</li>
+  <li><b>Regenerar la página.</b> <code>python3 tools/gen_index_html.py</code> y correr <code>tests.tools.test_gen_index_html</code>.</li>
+  <li><b>Correr todo.</b> Las pruebas de C++ relacionadas con <code>--gtest_filter</code> y las de Python. Las que fallen por describir el comportamiento viejo (aquí: «Seguro está desactivado hasta que se pueda fijar una contraseña») se actualizan, no se borran.</li>
+  <li><b>Documentar.</b> <code>docs/API.md</code> (ruta nueva y campos), el documento del tema (<code>docs/LEARN_MODE.md</code>), los manuales (<code>docs/manual/*.html</code> y <code>python3 docs/manual/build.py</code>) y el <code>CHANGELOG.md</code>.</li>
+  <li><b>Commit, push y CI.</b> Marca el código propio con <code>// central-phone:</code>. Tras el push, espera a <b>Central Phone CI</b>; descarga <code>firmware-esp32s3-wifi</code> y súbelo a la placa para la prueba final con teléfonos reales.</li>
+</ol>
+<h3>Buenas prácticas del proyecto</h3>
+<ul>
+  <li><b>Sin memoria dinámica en los caminos calientes.</b> El firmware evita <code>new</code>/<code>std::string</code> nuevos en lo que se ejecuta por cada paquete o cada petición frecuente: usa pools, búferes fijos y <code>std::string_view</code>. Las pruebas de asignaciones lo vigilan.</li>
+  <li><b>Escrituras a la flash en su tarea.</b> Nada escribe la NVS desde el camino de la llamada: se encola para la tarea de escritura (capítulo 14).</li>
+  <li><b>Compatibilidad hacia atrás.</b> Lo que se guarda en la flash debe poder leerlo un firmware anterior y viceversa (por ejemplo, el campo nuevo del historial va al final y los lectores viejos lo ignoran).</li>
+  <li><b>Comentarios que explican el porqué.</b> El código de pocket-dial cita el número de <i>issue</i> (<code>#457</code>) que motivó cada decisión; los cambios de Central Phone llevan <code>central-phone:</code> y una frase de motivo.</li>
+  <li><b>Textos del panel en inglés en el código</b>; el español vive solo en <code>01-lang-es.js</code>.</li>
+</ul>

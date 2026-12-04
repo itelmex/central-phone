@@ -1,0 +1,1868 @@
+<h2 id="d-http" data-part="Panel y API">12. El servidor HTTP</h2>
+<p>El panel web y toda la API REST (<code>/api/...</code>) los atiende una sola clase, <code>HttpServer</code>
+(<code>src/Helpers/HttpServer.cpp</code> y <code>src/Helpers/HttpServer.hpp</code>). No usa el servidor HTTP de
+ESP-IDF (<code>esp_http_server</code>): es un servidor propio sobre sockets BSD, el mismo código en la placa y en la
+compilación de PC, lo que permite probar cada ruta con GoogleTest abriendo un socket real a <code>127.0.0.1</code>.</p>
+<p>En la placa de este manual se crea en <code>main/esp_main.cpp</code> (línea 325):
+<code>HttpServer http(s_sip_ip, HTTP_DASHBOARD_PORT, nullptr);</code> con <code>HTTP_DASHBOARD_PORT</code> igual a 80, y
+se arranca con <code>http.start()</code>. El tercer argumento es el <code>RequestsHandler</code> (el motor SIP); al
+principio es <code>nullptr</code> porque el motor todavía no existe, y la tarea lo engancha después con
+<code>http.attachHandler(...)</code> (lo verás en el capítulo 14). Por eso muchas rutas comprueban
+<code>_handler.load(...)</code> antes de usarlo.</p>
+<p>La arquitectura es: un hilo que solo acepta conexiones (<code>acceptLoop</code>), y por cada conexión aceptada un hilo
+corto (<code>std::thread</code> desprendido, nombre de tarea <code>http_conn</code>) que lee una petición, la responde y
+cierra el socket. No hay <em>keep-alive</em>: una petición por conexión.</p>
+
+<h3>12.1 El bucle de aceptación</h3>
+<p><code>start()</code> (línea 423) lanza <code>_acceptThread = std::thread(&amp;HttpServer::acceptLoop, this)</code>.
+Antes del bucle, <code>acceptLoop()</code> llama a <code>esp_pthread_set_cfg()</code> con
+<code>stack_size = kHttpConnStackBytes</code> (4096 bytes, <code>HttpServer.hpp</code> línea 72) y
+<code>thread_name = "http_conn"</code>. Esa configuración solo aplica a los hilos que crea el hilo que la llama, así
+que afecta exactamente a los hilos por conexión y a ningún otro <code>std::thread</code> del firmware. El bucle en sí
+espera con <code>select()</code> para poder revisar la bandera <code>_running</code> cada 250 ms y así detenerse
+limpiamente.</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 545–600</p>
+<table class="ann">
+<tr><td class="c"><pre>  while (_running)
+  {</pre></td><td>Bucle principal: corre mientras <code>_running</code> sea verdadero (lo apaga <code>stop()</code>).</td></tr>
+<tr><td class="c"><pre>    if (_listenSock &lt; 0)
+    {
+      // Only reachable if the listen socket was closed out from under us
+      // (it never is, today) — retry rather than spin.
+      if (!openListenSocket())
+      {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        continue;
+      }
+    }</pre></td><td>Si el socket de escucha no existe, intenta reabrirlo con <code>openListenSocket()</code> cada 250 ms en vez de girar en vacío. El comentario aclara que hoy nunca ocurre.</td></tr>
+<tr><td class="c"><pre>    fd_set readfds;
+    FD_ZERO(&amp;readfds);
+    FD_SET(static_cast&lt;unsigned int&gt;(_listenSock), &amp;readfds);</pre></td><td>Prepara el conjunto de descriptores para <code>select()</code> con un único socket: el de escucha.</td></tr>
+<tr><td class="c"><pre>    timeval tv{};
+    tv.tv_sec = 0;</pre></td><td>Tiempo máximo de espera: 0 segundos más los microsegundos de abajo.</td></tr>
+<tr><td class="c"><pre>#if POCKETDIAL_HTTP_DRAM_ACCOUNT
+    // Bench only: sample the lwIP send queues and the heap on this thread, 50 times a
+    // second, while the connections run. They are NOT read on the http_conn threads: a
+    // route can be down to ~470 B of their 4096 B stack (#405) and the lwIP call needs more.
+    tv.tv_usec = 20000;
+#else
+    tv.tv_usec = 250000; // 250ms timeout
+#endif</pre></td><td>En la imagen de banco <code>POCKETDIAL_HTTP_DRAM_ACCOUNT</code> espera 20 ms para muestrear memoria 50 veces por segundo; en firmware normal espera 250 ms.</td></tr>
+<tr><td class="c"><pre>    int activity = select(_listenSock + 1, &amp;readfds, nullptr, nullptr, &amp;tv);
+#if POCKETDIAL_HTTP_DRAM_ACCOUNT
+    pdDramSampleProbes(static_cast&lt;uint16_t&gt;(_port));
+#endif</pre></td><td><code>select()</code> bloquea hasta que llegue una conexión o venza el tiempo. La llamada de muestreo solo existe en la imagen de banco.</td></tr>
+<tr><td class="c"><pre>    if (activity &lt; 0)
+    {
+      if (!_running) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      continue;
+    }</pre></td><td>Error de <code>select()</code>: si el servidor se está deteniendo sale; si no, duerme 100 ms y reintenta.</td></tr>
+<tr><td class="c"><pre>    if (activity == 0)
+    {
+      continue; // Timeout, loop and check _running
+    }</pre></td><td>Tiempo vencido sin conexiones: vuelve arriba, lo que permite notar <code>_running == false</code>.</td></tr>
+<tr><td class="c"><pre>    sockaddr_in clientAddr{};
+#if defined _WIN32 || defined _WIN64
+    int addrLen = sizeof(clientAddr);
+#else
+    socklen_t addrLen = sizeof(clientAddr);
+#endif</pre></td><td>Estructura para la dirección del cliente. El <code>#if</code> existe porque en Windows <code>accept()</code> usa <code>int</code> y en POSIX <code>socklen_t</code> (la compilación de PC también corre en Windows).</td></tr>
+<tr><td class="c"><pre>    int clientSock = static_cast&lt;int&gt;(accept(_listenSock,
+      reinterpret_cast&lt;struct sockaddr*&gt;(&amp;clientAddr), &amp;addrLen));</pre></td><td><code>accept()</code> entrega el socket del cliente y su dirección IPv4; la dirección se usa después para el tope por origen.</td></tr>
+<tr><td class="c"><pre>    if (clientSock &lt; 0)
+    {
+      if (!_running) break;
+      continue;</pre></td><td>Un <code>accept()</code> fallido no es fatal: se ignora y se sigue esperando (o se sale si el servidor se detiene).</td></tr>
+</table>
+
+<h3>12.2 Topes de conexiones y el hilo por conexión</h3>
+<p>Cada conexión viva cuesta una pila de 4096 bytes, un bloque de control de tarea (TCB) y los búferes de envío de
+TCP, todo en DRAM interna, que es la misma memoria que usan los controladores de red. Por eso el servidor limita
+cuántas conexiones existen a la vez: <code>kMaxConcurrentConnections = 3</code> (<code>HttpServer.hpp</code> línea
+101) y, para que un solo equipo no acapare todas, <code>kMaxConnectionsPerSource = kMaxConcurrentConnections - 1</code>
+(línea 112), es decir 2. La contabilidad vive en dos tablas protegidas por <code>_sourcesMutex</code>:
+<code>_sources</code> (cuántas conexiones tiene cada IP; <code>claimSource()</code>/<code>releaseSource()</code>) y
+<code>_conns</code> (los <em>slots</em>: qué socket ocupa cada una de las 3 posiciones; <code>claimConnSlot()</code>
+devuelve el índice libre o -1). El índice del slot es importante: con él el hilo toma su búfer de lectura fijo
+<code>_readBuf[connIdx]</code>.</p>
+<p>El panel sabe de este límite: <code>web/app/00-core.js</code> pasa todas sus peticiones por una cola de 2 en
+paralelo (comentario de las líneas 8–11), para no provocar los 503 que verás abajo.</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 622–719</p>
+<table class="ann">
+<tr><td class="c"><pre>    // #871: a slot held only by a handler that has closed its socket (its
+    // client already read the whole response) frees as soon as that thread
+    // returns. Wait for it, bounded, rather than refuse that client's next
+    // request; a slot held by a live request is never waited on.
+    for (int waited = 0; waited &lt; _closingWaitMs.load(std::memory_order_relaxed) &amp;&amp;
+      _activeConnections.load(std::memory_order_acquire) &gt;= kMaxConcurrentConnections &amp;&amp;
+      _closingConnections.load(std::memory_order_acquire) &gt; 0; ++waited)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }</pre></td><td>Si ya hay 3 conexiones pero alguna está en estado «cerrando» (su cliente ya leyó la respuesta y el hilo está por terminar), espera de milisegundo en milisegundo, hasta <code>_closingWaitMs</code>, a que se libere, en vez de rechazar al cliente.</td></tr>
+<tr><td class="c"><pre>    if (_activeConnections.load(std::memory_order_acquire) &gt;= kMaxConcurrentConnections)
+    {</pre></td><td>Tope global: con 3 conexiones vivas no se crea otra.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 7 líneas: comentario: la negativa se escribe desde el hilo de aceptación, así que no puede bloquear; un cliente que no lee no debe poder colgar el bucle)</td></tr>
+<tr><td class="c"><pre>      refuseBusy(clientSock, "{\"error\":\"busy\",\"message\":\"too many concurrent connections\"}",
+        "global cap");
+      continue;
+    }</pre></td><td><code>refuseBusy()</code> contesta 503 con un JSON <code>busy</code> sin bloquear y cierra. <code>continue</code> vuelve a esperar conexiones.</td></tr>
+<tr><td class="c"><pre>    // Issue #529: one source may not hold every slot. Refused the same
+    // non-blocking way as the global cap above, and counted.
+    const uint32_t sourceAddr = clientAddr.sin_addr.s_addr;
+    if (!claimSource(sourceAddr))
+    {
+      _perSourceRefusals.fetch_add(1, std::memory_order_relaxed);
+      refuseBusy(clientSock, "{\"error\":\"busy\",\"message\":\"too many connections from this address\"}",
+        "per-source cap");
+      continue;
+    }</pre></td><td>Tope por origen (issue #529): la IP del cliente (<code>sin_addr.s_addr</code>) no puede tener más de 2 slots. Si ya los tiene, se cuenta en <code>_perSourceRefusals</code> (visible en <code>/api/status</code>) y se rechaza igual, sin bloquear.</td></tr>
+<tr><td class="c"><pre>    const int connIdx = claimConnSlot(clientSock, sourceAddr);
+    if (connIdx &lt; 0)
+    {
+      releaseSource(sourceAddr);
+      refuseBusy(clientSock, "{\"error\":\"busy\",\"message\":\"too many concurrent connections\"}",
+        "no connection slot");
+      continue;
+    }</pre></td><td>Reserva un slot de conexión. Si no hay (no debería pasar tras el tope global) devuelve la cuota de la IP y rechaza.</td></tr>
+<tr><td class="c"><pre>    // Claimed BEFORE the thread exists so a burst arriving faster than the
+    // threads can start cannot overshoot the cap; the thread body releases it
+    // on every exit path, and the catch below releases it if no thread was
+    // ever created.
+    _activeConnections.fetch_add(1, std::memory_order_acq_rel);</pre></td><td>Incrementa el contador de conexiones activas ANTES de crear el hilo, para que una ráfaga más rápida que el arranque de los hilos no rebase el tope.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 4 líneas: contabilidad de DRAM, solo en la imagen de banco)</td></tr>
+<tr><td class="c"><pre>    try
+    {
+      std::thread([this, clientSock, connIdx]() {
+        // #405: which route this thread served, for the stack minimum.
+        char route[kRouteLabelBytes] = "unparsed";
+        handleClient(clientSock, _readBuf[connIdx], route);
+        recordConnStackHwm(route);</pre></td><td>Crea el hilo de la conexión. Dentro: una etiqueta de ruta en la pila (para el informe de pila mínima, #405), <code>handleClient()</code> con el búfer de lectura del slot, y el registro del mínimo de pila que dejó esa ruta (<code>stackHwm_http_conn</code> en <code>/api/status</code>).</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 6 líneas: ganchos de prueba (solo PC) y muestreo de memoria de banco)</td></tr>
+<tr><td class="c"><pre>        finishConnSlot(connIdx);</pre></td><td>Libera el slot y, si el hilo no llegó a <code>closeSocket()</code>, también la cuota de la IP.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 6 líneas: contabilidad de DRAM de banco)</td></tr>
+<tr><td class="c"><pre>        _activeConnections.fetch_sub(1, std::memory_order_acq_rel);
+      }).detach();</pre></td><td>Decrementa el contador global y desprende el hilo (<code>detach()</code>): nadie lo espera con <code>join()</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 4 líneas: muestreo de banco)</td></tr>
+<tr><td class="c"><pre>    }
+    catch (const std::exception&amp; e)
+    {
+      // No thread was created, so nothing will ever decrement for this one.
+      finishConnSlot(connIdx);</pre></td><td>El constructor de <code>std::thread</code> lanza <code>std::system_error</code> si FreeRTOS no puede crear la tarea (falta de memoria). Sin este <code>catch</code> la excepción llegaría a <code>std::terminate()</code> y reiniciaría la placa. Aquí se devuelve el slot.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 3 líneas: contabilidad de banco)</td></tr>
+<tr><td class="c"><pre>      _activeConnections.fetch_sub(1, std::memory_order_acq_rel);
+      std::cerr &lt;&lt; "[HttpServer] connection thread spawn failed: " &lt;&lt; e.what()
+        &lt;&lt; " — dropping connection\n";
+#if defined _WIN32 || defined _WIN64
+      closesocket(clientSock);
+#else
+      close(clientSock);
+#endif
+      // Brief backoff so we don't spin-fail under sustained memory pressure.
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }</pre></td><td>Deshace el contador, registra el fallo, cierra solo esta conexión y espera 20 ms para no girar en falso si la memoria sigue escasa.</td></tr>
+</table>
+
+<pre>
+ acceptLoop (hilo de 8 KB)                         http_conn (hilo de 4 KB, uno por conexión)
+ ─────────────────────────                         ──────────────────────────────────────────
+ select() 250 ms ──► accept()
+     │ ¿3 activas? ───────────► 503 busy
+     │ ¿2 de esta IP? ────────► 503 busy
+     │ claimConnSlot() = i
+     └─ std::thread ─────────────────────────────►  handleClient(sock, _readBuf[i])
+                                                    finishConnSlot(i); _activeConnections--
+</pre>
+
+<h3>12.3 Lectura de la petición</h3>
+<p><code>handleClient(int clientSock, char* readBuf, char* routeOut)</code> (línea 847) hace, en orden: calcula un plazo
+total de lectura (<code>_readDeadlineMs</code>, que por defecto es <code>kReadDeadlineMs = 10000</code> ms), obtiene la
+IP del cliente con <code>getpeername()</code> (se usa para el bloqueo por intentos de inicio de sesión), pone un
+<code>SO_RCVTIMEO</code> de 5 s al socket, elige el búfer (el del slot, en PSRAM si la placa la tiene; si no, uno del
+<em>heap</em>; si tampoco hay, responde 503) y hace el primer <code>recv()</code> de hasta 4095 bytes.</p>
+<p>Lo recibido se ve a través de un <code>std::string_view raw</code> sobre el búfer, sin copiar. Si la primera línea es
+<code>POST /api/ota/upload</code> o <code>POST /api/moh/upload</code>, la petición se desvía en ese momento a un manejador
+de <em>streaming</em> (capítulo 14). Para todo lo demás sigue este trozo, que asegura que el cuerpo completo esté
+en memoria antes de interpretar la petición:</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 1048–1142</p>
+<table class="ann">
+<tr><td class="c"><pre>  size_t clPos = raw.find("Content-Length:");
+  if (clPos == std::string::npos)
+    clPos = raw.find("content-length:");
+  if (clPos != std::string::npos)
+  {</pre></td><td>Busca la cabecera <code>Content-Length</code> (en la grafía usual o toda en minúsculas).</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 17 líneas: localizan el valor y lo convierten a número dígito a dígito, con un techo de 200000000 para no desbordar)</td></tr>
+<tr><td class="c"><pre>      // Cap total body we are willing to read (16 KB is generous for wifi passwords)
+      constexpr size_t MAX_BODY_BYTES = 16384;
+      if (contentLength &gt; MAX_BODY_BYTES)
+      {
+        sendResponse(clientSock, 413, "Payload Too Large", "application/json",
+                     "{\"error\":\"request body exceeds 16 KB limit\"}");
+        closeSocket(clientSock);
+        return;
+      }</pre></td><td>Tope de cuerpo: 16 KB. Un cuerpo mayor recibe <code>413 Payload Too Large</code> sin leerlo. Las subidas grandes (firmware, música en espera) ya se desviaron antes, así que aquí solo llegan formularios pequeños.</td></tr>
+<tr><td class="c"><pre>      size_t headerEnd = raw.find("\r\n\r\n");
+      if (headerEnd != std::string::npos)
+      {
+        size_t bodyStart  = headerEnd + 4;
+        size_t bodyHave   = raw.size() &gt; bodyStart ? raw.size() - bodyStart : 0;
+        while (bodyHave &lt; contentLength)
+        {</pre></td><td>Calcula cuántos bytes del cuerpo llegaron ya junto con las cabeceras (lo que sigue a <code>\r\n\r\n</code>) y sigue leyendo mientras falte.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 4 líneas: comentario del issue #529: un cuerpo enviado byte a byte podía retener el slot indefinidamente)</td></tr>
+<tr><td class="c"><pre>          const long left = msLeft();
+          if (left &lt;= 0)
+          {
+            _readDeadlineDrops.fetch_add(1, std::memory_order_relaxed);
+            closeSocket(clientSock);
+            return;
+          }</pre></td><td>Si se agotó el plazo total, se descarta la conexión y se cuenta en <code>_readDeadlineDrops</code>. Así un atacante sin credenciales no puede retener un slot.</td></tr>
+<tr><td class="c"><pre>          if (!setRecvTimeoutMs(clientSock, (std::min)(5000L, left)))
+          {
+            _readDeadlineDrops.fetch_add(1, std::memory_order_relaxed);
+            closeSocket(clientSock);
+            return;
+          }</pre></td><td>Cada <code>recv()</code> espera como máximo 5 s o lo que quede del plazo, lo que sea menor.</td></tr>
+<tr><td class="c"><pre>          // The first segment is still only in `buf`: move it out before
+          // the buffer is reused.
+          if (rawOwned.empty()) rawOwned.assign(raw.data(), raw.size());
+          std::memset(buf, 0, kReadBufBytes);</pre></td><td>El búfer del slot se va a reutilizar, así que lo leído hasta ahora se copia a <code>rawOwned</code> (un <code>std::string</code>) antes de limpiarlo.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 5 líneas: el <code>recv()</code> del siguiente segmento, con la variante de Windows)</td></tr>
+<tr><td class="c"><pre>          if (n &lt;= 0 &amp;&amp; msLeft() &lt;= 0)
+          {
+            _readDeadlineDrops.fetch_add(1, std::memory_order_relaxed);
+            closeSocket(clientSock);
+            return;
+          }
+          if (n &lt;= 0) break;</pre></td><td>Sin datos y sin plazo: descarta. Sin datos pero con plazo (el cliente cerró): deja de leer.</td></tr>
+<tr><td class="c"><pre>          rawOwned.append(buf, static_cast&lt;size_t&gt;(n));</pre></td><td>Agrega el segmento a la copia.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 3 líneas: contabilidad de banco)</td></tr>
+<tr><td class="c"><pre>          bodyHave += static_cast&lt;size_t&gt;(n);
+        }
+        if (!rawOwned.empty()) raw = rawOwned;   // what the parse below reads
+      }
+    }
+  }</pre></td><td>Cuando el cuerpo está completo, <code>raw</code> pasa a apuntar a la copia.</td></tr>
+<tr><td class="c"><pre>  HttpRequest req = parseRequest(raw);</pre></td><td><code>parseRequest()</code> separa método, ruta (sin la <em>query string</em>), cabeceras y cuerpo.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 5 líneas: comentario del issue #528)</td></tr>
+<tr><td class="c"><pre>  req.clientIp = peerIp;</pre></td><td>Guarda la IP del cliente en la petición: el bloqueo por fuerza bruta de <code>/api/admin/login</code> cuenta intentos por IP.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 3 líneas: contabilidad de banco)</td></tr>
+<tr><td class="c"><pre>  if (routeOut) routeLabel(req.method, req.path, routeOut, kRouteLabelBytes);   // #405</pre></td><td>Anota la ruta en la etiqueta del hilo (para el informe de pila).</td></tr>
+</table>
+
+<p><code>parseRequest()</code> (línea 1838) no guarda todas las cabeceras: recorre las líneas y solo se queda, como
+<code>std::string_view</code> sobre <code>raw</code>, con <code>Origin</code>, <code>Host</code>, <code>Cookie</code>,
+<code>X-CSRF</code> y <code>User-Agent</code> (comparación sin distinguir mayúsculas). Lo único que se copia es el
+cuerpo, a <code>req.body</code>. Los parámetros de formulario se leen después con <code>getFormParam(body, "nombre")</code>:
+el panel envía <code>application/x-www-form-urlencoded</code>, no JSON.</p>
+
+<h3>12.4 El enrutado</h3>
+<p>No hay tabla de rutas ni expresiones regulares: el enrutado es una única cadena de <code>if / else if</code> dentro de
+<code>handleClient()</code>, que compara <code>req.method</code> y <code>req.path</code> exactamente. La primera rama que
+coincide gana; si ninguna coincide, el <code>else</code> final responde 404. Todas las ramas caen al mismo
+<code>closeSocket()</code> del final. Justo antes, en la placa, hay un desvío de portal cautivo (líneas 1150–1165): un
+<code>GET</code> cuyo <code>Host</code> no es la propia placa se redirige a <code>http://192.168.4.1/</code>.</p>
+<p>Este es el principio y el final de la cadena, con las rutas de la troncal y del registrador:</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 1167–1836</p>
+<table class="ann">
+<tr><td class="c"><pre>  // Route
+  if (req.method == "GET" &amp;&amp; (req.path == "/" || req.path == "/index.html"))
+  {
+    sendHtml(clientSock, req, raw);
+  }</pre></td><td>Primera rama: <code>GET /</code> o <code>/index.html</code> sirve el panel (sección 12.7). No pasa por <code>requireAdmin</code>: la página no contiene datos.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 106 líneas: otras rutas: provisión de teléfonos, <code>/api/status</code>, <code>/api/calls</code>, <code>/api/email</code>, <code>/setup/trunk</code>, etc.)</td></tr>
+<tr><td class="c"><pre>  else if (req.method == "GET" &amp;&amp; req.path == "/api/trunk")
+  {
+    // Gated: discloses the carrier, the proxy and the auth ID -- exactly the
+    // infrastructure detail /api/email and /api/syslog are gated for. The
+    // password is never in this body at all (hasPassword only).
+    if (requireAdmin(clientSock, req, false))
+    {
+      sendApiTrunkConfig(clientSock);
+    }
+  }</pre></td><td><code>GET /api/trunk</code>: lectura protegida. El tercer argumento de <code>requireAdmin</code> es <code>false</code>: un GET no cambia nada, así que no exige token CSRF. Si la puerta pasa, <code>sendApiTrunkConfig()</code> responde; si no, la puerta ya respondió 401/403.</td></tr>
+<tr><td class="c"><pre>  else if (req.method == "POST" &amp;&amp; req.path == "/api/trunk")
+  {
+    if (requireAdmin(clientSock, req, true))
+    {
+      sendApiTrunkConfigSet(clientSock, req.body);
+    }
+  }</pre></td><td><code>POST /api/trunk</code>: escritura, así que <code>requireAdmin(..., true)</code> exige también el token CSRF. El cuerpo del formulario va a <code>sendApiTrunkConfigSet()</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 386 líneas: el resto de rutas: música en espera, plan de marcación, DID, sistema, Wi-Fi, seguridad del AP…)</td></tr>
+<tr><td class="c"><pre>  else if (req.method == "GET" &amp;&amp; req.path == "/api/registrar")
+  {
+    if (requireAdmin(clientSock, req, false))
+    {
+      sendApiRegistrar(clientSock);
+    }
+  }
+  else if (req.method == "POST" &amp;&amp; req.path == "/api/registrar")
+  {
+    if (requireAdmin(clientSock, req, true))
+    {
+      sendApiRegistrarSet(clientSock, req.body);
+    }
+  }</pre></td><td><code>GET</code> y <code>POST /api/registrar</code>: leer y cambiar el modo del registrador (Learn/Secure) y la lista de teléfonos adoptados.</td></tr>
+<tr><td class="c"><pre>  else if (req.method == "POST" &amp;&amp; req.path == "/api/registrar/device")
+  {
+    if (requireAdmin(clientSock, req, true))
+    {
+      sendApiRegistrarDevice(clientSock, req.body);
+    }
+  }</pre></td><td><code>POST /api/registrar/device</code>: acciones sobre un teléfono (<code>secure</code> o <code>forget</code>).</td></tr>
+<tr><td class="c"><pre>  else if (req.method == "POST" &amp;&amp; req.path == "/api/registrar/secret")
+  {
+    // central-phone: the operator-facing way to give an extension a SIP secret,
+    // which LEARN_MODE.md Step 4 said no build had. Securing the device stays a
+    // separate step (/api/registrar/device action=secure), so the secret can be
+    // typed into the phone before the registrar starts demanding it.
+    if (requireAdmin(clientSock, req, true))
+    {
+      sendApiRegistrarSecret(clientSock, req.body);
+    }
+  }</pre></td><td><code>POST /api/registrar/secret</code>, añadida por Central Phone: asignar, generar o quitar la contraseña SIP de una extensión. El comentario explica que asegurar el teléfono sigue siendo un paso aparte, para que la contraseña pueda escribirse en el teléfono antes de que el registrador la exija.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 114 líneas: rutas de PnP, zero-touch, administración, OTA, reinicio y fallos de banco)</td></tr>
+<tr><td class="c"><pre>  // NOTE: POST /api/ota/upload is handled earlier in handleClient() via the
+  // streaming interception (it must bypass the 16 KB buffered body path), so
+  // it deliberately does NOT appear in this route table.
+  else
+  {
+    send404(clientSock);
+  }</pre></td><td>La subida OTA no está en esta tabla (se desvió antes). Lo que no coincidió con nada recibe 404.</td></tr>
+<tr><td class="c"><pre>  closeSocket(clientSock);
+}</pre></td><td>Un único cierre de socket para todas las ramas. Por eso las puertas se escriben <code>if (requireAdmin(...)) { ... }</code> y no <code>if (!requireAdmin(...)) return;</code>: un <code>return</code> se saltaría este cierre y filtraría un socket (lo explica el comentario de las líneas 1221–1226).</td></tr>
+</table>
+
+<h3>12.5 Las puertas de seguridad: <code>requireSameOrigin</code> y <code>requireAdmin</code></h3>
+<p>Cada ruta protegida llama a <code>requireAdmin(sock, req, needCsrf, minRole)</code>. La función devuelve
+<code>true</code> si la petición puede seguir; si no, ella misma escribe la respuesta de error (401 o 403) y devuelve
+<code>false</code>. Las pocas rutas que solo necesitan la comprobación de origen (sin sesión) llaman directamente a
+<code>requireSameOrigin()</code>, por ejemplo el inicio y cierre de sesión (líneas 1779 y 1786).</p>
+<p><code>isSameOrigin()</code> (línea 4944) compara el host de la cabecera <code>Origin</code> con el de
+<code>Host</code>, exige que <code>Host</code> sea la IP de la placa, <code>192.168.4.1</code>,
+<code>pocketdial.local</code>, <code>localhost</code> o <code>127.0.0.1</code>, y si ambas traen puerto, que coincidan.
+Una petición sin <code>Origin</code> (curl, otro programa) se admite: esa comprobación solo frena navegadores, por eso
+existe además el token CSRF.</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 5031–5120</p>
+<table class="ann">
+<tr><td class="c"><pre>bool HttpServer::requireSameOrigin(int sock, const HttpRequest&amp; req)
+{
+  if (!isSameOrigin(req))
+  {
+    sendResponse(sock, 403, "Forbidden", "application/json",
+                 "{\"error\":\"cross-origin request rejected\"}");
+    return false;
+  }
+  return true;
+}</pre></td><td><code>requireSameOrigin()</code>: si el origen no es la propia placa responde <code>403 cross-origin request rejected</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 17 líneas: <code>hasValidAdminSession()</code>, usada por <code>/api/status</code> para decidir cuánto mostrar sin rechazar)</td></tr>
+<tr><td class="c"><pre>bool HttpServer::requireAdmin(int sock, const HttpRequest&amp; req, bool needCsrf,
+  AdminAuth::Role minRole)
+{
+  // 1. Same-origin. A request with NO Origin header is admitted by design (see
+  //    isSameOrigin): curl, native clients and tests/http/test_api.sh do not
+  //    send one. That is precisely why step 3 exists — the Origin check is a
+  //    browser-only control and cannot stand alone.
+  if (!requireSameOrigin(sock, req))
+  {
+    return false;
+  }</pre></td><td>Paso 1 de <code>requireAdmin</code>: mismo origen. El comentario recuerda que una petición sin <code>Origin</code> pasa, por eso no basta.</td></tr>
+<tr><td class="c"><pre>  // 2. Session. There is no more "unprovisioned, admit everyone" bypass: the
+  //    device ships with a default login credential
+  //    (AdminAuth::kDefaultUsername/kDefaultPassword) precisely so this gate
+  //    can be unconditional from the very first boot — the old
+  //    "open AP until a PIN is set" window (docs/THREAT_MODEL.md §5.1) is
+  //    gone.
+  const std::string_view token = sessionToken(req);   // a view into req: nothing is copied (#1048)</pre></td><td>Paso 2: la sesión. Ya no existe el modo «sin aprovisionar, todos pasan»: la placa trae una credencial por defecto (<code>admin</code>/<code>admin</code>) para que esta puerta sea incondicional desde el primer arranque. <code>sessionToken()</code> lee la cookie <code>pd_session</code> (con <code>cookieValue()</code>, sin copiar).</td></tr>
+<tr><td class="c"><pre>  if (!AdminAuth::validateSession(token))
+  {
+    sendResponse(sock, 401, "Unauthorized", "application/json",
+                 "{\"error\":\"authentication required\"}");
+    return false;
+  }</pre></td><td>Token ausente, desconocido o caducado: <code>401 authentication required</code>. El panel, al ver un 401, abre el formulario de inicio de sesión.</td></tr>
+<tr><td class="c"><pre>  // 3. CSRF, for mutating requests only, and only once there is a session to
+  //    bind the token to. This is what closes the hole the Origin check leaves
+  //    open (docs/THREAT_MODEL.md T-2): a page that can drive fetch() at us
+  //    still cannot read a value that was rendered into our own document.
+  if (needCsrf &amp;&amp; !AdminAuth::validateCsrf(token, req.csrf))
+  {
+    sendResponse(sock, 403, "Forbidden", "application/json",
+                 "{\"error\":\"missing or invalid CSRF token\"}");
+    return false;
+  }</pre></td><td>Paso 3: el token CSRF, solo si la ruta lo pidió (<code>needCsrf</code>, es decir, las que cambian algo). El valor llega en la cabecera <code>X-CSRF</code> y debe ser el de esa misma sesión. Una página ajena puede hacer que el navegador envíe la cookie, pero no puede leer ese token.</td></tr>
+<tr><td class="c"><pre>  // 4. Forced initial setup. Until the operator replaces the default login
+  //    credential, every admin-gated action except the one that changes it
+  //    is refused server-side — "force setup on first use" enforced here,
+  //    not left to the frontend to merely suggest.
+  if (AdminAuth::needsInitialSetup() &amp;&amp; req.path != "/api/admin/set-credential")
+  {
+    sendResponse(sock, 403, "Forbidden", "application/json",
+                 "{\"error\":\"setup_required\",\"message\":\"Change the default admin credential before continuing.\"}");
+    return false;
+  }</pre></td><td>Paso 4: configuración inicial forzada. Mientras no se haya guardado una credencial propia, todo se rechaza con <code>403 setup_required</code> excepto <code>/api/admin/set-credential</code>, la ruta que la cambia. Lo aplica el servidor, no solo el panel.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 6 líneas: comentario: el respaldo «sin dueño» de <code>sessionSatisfiesRole()</code> para placas que aún no tienen cuenta de propietario)</td></tr>
+<tr><td class="c"><pre>  if (minRole == AdminAuth::Role::Owner &amp;&amp; !AdminAuth::sessionSatisfiesRole(token, minRole))
+  {
+    sendResponse(sock, 403, "Forbidden", "application/json",
+                 "{\"error\":\"owner privilege required\"}");
+    return false;
+  }
+
+  return true;
+}</pre></td><td>Paso 5: rutas solo para el propietario (<code>Role::Owner</code>), como subir firmware o el restablecimiento de fábrica: <code>403 owner privilege required</code>.</td></tr>
+</table>
+
+<p>La sesión y el token viven en <code>src/Helpers/AdminAuth.cpp</code>, en una tabla fija de
+<code>kMaxSessions = 8</code> sesiones (<code>AdminAuth.hpp</code> línea 61). <code>createSession()</code> (línea 1710)
+genera un token aleatorio de 32 caracteres hexadecimales, un token CSRF propio también de 32, y una caducidad de
+<code>kSessionTtlMs</code> (30 minutos). El inicio de sesión (<code>HttpServer.cpp</code> línea 6371) entrega el token como
+<code>Set-Cookie: pd_session=...; HttpOnly; Path=/; SameSite=Strict</code>: JavaScript no puede leerlo y el navegador
+no lo manda en peticiones de otros sitios. El token CSRF, en cambio, se entrega en el cuerpo de la respuesta del inicio
+de sesión y de <code>GET /api/admin/status</code>, y el panel lo guarda en la variable <code>PD_CSRF</code>.</p>
+<p>«Credencial por defecto» significa que en el espacio NVS <code>storage</code> no están las tres claves
+<code>admin_user</code>, <code>admin_pw_salt</code> y <code>admin_pw_hash</code>: <code>loadCredentialLocked()</code>
+(línea 885) solo marca <code>provisioned = true</code> si las tres existen, y <code>needsInitialSetup()</code> (línea
+1204) es simplemente <code>!isProvisioned()</code>. En ese estado, <code>verifyCredential()</code> acepta
+<code>admin</code>/<code>admin</code> (línea 1327).</p>
+
+<p class="src">src/Helpers/AdminAuth.cpp, líneas 1753–1944</p>
+<table class="ann">
+<tr><td class="c"><pre>  bool validateSession(std::string_view token)
+  {
+    if (token.empty())
+    {
+      return false;
+    }</pre></td><td><code>validateSession()</code>: un token vacío nunca es válido.</td></tr>
+<tr><td class="c"><pre>    AuthState&amp; s = state();
+    std::lock_guard&lt;std::mutex&gt; lock(s.mutex);</pre></td><td>Toma el estado global y su mutex: varios hilos <code>http_conn</code> validan a la vez.</td></tr>
+<tr><td class="c"><pre>    uint64_t now = nowMs();
+    for (auto&amp; sess : s.sessions)
+    {
+      if (!sess.used)
+      {
+        continue;
+      }</pre></td><td>Recorre la tabla de sesiones saltando las vacías.</td></tr>
+<tr><td class="c"><pre>      if (sess.expiresAtMs != 0 &amp;&amp; now &gt;= sess.expiresAtMs)
+      {
+        // Lazily reap expired sessions.
+        sess.used = false;
+        sess.token.clear();
+        sess.csrf.clear();
+        sess.expiresAtMs = 0;
+        continue;
+      }</pre></td><td>Las sesiones caducadas se limpian aquí mismo, «perezosamente», al encontrarlas.</td></tr>
+<tr><td class="c"><pre>      // Constant-time compare against each live token.
+      if (constantTimeEquals(sess.token, token))
+      {</pre></td><td>Comparación en tiempo constante: no revela por el tiempo de respuesta cuántos caracteres coinciden.</td></tr>
+<tr><td class="c"><pre>        // Sliding expiry: an actively-used session is kept alive. Each
+        // successful validation pushes the absolute deadline out by the
+        // full TTL so a working admin isn't logged out mid-session.
+        sess.expiresAtMs = now + AdminAuth::kSessionTtlMs;
+        return true;
+      }
+    }
+    return false;
+  }</pre></td><td>Caducidad deslizante: cada uso válido empuja la caducidad otros 30 minutos, para que un administrador activo no pierda la sesión a mitad del trabajo.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 125 líneas: <code>destroySession()</code>, <code>clearCredential()</code>, <code>sessionCsrf()</code> y <code>sessionCsrfInto()</code>)</td></tr>
+<tr><td class="c"><pre>  bool validateCsrf(std::string_view token, std::string_view csrf)
+  {
+    if (csrf.empty() || token.empty())
+    {
+      return false;
+    }
+
+    AuthState&amp; s = state();
+    std::lock_guard&lt;std::mutex&gt; lock(s.mutex);</pre></td><td><code>validateCsrf()</code>: sin token de sesión o sin token CSRF, falso.</td></tr>
+<tr><td class="c"><pre>    // Same walk as sessionCsrf(), compared in place: no copy of the stored token.
+    const uint64_t now = nowMs();
+    for (auto&amp; sess : s.sessions)
+    {
+      if (!sess.used)
+      {
+        continue;
+      }
+      if (sess.expiresAtMs != 0 &amp;&amp; now &gt;= sess.expiresAtMs)
+      {
+        continue;
+      }</pre></td><td>Mismo recorrido que la validación de sesión, saltando vacías y caducadas, pero sin modificar la tabla.</td></tr>
+<tr><td class="c"><pre>      if (constantTimeEquals(sess.token, token))
+      {
+        return !sess.csrf.empty() &amp;&amp; constantTimeEquals(sess.csrf, csrf);
+      }
+    }
+    return false;
+  }</pre></td><td>Encuentra la sesión de esa cookie y compara, en tiempo constante, el CSRF recibido con el que se generó para ella. Un token de otra sesión no sirve.</td></tr>
+</table>
+
+<h3>12.6 Búferes fijos: <code>leaseStatusBuf</code> y <code>JsonOut</code></h3>
+<p>El panel consulta <code>/api/status</code> cada 2 segundos (10 si no está en vivo). Si cada respuesta armara un
+<code>std::string</code> creciente, el <em>heap</em> se fragmentaría en pocas horas y llegaría el día en que un bloque
+contiguo de 4 KB para la pila de un hilo no existiera. Por eso las rutas que se consultan con frecuencia
+(<code>/api/status</code>, <code>/api/ota/status</code> y otras, issue #410 y #1048) escriben su JSON en búferes
+reservados una sola vez en el constructor (líneas 253–258: <code>kStatusBufCount</code> búferes de
+<code>kStatusBufBytes</code> bytes cada uno, en PSRAM si la hay) y nunca piden memoria por petición.</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 2323–2592</p>
+<table class="ann">
+<tr><td class="c"><pre>// #410: bounded JSON writer over a caller-owned fixed buffer -- no heap. Once
+// an append does not fit, `full` latches and every later append is a no-op;
+// the caller refuses the response rather than send a truncated body.
+namespace
+{</pre></td><td>Comentario original: escritor JSON acotado sobre un búfer que pone quien llama, sin <em>heap</em>. En cuanto algo no cabe, <code>full</code> queda fijo y todo lo demás no hace nada; quien llama rechaza la respuesta en vez de mandarla truncada.</td></tr>
+<tr><td class="c"><pre>  struct JsonOut
+  {
+    char* buf = nullptr;
+    size_t cap = 0;
+    size_t len = 0;
+    bool full = false;</pre></td><td>El estado: puntero al búfer, capacidad, bytes escritos y la bandera de lleno.</td></tr>
+<tr><td class="c"><pre>    JsonOut&amp; s(std::string_view v)
+    {
+      if (full || v.size() &gt; cap - len) { full = true; return *this; }
+      std::memcpy(buf + len, v.data(), v.size());
+      len += v.size();
+      return *this;
+    }</pre></td><td><code>s()</code> agrega texto tal cual. Si no cabe (<code>v.size() &gt; cap - len</code>, comparación que no desborda) marca lleno. Devuelve <code>*this</code> para encadenar: <code>json.s(&quot;...&quot;).n(5).s(...)</code>.</td></tr>
+<tr><td class="c"><pre>    JsonOut&amp; b(bool v) { return s(v ? "true" : "false"); }</pre></td><td><code>b()</code> escribe <code>true</code> o <code>false</code>.</td></tr>
+<tr><td class="c"><pre>    template &lt;class T&gt; JsonOut&amp; n(T v)
+    {
+      char t[24];
+      const auto r = std::to_chars(t, t + sizeof(t), v);
+      if (r.ec != std::errc{}) { full = true; return *this; }
+      return s(std::string_view(t, static_cast&lt;size_t&gt;(r.ptr - t)));
+    }</pre></td><td><code>n()</code> convierte un número con <code>std::to_chars</code> en un arreglo de 24 bytes de la pila (cabe cualquier entero de 64 bits): ni <em>heap</em> ni <code>ostringstream</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 208 líneas: <code>e()</code>, que escapa una cadena para JSON (comillas, barra invertida y bytes de control como <code>\u00XX</code>) directamente en el búfer; después, funciones de telemetría de pilas y del transmisor de medios para <code>/api/status</code>)</td></tr>
+<tr><td class="c"><pre>char* HttpServer::leaseStatusBuf(std::atomic&lt;bool&gt;*&amp; busy)
+{
+  for (int i = 0; i &lt; kStatusBufCount; ++i)
+  {
+    if (_statusBuf[i] != nullptr &amp;&amp; !_statusBufBusy[i].exchange(true, std::memory_order_acquire))
+    {
+      busy = &amp;_statusBufBusy[i];
+      return _statusBuf[i];
+    }
+  }
+  return nullptr;
+}</pre></td><td><code>leaseStatusBuf()</code> «presta» un búfer: recorre las banderas atómicas <code>_statusBufBusy</code> y toma la primera libre con <code>exchange(true)</code>, que es atómico, así que dos hilos nunca toman el mismo. Devuelve <code>nullptr</code> si todos están ocupados.</td></tr>
+<tr><td class="c"><pre>void HttpServer::sendApiStatus(int sock, bool authenticated)
+{
+  // #410: polled every second by the dashboard, so no heap per request. The
+  // body is written into this connection's fixed buffer (allocated in the
+  // constructor) and sent from there; the snapshot tables are formatted in
+  // place under the snapshot lock instead of copied out. A body that does not
+  // fit is refused with a 500 and counted -- never truncated, never grown.</pre></td><td>Inicio de <code>sendApiStatus()</code>: el comentario original resume la regla: sin <em>heap</em> por petición; un cuerpo que no cabe se rechaza con 500, nunca se trunca ni se agranda.</td></tr>
+<tr><td class="c"><pre>  std::atomic&lt;bool&gt;* busy = nullptr;
+  char* buf = leaseStatusBuf(busy);
+  if (buf == nullptr)   // all busy (fewer buffers than slots without PSRAM), or failed at boot
+  {
+    _statusRefusals.fetch_add(1, std::memory_order_relaxed);
+    sendResponse(sock, 503, "Service Unavailable", "application/json",
+      "{\"error\":\"no status buffer\"}");
+    return;
+  }</pre></td><td>Pide un búfer; sin búfer contesta 503 <code>no status buffer</code> y lo cuenta en <code>_statusRefusals</code>.</td></tr>
+<tr><td class="c"><pre>  struct Release
+  {
+    std::atomic&lt;bool&gt;* f;
+    ~Release() { f-&gt;store(false, std::memory_order_release); }
+  } release{busy};   // held until the send below has finished reading buf</pre></td><td>Un objeto local cuyo destructor devuelve el búfer (pone la bandera en <code>false</code>) al salir de la función por cualquier camino, cuando el envío ya terminó de leerlo.</td></tr>
+<tr><td class="c"><pre>  JsonOut json{buf, (std::min)(_statusCap, kStatusBufBytes)};</pre></td><td>El <code>JsonOut</code> se construye sobre el búfer prestado, con la capacidad configurada.</td></tr>
+</table>
+
+<p>Las rutas que no se consultan en bucle (como <code>/api/trunk</code>) siguen usando <code>std::string</code> y
+<code>std::ostringstream</code>: se llaman pocas veces y su memoria se libera al terminar.</p>
+
+<h3>12.7 La página comprimida, ETag y 304</h3>
+<p>El panel entero es un único documento HTML con su CSS y JavaScript dentro. Al compilar,
+<code>tools/gen_index_html.py --gz-out</code> lo comprime con gzip y genera <code>index_html_gz.h</code> con el arreglo
+<code>PD_INDEX_GZ</code> y un ETag: los primeros 16 caracteres hexadecimales del SHA-256 del gzip (capítulo 13). Un ETag
+es una «huella» de la versión del recurso: el navegador la guarda y en la siguiente visita la manda en
+<code>If-None-Match</code>; si coincide, el servidor responde <code>304 Not Modified</code> sin cuerpo.</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 2218–2249</p>
+<table class="ann">
+<tr><td class="c"><pre>PD_ROUTE_NOINLINE
+void HttpServer::sendHtml(int sock, const HttpRequest&amp; req, std::string_view raw)
+{</pre></td><td><code>PD_ROUTE_NOINLINE</code> impide que el compilador meta esta función dentro de <code>handleClient()</code>: así sus variables locales no engordan el marco de pila de la cadena de rutas, el más profundo del hilo de 4 KB.</td></tr>
+<tr><td class="c"><pre>  // central-phone: the dashboard is one gzip blob made at build time from the
+  // same parts index_html.h holds, for this build's guards (index_html_gz.h,
+  // tools/gen_index_html.py --gz-out). ~70 KB instead of ~240 KB, in flash and
+  // on the wire, sent in place with no allocation. Every browser the dashboard
+  // supports takes gzip, so there is no plain fallback to keep in flash.
+  //
+  // The page is the same for every visitor: it no longer carries the session's
+  // CSRF token (the page reads it from /api/admin/status and the login reply),
+  // so it is cacheable. The ETag is the blob's hash; a browser that already
+  // holds this build's page gets a bodiless 304.</pre></td><td>Comentario original: la página es un blob gzip de unos 70 KB (en vez de ~240 KB) hecho al compilar; se envía desde flash sin copiarla. Como ya no incluye el token CSRF, es igual para todos y se puede guardar en caché, con el hash como ETag.</td></tr>
+<tr><td class="c"><pre>  (void)req;</pre></td><td><code>req</code> no se usa; la cabecera se lee del texto crudo.</td></tr>
+<tr><td class="c"><pre>  const std::string_view kEtag(PD_INDEX_GZ_ETAG_QUOTED, sizeof(PD_INDEX_GZ_ETAG_QUOTED) - 1);
+  const std::string_view ifNoneMatch = pdHeaderValue(raw, "if-none-match");</pre></td><td>El ETag entre comillas generado al compilar, y el valor de <code>If-None-Match</code> buscado en las cabeceras crudas con <code>pdHeaderValue()</code>.</td></tr>
+<tr><td class="c"><pre>  if (!ifNoneMatch.empty() &amp;&amp; (ifNoneMatch == "*" || ifNoneMatch.find(kEtag) != std::string_view::npos))
+  {
+    HeadNumbers nums{};
+    SendPiece v[kHeadPieces];
+    const size_t n = headPieces(v, nums, 304, "Not Modified", "text/html; charset=utf-8", 0,
+                                std::string_view(PD_INDEX_GZ_ETAG_HEADER, sizeof(PD_INDEX_GZ_ETAG_HEADER) - 1), true);
+    if (n != 0) sendAllPieces(sock, v, n);
+    return;
+  }</pre></td><td>Si el navegador ya tiene esta versión (o manda <code>*</code>), arma solo las cabeceras de un <code>304 Not Modified</code> con el ETag y las envía. <code>headPieces()</code> llena un arreglo de trozos en la pila; nada de <em>heap</em>.</td></tr>
+<tr><td class="c"><pre>  HeadNumbers nums{};
+  SendPiece v[kHeadPieces];
+  const size_t n = headPieces(v, nums, 200, "OK", "text/html; charset=utf-8", sizeof(PD_INDEX_GZ),
+                              std::string_view(PD_INDEX_GZ_HEADERS, sizeof(PD_INDEX_GZ_HEADERS) - 1), true);</pre></td><td>Si no, cabeceras de <code>200 OK</code> con la longitud del gzip y <code>PD_INDEX_GZ_HEADERS</code>: <code>Content-Encoding: gzip</code>, <code>Vary: Accept-Encoding</code> y el ETag. El último argumento <code>true</code> elige las cabeceras de seguridad con <code>Cache-Control: no-cache</code> (guardar, pero revalidar siempre), en vez del <code>no-store</code> de la API.</td></tr>
+<tr><td class="c"><pre>  if (n == 0 || !sendAllPieces(sock, v, n)) return;
+  sendAllBytes(sock, reinterpret_cast&lt;const char*&gt;(PD_INDEX_GZ), sizeof(PD_INDEX_GZ));
+}</pre></td><td>Envía las cabeceras y después los bytes del arreglo en flash, directamente. No hay versión sin comprimir: todos los navegadores que el panel admite aceptan gzip.</td></tr>
+</table>
+
+<p>Como <code>Cache-Control: no-cache</code> obliga a revalidar en cada carga, tras una actualización OTA el ETag
+cambia y el navegador recibe la página nueva de inmediato.</p>
+
+<h3>12.8 Cómo agregar una ruta nueva</h3>
+<p>Ejemplo real: Central Phone añadió a <code>GET /api/trunk</code> un objeto <code>registration</code> con el estado del
+REGISTER de la troncal. (REGISTER es la petición SIP con la que un teléfono, o aquí la placa ante el proveedor, avisa
+«estoy en esta dirección»; el proveedor contesta 200 si la acepta, o 401 pidiendo autenticación por <em>digest</em>.)
+Esa ruta ya existía; para una ruta nueva los pasos son los mismos, más la rama en la cadena.</p>
+<ol>
+<li><b>Declara el manejador</b> en <code>src/Helpers/HttpServer.hpp</code>, junto a sus hermanos. El de la troncal está en
+la línea 556: <code>void sendApiTrunkConfig(int sock);</code> (y en la 557 el de POST, que además recibe
+<code>const std::string&amp; body</code>). Convención: <code>sendApiXxx</code> para GET y <code>sendApiXxxSet</code> para
+POST.</li>
+<li><b>Agrega la rama</b> en la cadena de <code>handleClient()</code>, antes del <code>else</code> final, con su puerta:
+<code>requireAdmin(clientSock, req, false)</code> para leer, <code>true</code> para escribir, y
+<code>AdminAuth::Role::Owner</code> como cuarto argumento si solo el propietario puede hacerlo. Usa la forma
+<code>if (requireAdmin(...)) { ... }</code>, nunca un <code>return</code>. Solo omite la puerta si la ruta no revela
+nada (como <code>/</code>).</li>
+<li><b>Escribe la función</b>. Lee parámetros con <code>getFormParam(body, "nombre")</code>, valida y responde con
+<code>sendResponse(sock, código, texto, "application/json", cuerpo)</code>. Escapa todo texto con
+<code>jsonEscape()</code>. Si la ruta se va a consultar en bucle, usa <code>leaseStatusBuf()</code> + <code>JsonOut</code>.
+Nunca pongas un secreto en una respuesta. Si guardas configuración, aplícala también al motor en marcha (como
+<code>applyStoredTrunkConfig()</code> en <code>sendApiTrunkConfigSet</code>).</li>
+<li><b>Escribe la prueba</b> en <code>tests/</code>.</li>
+<li><b>Documenta</b> la ruta en <code>docs/API.md</code>.</li>
+</ol>
+<p>Así quedó la función con el objeto añadido:</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 8286–8314</p>
+<table class="ann">
+<tr><td class="c"><pre>void HttpServer::sendApiTrunkConfig(int sock)
+{
+  std::string json = trunkConfigJson(TrunkConfigStore::load());</pre></td><td>Arma el JSON de configuración de siempre a partir de lo guardado (<code>trunkConfigJson</code>, que pone <code>hasPassword</code> y nunca la contraseña).</td></tr>
+<tr><td class="c"><pre>  // central-phone: where the trunk's registration stands, so the dashboard can say
+  // whether the carrier accepted it. Status holds no credential (see its header).
+  RequestsHandler* handler = _handler.load(std::memory_order_acquire);
+  if (handler &amp;&amp; !json.empty() &amp;&amp; json.back() == '}')
+  {</pre></td><td>Añadido de Central Phone. Solo si el motor SIP está enganchado (<code>handler</code> no nulo) y el JSON termina en <code>}</code>, porque se le va a insertar un campo antes de esa llave.</td></tr>
+<tr><td class="c"><pre>    const SipRegistrationClient::Status st = handler-&gt;getTrunkRegistration();
+    const char* state = "idle";
+    switch (st.state)
+    {
+      case SipRegistrationClient::State::Idle:        state = "idle"; break;
+      case SipRegistrationClient::State::Registering: state = "registering"; break;
+      case SipRegistrationClient::State::Registered:  state = "registered"; break;
+      case SipRegistrationClient::State::Failed:      state = "failed"; break;
+    }</pre></td><td>Pide al motor el estado del cliente de registro de la troncal (<code>SipRegistrationClient::Status</code>, que no contiene credenciales) y traduce el <code>enum</code> a texto.</td></tr>
+<tr><td class="c"><pre>    std::ostringstream reg;
+    reg &lt;&lt; ",\"registration\":{\"state\":\"" &lt;&lt; state &lt;&lt; "\""
+        &lt;&lt; ",\"lastStatusCode\":" &lt;&lt; st.lastStatusCode
+        &lt;&lt; ",\"grantedExpiresSec\":" &lt;&lt; st.grantedExpiresSec
+        &lt;&lt; ",\"consecutiveFailures\":" &lt;&lt; st.consecutiveFailures
+        &lt;&lt; ",\"authenticated\":" &lt;&lt; (st.authenticated ? "true" : "false")
+        &lt;&lt; ",\"lastError\":\"" &lt;&lt; jsonEscape(st.lastError) &lt;&lt; "\"}}";</pre></td><td>Arma el objeto <code>registration</code>: estado, último código SIP recibido, expiración concedida por el proveedor, fallos seguidos, si hizo falta autenticación y el último error, escapado.</td></tr>
+<tr><td class="c"><pre>    json.pop_back();
+    json += reg.str();
+  }</pre></td><td>Quita la <code>}</code> final, pega <code>,&quot;registration&quot;:{...}}</code> y así el JSON sigue siendo válido.</td></tr>
+<tr><td class="c"><pre>  sendResponse(sock, 200, "OK", "application/json", json);
+}</pre></td><td>Responde 200 con el JSON. Sin motor, la respuesta es la de antes, sin el objeto.</td></tr>
+</table>
+
+<p>Las pruebas de rutas levantan un <code>HttpServer</code> real en un puerto local y le hablan por socket. En
+<code>tests/TrunkConfigHttp_test.cpp</code>, el <em>fixture</em> <code>TrunkHttpTest</code> crea el servidor en
+<code>SetUp()</code> con un puerto distinto por prueba, y <code>bypassLogin()</code> fija una credencial real (para salir
+del modo <code>setup_required</code>), crea una sesión y devuelve la cookie y el CSRF. La prueba del objeto nuevo:</p>
+
+<p class="src">tests/TrunkConfigHttp_test.cpp, líneas 235–254</p>
+<table class="ann">
+<tr><td class="c"><pre>TEST_F(TrunkHttpTest, GetReportsTheRegistrationStateOnceTheEngineIsAttached)
+{
+  // central-phone: the dashboard shows whether the carrier accepted the trunk.
+  // No engine, no "registration" object; an attached engine with a disabled
+  // trunk reports idle, and the password stays out of the body either way.
+  ASSERT_TRUE(TrunkConfigStore::save(storedConfig()));</pre></td><td>Nombre de la prueba y lo que verifica: sin motor no hay objeto; con motor y troncal deshabilitada, <code>idle</code>; y la contraseña nunca aparece. La última línea guarda una troncal completa, con contraseña <code>s3cret-pw</code>.</td></tr>
+<tr><td class="c"><pre>  auto s = bypassLogin();
+  std::string body = bodyOf(httpGet(_port, "/api/trunk", s.cookie));
+  EXPECT_EQ(body.find("\"registration\""), std::string::npos) &lt;&lt; body;</pre></td><td>Inicia sesión y pide <code>/api/trunk</code>: todavía sin motor, no debe aparecer <code>&quot;registration&quot;</code>.</td></tr>
+<tr><td class="c"><pre>  RequestsHandler handler("127.0.0.1", 5060, [](const sockaddr_in&amp;, std::shared_ptr&lt;SipMessage&gt;) {});
+  _server-&gt;attachHandler(&amp;handler);
+  body = bodyOf(httpGet(_port, "/api/trunk", s.cookie));
+  _server-&gt;attachHandler(nullptr);</pre></td><td>Crea un <code>RequestsHandler</code> de verdad (con una función de envío vacía), lo engancha, repite la petición y lo desengancha.</td></tr>
+<tr><td class="c"><pre>  EXPECT_NE(body.find("\"registration\":{\"state\":\"idle\""), std::string::npos) &lt;&lt; body;
+  EXPECT_NE(body.find("\"lastStatusCode\":0"), std::string::npos) &lt;&lt; body;
+  EXPECT_EQ(body.find("s3cret-pw"), std::string::npos) &lt;&lt; body;</pre></td><td>Ahora sí: el objeto empieza con estado <code>idle</code>, el último código es 0 y la contraseña sigue sin aparecer.</td></tr>
+<tr><td class="c"><pre>  ASSERT_FALSE(body.empty());
+  EXPECT_EQ(body.back(), '}');
+}</pre></td><td>Y el JSON termina en <code>}</code>: comprueba que la inserción no lo rompió.</td></tr>
+</table>
+
+<p>Por último, <code>docs/API.md</code> describe el objeto en su propia sección
+(«<code>GET /api/trunk</code>: the <code>registration</code> object (Central Phone)», línea 1405) y la tabla de rutas
+(línea 291) menciona que existe. Para compilar y correr la prueba en la PC sigue el capítulo 2 («Compilar y probar en la PC») de este
+manual; el filtro de GoogleTest <code>--gtest_filter='TrunkHttpTest.*'</code> limita la ejecución a este archivo.</p>
+<h2 id="d-panel" data-part="Panel y API">13. El panel web</h2>
+<p>El panel es una aplicación de una sola página (<em>SPA</em>): un único documento HTML que la placa sirve en
+<code>/</code> y que, una vez cargado, habla con la API REST del capítulo 12 usando <code>fetch()</code>. No usa
+ningún <em>framework</em> ni dependencia externa: HTML, CSS y JavaScript escritos a mano, en archivos normales dentro
+de <code>web/</code>, que una herramienta de Python une en una sola página al compilar.</p>
+
+<h3>13.1 La carpeta <code>web/</code></h3>
+<pre>
+web/
+├── manifest.txt          lista de archivos y su orden (la autoridad)
+├── index.html            el «cascarón»: barra superior, menú, &lt;section&gt; vacías, &lt;script src&gt;
+├── app.css               todos los estilos (se incrusta como &lt;style&gt;)
+├── app/                  JavaScript, cargado en el orden del número
+│   ├── 00-core.js        utilidades, señales, red, sesión, sondeo, navegación
+│   ├── 01-lang-es.js     tabla I18N_ES: texto en inglés → texto en español
+│   ├── 02-i18n.js        traductor por nodos, idioma y tema
+│   ├── 05-sbc.js         (solo perfil SBC)
+│   ├── 10-overview.js    Resumen
+│   ├── 20-extensions.js  Extensiones
+│   ├── 30-devices.js     Dispositivos (registrador, PnP, zero-touch)
+│   ├── 40-trunks-numbers.js, 41-did.js, 50-routing.js, 60-call-handling.js,
+│   ├── 61-paging.js, 70-audio.js, 80-security.js, 85-maintenance.js,
+│   └── 86-wifi.js, 90-console.js
+└── sections/             el HTML interior de cada sección, NN-nombre.html
+    ├── 10-overview.html  va dentro de &lt;section id="sec-overview"&gt; de index.html
+    └── ...
+</pre>
+<p>El número del prefijo es el orden de carga. Todo el JavaScript termina en un solo <code>&lt;script&gt;</code>, así
+que las funciones globales de <code>00-core.js</code> (<code>$</code>, <code>mk</code>, <code>post</code>,
+<code>setMsg</code>, <code>store</code>...) están disponibles para todos los archivos posteriores, y
+<code>01-lang-es.js</code> define <code>I18N_ES</code> antes de que <code>02-i18n.js</code> lo lea. Una sección es la
+pareja <code>app/NN-nombre.js</code> + <code>sections/NN-nombre.html</code>, más su
+<code>&lt;section id="sec-nombre" hidden&gt;&lt;/section&gt;</code> vacía en <code>index.html</code>.</p>
+<p><code>web/manifest.txt</code> manda: lista cada archivo en orden y puede marcar archivos opcionales con líneas
+<code>@if NOMBRE</code>, <code>@unless NOMBRE</code> u <code>@only NOMBRE</code>. Por ejemplo <code>app/86-wifi.js</code>
+lleva <code>@if POCKETDIAL_HAS_WIFI</code>: una placa sin Wi-Fi no carga esa interfaz en su flash. Solo pueden llevar
+guarda los <code>app/NN-*.js</code> (excepto <code>00-</code>) y los <code>sections/*.html</code>.</p>
+
+<h3>13.2 Cómo se arma la página: <code>tools/gen_index_html.py</code></h3>
+<p>La herramienta tiene dos modos de salida:</p>
+<ul>
+<li><b>Sin argumentos</b> (o con <code>--check</code>) escribe <code>src/Helpers/index_html.h</code>, un archivo que
+<b>sí</b> está en el repositorio. Contiene la página completa (todas las partes con guarda, envueltas en
+<code>#if</code>) partida en literales <code>PD_HTML_0</code>, <code>PD_HTML_1</code>... de menos de 16000 bytes, porque
+MSVC no acepta un literal de cadena mayor de 16384 bytes. Lo usan las pruebas de PC que buscan texto del panel, y
+conserva intactas las dos páginas independientes <code>/setup/email</code> y <code>/setup/trunk</code>
+(<code>PD_HTML_8</code> y <code>PD_HTML_9</code>, que <code>HttpServer.cpp</code> sirve en las líneas 8460 y 8468).</li>
+<li><b>Con <code>--gz-out ARCHIVO</code></b> escribe <code>index_html_gz.h</code> para un objetivo de compilación
+concreto: solo las partes cuya guarda se cumple con las macros de ese objetivo, comprimidas con
+<code>gzip.compress(page, compresslevel=9, mtime=0)</code> (fecha cero para que el resultado sea reproducible), y el
+ETag (16 caracteres del SHA-256 del gzip). Ese archivo no está en git: lo genera CMake en cada compilación, y es el que
+<code>sendHtml()</code> envía (capítulo 12.7). Para cada guarda, el encabezado incluye un <code>#if ... #error</code>
+que rompe la compilación si las macros reales difieren de las que se usaron para generarlo.</li>
+</ul>
+<p>El armado (<code>assemble_segments()</code>, línea 321) lee el manifiesto, «minifica» cada fuente (quita comentarios,
+sangría y líneas en blanco; nunca renombra), sustituye en el cascarón el <code>&lt;link rel="stylesheet"&gt;</code> por
+<code>&lt;style&gt;</code> con el CSS, el primer <code>&lt;script src&gt;</code> por un único <code>&lt;script&gt;</code>
+con todo el JavaScript en el orden del manifiesto (y borra los demás), y mete cada fragmento de
+<code>sections/</code> dentro de su <code>&lt;section&gt;</code>. Todo lo que no cuadra es un error que detiene la
+herramienta: un archivo que falta, una sección sin fragmento, un <code>&lt;script src&gt;</code> en distinto orden que el
+manifiesto, un acento grave (<code>`</code>) en el JavaScript (el minificador por líneas no puede conservar plantillas
+de varias líneas). Estas son la minificación del CSS, las reglas que comprueba sobre él y el modo
+<code>--check</code>:</p>
+
+<p class="src">tools/gen_index_html.py, líneas 283–737</p>
+<table class="ann">
+<tr><td class="c"><pre>def min_css(data, what):
+    # comments first, string-aware (a comment may hold an apostrophe)
+    data = re.sub(rb'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')|/\*.*?\*/',
+                  lambda m: m.group(1) or b"", data, flags=re.S)</pre></td><td><code>min_css()</code>: primero quita los comentarios <code>/* ... */</code>, con cuidado de no tocar nada dentro de cadenas entre comillas (un comentario puede contener un apóstrofo).</td></tr>
+<tr><td class="c"><pre>    parts = CSS_STRING_RE.split(data)                 # even items are code, odd items are strings</pre></td><td>Parte el CSS en código y cadenas: los elementos pares son código, los impares cadenas, que nunca se reescriben.</td></tr>
+<tr><td class="c"><pre>    for i in range(0, len(parts), 2):
+        p = re.sub(rb"\s+", b" ", parts[i])
+        p = re.sub(rb"\s*([{};,&gt;])\s*", rb"\1", p)
+        p = re.sub(rb"([A-Za-z-]):\s+", rb"\1:", p)</pre></td><td>En el código: cualquier racha de espacios se vuelve uno, se quitan los espacios alrededor de <code>{ } ; , &gt;</code> y después de <code>propiedad:</code>, y <code>;}</code> queda como <code>}</code>.</td></tr>
+<tr><td class="c"><pre>        p = p.replace(b";}", b"}")
+        parts[i] = p.replace(b"}", b"}\n")
+    return b"".join(parts).strip(b" \n") + b"\n"</pre></td><td>Cada regla termina en su propia línea (un salto tras cada <code>}</code>), para que los literales de C++ se puedan partir en saltos de línea.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 107 líneas: <code>min_html()</code>, expresiones regulares, la lectura del manifiesto y el armado del <code>&lt;script&gt;</code>)</td></tr>
+<tr><td class="c"><pre>    def do_link(tag):
+        if not re.search(rb'\brel\s*=\s*"stylesheet"', tag):
+            return tag</pre></td><td><code>do_link()</code> procesa cada <code>&lt;link&gt;</code> del cascarón; los que no son hojas de estilo se dejan igual.</td></tr>
+<tr><td class="c"><pre>        h = re.search(rb'\bhref\s*=\s*"([^"]*)"', tag)
+        if not h:
+            raise GenError("index.html: stylesheet &lt;link&gt; without href")
+        href = h.group(1).decode("utf-8")
+        if EXTERNAL_RE.match(h.group(1)):
+            raise GenError("index.html: external stylesheet %s (relative URLs only)" % href)
+        if href not in css_data:
+            raise GenError("index.html links %s which is not in manifest.txt" % href)</pre></td><td>Regla: el <code>href</code> debe existir, ser relativo (nada de <code>http://</code> ni <code>//</code>: el panel funciona sin Internet, incluso en el AP de la placa) y estar en el manifiesto.</td></tr>
+<tr><td class="c"><pre>        body = css_data[href]
+        if re.search(rb'&lt;/style', body, re.I):
+            raise GenError("%s: contains &lt;/style" % href)</pre></td><td>Regla: el CSS no puede contener <code>&lt;/style</code>, porque cerraría la etiqueta antes de tiempo.</td></tr>
+<tr><td class="c"><pre>        if re.search(rb'@import|url\(\s*["\']?\s*(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)', body, re.I):
+            raise GenError("%s: @import or external url() (offline page: nothing external)" % href)</pre></td><td>Regla: nada de <code>@import</code> ni <code>url()</code> hacia otro sitio. Además la política de seguridad de la página (<code>Content-Security-Policy: default-src 'none'</code>, solo imágenes <code>data:</code>) lo bloquearía en el navegador.</td></tr>
+<tr><td class="c"><pre>        used_css.append(href)
+        if not body.endswith(b"\n"):
+            body += b"\n"
+        return b"&lt;style&gt;\n" + body + b"&lt;/style&gt;"</pre></td><td>Marca la hoja como usada (al final, una hoja del manifiesto que el cascarón no enlaza también es error) y devuelve el CSS envuelto en <code>&lt;style&gt;</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 294 líneas: resto del armado, partición en literales, <code>generate_gz()</code> y el modo <code>--gz-out</code> de <code>main()</code>)</td></tr>
+<tr><td class="c"><pre>    try:
+        with open(args.out, "rb") as f:
+            old = f.read()
+        new = generate(args.web, old)
+    except (GenError, OSError) as e:
+        sys.stderr.write("gen_index_html: %s\n" % e)
+        return 2</pre></td><td>Modo normal: lee el <code>index_html.h</code> actual (de él se conservan tal cual el comentario inicial y las páginas <code>/setup</code>) y genera el nuevo. Un error de armado sale con código 2.</td></tr>
+<tr><td class="c"><pre>    same = normalize(old, "existing header") == new   # a CRLF checkout of identical content is "same"</pre></td><td>Compara el resultado con lo que hay, normalizando finales de línea CRLF (un checkout de Windows con el mismo contenido cuenta como igual).</td></tr>
+<tr><td class="c"><pre>    if args.check:
+        if same:
+            print("gen_index_html: %s is up to date" % args.out)
+            return 0
+        sys.stderr.write("gen_index_html: %s is stale; run `python tools/gen_index_html.py`\n" % args.out)
+        return 1</pre></td><td><code>--check</code> no escribe nada: sale con 0 si el archivo está al día y con 1 si está desactualizado. Es lo que corre la integración continua; si falla, alguien editó <code>web/</code> y olvidó regenerar el encabezado.</td></tr>
+<tr><td class="c"><pre>    if same:
+        print("gen_index_html: %s already up to date (%d bytes)" % (args.out, len(new)))
+        return 0
+    with open(args.out, "wb") as f:
+        f.write(new)
+    print("gen_index_html: wrote %s (%d bytes)" % (args.out, len(new)))
+    return 0</pre></td><td>Sin <code>--check</code>: si nada cambió no toca el archivo; si cambió, lo escribe e informa el tamaño.</td></tr>
+</table>
+
+<div class="note">Regla práctica: después de editar cualquier archivo de <code>web/</code>, ejecuta
+<code>python3 tools/gen_index_html.py</code> y sube el <code>src/Helpers/index_html.h</code> regenerado junto con tu
+cambio. El firmware usa el gzip que se genera solo, pero las pruebas y la revisión <code>--check</code> usan el
+encabezado.</div>
+
+<h3>13.3 El paso de CMake: <code>cmake/IndexHtmlGz.cmake</code></h3>
+<p>Este archivo define una función que se llama dos veces: en <code>main/CMakeLists.txt</code> (línea 460) como
+<code>pocketdial_index_html_gz(${COMPONENT_LIB} ESP)</code> para el firmware, y en el <code>CMakeLists.txt</code> raíz
+(línea 163) para el ejecutable de PC; <code>tests/CMakeLists.txt</code> la usa también para las pruebas.</p>
+
+<p class="src">cmake/IndexHtmlGz.cmake, líneas 1–38</p>
+<table class="ann">
+<tr><td class="c"><pre># central-phone: the dashboard page, gzip-compressed at build time.
+#
+# pocketdial_index_html_gz(&lt;target&gt; [ESP])
+#   Generates index_html_gz.h for &lt;target&gt; (HttpServer.cpp includes it) with
+#   tools/gen_index_html.py --gz-out, from web/ and &lt;target&gt;'s own
+#   COMPILE_DEFINITIONS, so the page carries exactly the guarded parts that
+#   index_html.h would give that target. Each target gets its own copy in its
+#   own directory, placed first on its include path. The header #errors if
+#   the defines it was made for disagree with the ones it is compiled with.
+#   ESP marks a device (ESP_PLATFORM) build.</pre></td><td>Comentario de uso: genera <code>index_html_gz.h</code> para un objetivo, a partir de <code>web/</code> y de las <code>COMPILE_DEFINITIONS</code> de ese mismo objetivo, para que la página lleve exactamente las partes que corresponden. <code>ESP</code> marca una compilación para la placa.</td></tr>
+<tr><td class="c"><pre>function(pocketdial_index_html_gz target)
+    cmake_parse_arguments(PD_GZ "ESP" "" "" ${ARGN})</pre></td><td>Declara la función y acepta la opción sin valor <code>ESP</code> (queda en <code>PD_GZ_ESP</code>).</td></tr>
+<tr><td class="c"><pre>    get_filename_component(repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)</pre></td><td>Ruta absoluta del repositorio: la carpeta de este archivo, un nivel arriba.</td></tr>
+<tr><td class="c"><pre>    if(DEFINED PYTHON)
+        set(py "${PYTHON}")                    # ESP-IDF's interpreter
+    else()
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        set(py "${Python3_EXECUTABLE}")
+    endif()</pre></td><td>Elige el intérprete de Python: en ESP-IDF ya existe la variable <code>PYTHON</code> (el entorno de IDF); en la compilación de PC se busca <code>Python3</code>.</td></tr>
+<tr><td class="c"><pre>    set(out_dir "${CMAKE_CURRENT_BINARY_DIR}/pd_index_gz_${target}")
+    set(out "${out_dir}/index_html_gz.h")</pre></td><td>Cada objetivo tiene su propio directorio de salida, para que la versión de la placa y la de PC no se pisen.</td></tr>
+<tr><td class="c"><pre>    file(GLOB_RECURSE web_src CONFIGURE_DEPENDS "${repo}/web/*")</pre></td><td>Lista todos los archivos de <code>web/</code>; <code>CONFIGURE_DEPENDS</code> hace que un archivo nuevo vuelva a disparar la configuración.</td></tr>
+<tr><td class="c"><pre>    set(esp_flag "")
+    if(PD_GZ_ESP)
+        set(esp_flag "--esp")
+    endif()</pre></td><td>Si es compilación para la placa, pasa <code>--esp</code> al script.</td></tr>
+<tr><td class="c"><pre>    add_custom_command(
+        OUTPUT "${out}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${out_dir}"
+        COMMAND "${py}" "${repo}/tools/gen_index_html.py" --web "${repo}/web" --gz-out "${out}" ${esp_flag}</pre></td><td>La regla: crea el directorio y ejecuta <code>gen_index_html.py --web ... --gz-out ...</code>.</td></tr>
+<tr><td class="c"><pre>                "--defines=$&lt;TARGET_PROPERTY:${target},COMPILE_DEFINITIONS&gt;"</pre></td><td><code>--defines=</code> recibe, con una expresión generadora, las definiciones de compilación del objetivo (separadas por <code>;</code>).</td></tr>
+<tr><td class="c"><pre>        DEPENDS "${repo}/tools/gen_index_html.py" ${web_src}
+        COMMENT "Compressing the dashboard page for ${target}"
+        VERBATIM)</pre></td><td>Se regenera solo cuando cambia el script o algún archivo de <code>web/</code>. <code>VERBATIM</code> evita problemas de comillas.</td></tr>
+<tr><td class="c"><pre>    add_custom_target(${target}_index_html_gz DEPENDS "${out}")
+    add_dependencies(${target} ${target}_index_html_gz)</pre></td><td>Un objetivo auxiliar que produce el archivo, y una dependencia para que se genere antes de compilar <code>HttpServer.cpp</code>.</td></tr>
+<tr><td class="c"><pre>    target_include_directories(${target} BEFORE PRIVATE "${out_dir}")
+endfunction()</pre></td><td>Pone ese directorio primero en la ruta de <code>#include</code> del objetivo, para que <code>#include "index_html_gz.h"</code> encuentre su copia.</td></tr>
+</table>
+
+<h3>13.4 El núcleo: <code>web/app/00-core.js</code></h3>
+<p><code>00-core.js</code> concentra todo lo que las secciones comparten. Las secciones lo llaman y nunca lo redefinen
+(lo dice su comentario inicial). Empezamos por el pequeño sistema de <b>señales</b>: un valor observable
+(<code>signal</code>) y funciones que se vuelven a ejecutar solas cuando cambia algún valor que leyeron
+(<code>effect</code>). Es la misma idea que las señales de Solid o Preact, en 25 líneas.</p>
+
+<p class="src">web/app/00-core.js, líneas 77–127</p>
+<table class="ann">
+<tr><td class="c"><pre>/* ---- signal store ---- */
+var store=(()=&gt;{
+ var cur=null;</pre></td><td><code>store</code> es un módulo (función que se ejecuta una vez). <code>cur</code> recuerda qué efecto se está ejecutando ahora.</td></tr>
+<tr><td class="c"><pre> const drop=e=&gt;{e.deps.forEach(s=&gt;s.off(e));e.deps=[];};</pre></td><td><code>drop(e)</code>: da de baja al efecto de todas las señales de las que dependía.</td></tr>
+<tr><td class="c"><pre> const run=e=&gt;{
+  if(e.dead||e.busy)return;
+  drop(e);
+  var prev=cur;
+  cur=e;
+  e.busy=true;
+  try{e.fn();}catch(x){if(window.console)console.error(x);}
+  e.busy=false;
+  cur=prev;};</pre></td><td><code>run(e)</code> ejecuta un efecto: si está muerto o ya corriendo (evita recursión) no hace nada; borra sus dependencias anteriores, se pone como <code>cur</code>, ejecuta la función (un error se registra en consola pero no rompe nada) y restaura el anterior. Al borrar y volver a registrar las dependencias en cada ejecución, un efecto solo depende de lo que leyó la última vez.</td></tr>
+<tr><td class="c"><pre> const signal=v=&gt;{
+  var subs=[];</pre></td><td><code>signal(v)</code> crea una señal con valor inicial <code>v</code> y su lista de suscriptores.</td></tr>
+<tr><td class="c"><pre>  var s={
+   get:()=&gt;{if(cur&amp;&amp;subs.indexOf(cur)&lt;0){subs.push(cur);cur.deps.push(s);}return v;},</pre></td><td><code>get()</code> devuelve el valor y, si hay un efecto en curso, lo suscribe (y anota la señal en las dependencias del efecto).</td></tr>
+<tr><td class="c"><pre>   peek:()=&gt;v,</pre></td><td><code>peek()</code> lee sin suscribirse.</td></tr>
+<tr><td class="c"><pre>   set:n=&gt;{if(n===v)return;v=n;subs.slice().forEach(run);},</pre></td><td><code>set(n)</code>: si el valor no cambió (comparación <code>===</code>) no hace nada; si cambió, vuelve a ejecutar cada suscriptor (sobre una copia de la lista, porque <code>run</code> la modifica).</td></tr>
+<tr><td class="c"><pre>   off:e=&gt;{var i=subs.indexOf(e);if(i&gt;=0)subs.splice(i,1);}};
+  return s;};</pre></td><td><code>off(e)</code> quita un suscriptor.</td></tr>
+<tr><td class="c"><pre> const effect=fn=&gt;{
+  var e={fn:fn,deps:[],dead:false,busy:false};
+  run(e);
+  return ()=&gt;{e.dead=true;drop(e);};};</pre></td><td><code>effect(fn)</code> crea un efecto, lo ejecuta de inmediato (así registra lo que lee) y devuelve una función para darlo de baja.</td></tr>
+<tr><td class="c"><pre> return {signal:signal,effect:effect};
+})();</pre></td><td>Lo único público del módulo.</td></tr>
+<tr><td class="c"><pre>var CDR_OUT={auth:false,msg:"Log in to view the call log",recs:[]};
+var sig={
+ status:store.signal(null),
+ cdr:store.signal(CDR_OUT),
+ admin:store.signal({loggedIn:false,needsSetup:false,role:"",ownerProvisioned:false}),
+ ota:store.signal(null),
+ moh:store.signal(null),
+ trace:store.signal([]),
+ traceOn:store.signal(false),
+ traceErr:store.signal(""),
+ nav:store.signal("")};</pre></td><td><code>sig</code>: las señales globales. <code>status</code> recibe cada respuesta de <code>/api/status</code>; <code>admin</code> el estado de la sesión; <code>ota</code>, <code>moh</code>, <code>trace</code>... los de su sección. Una sección escribe <code>store.effect(()=&gt;{var d=sig.status.get(); ...})</code> y se redibuja cada vez que llega un estado nuevo.</td></tr>
+<tr><td class="c"><pre>/* ---- messages: inline (setMsg), toast, confirm ---- */
+/* Solid fill is for device faults (5xx, or no HTTP status at all). A 4xx is a refusal or bad input: grey. */
+function msgCls(e){return e&amp;&amp;e.status&gt;=400&amp;&amp;e.status&lt;500?"":"err";}</pre></td><td><code>msgCls(e)</code>: un error 4xx (petición rechazada o dato malo) se pinta en gris; un 5xx o un error de red, con la clase <code>err</code> (relleno sólido).</td></tr>
+<tr><td class="c"><pre>function fm(id,pre){
+ return e=&gt;{setMsg(id,(pre===undefined?"Error: ":pre)+e.message,msgCls(e));};
+}</pre></td><td><code>fm(id)</code> fabrica un manejador de error listo para <code>.catch()</code> que pone «Error: mensaje» en el área de mensajes <code>id</code>.</td></tr>
+<tr><td class="c"><pre>function setMsg(id,txt,cls){
+ var e=$(id);
+ if(!e)return;
+ e.setAttribute("role",cls==="err"?"alert":"status");
+ e.textContent=txt||"";
+ e.className="msg"+(cls?" "+cls:"");
+}</pre></td><td><code>setMsg(id, txt, cls)</code>: escribe un mensaje en el elemento <code>id</code>. Usa <code>textContent</code> (nunca HTML, así que no hay inyección) y pone <code>role=&quot;alert&quot;</code> a los errores para que los lectores de pantalla los anuncien de inmediato, o <code>role=&quot;status&quot;</code> al resto. La clase puede ser <code>ok</code>, <code>err</code> o vacía.</td></tr>
+</table>
+
+<p>La red pasa siempre por <code>wire()</code> y <code>httpMethod()</code>. El token CSRF está en la variable global
+<code>PD_CSRF</code>, que empieza vacía (línea 7) porque la página es estática y en caché: la llena
+<code>fetchAdminStatus()</code> (línea 557) con el campo <code>csrf</code> de <code>/api/admin/status</code>, y también la
+respuesta del inicio de sesión.</p>
+
+<p class="src">web/app/00-core.js, líneas 276–322</p>
+<table class="ann">
+<tr><td class="c"><pre>/* ---- networking ---- */
+/* up={blob,onprog} sends an XHR upload with progress; both paths resolve to {ok,status,text()}. */
+function wire(method,path,bs,up){</pre></td><td><code>wire()</code> hace la petición física. Con <code>up</code> sube un archivo con progreso; si no, usa <code>fetch</code>. Ambos caminos resuelven a un objeto con <code>ok</code>, <code>status</code> y <code>text()</code>.</td></tr>
+<tr><td class="c"><pre> if(up)return new Promise((res,rej)=&gt;{
+  var x=new XMLHttpRequest();
+  x.open("POST",path,true);
+  x.withCredentials=true;
+  x.setRequestHeader("Content-Type","application/octet-stream");
+  x.setRequestHeader("X-CSRF",PD_CSRF);
+  if(up.onprog)x.upload.onprogress=v=&gt;{if(v.lengthComputable)up.onprog(v.loaded/v.total);};
+  x.onload=()=&gt;res({ok:x.status&gt;=200&amp;&amp;x.status&lt;300,status:x.status,text:()=&gt;Promise.resolve(x.responseText)});
+  x.onerror=()=&gt;{rej(new Error("Upload failed: network error"));};
+  x.send(up.blob);});</pre></td><td>Subida (firmware OTA o audio de espera): <code>XMLHttpRequest</code>, porque <code>fetch</code> no informa el progreso de envío. Cuerpo binario crudo (<code>application/octet-stream</code>), cabecera <code>X-CSRF</code> y un aviso de progreso de 0 a 1.</td></tr>
+<tr><td class="c"><pre> var o={method:method,credentials:"same-origin",headers:{}};</pre></td><td>Petición normal: con la cookie de sesión (<code>credentials:&quot;same-origin&quot;</code>).</td></tr>
+<tr><td class="c"><pre> if(method!=="GET"){
+  o.headers["X-CSRF"]=PD_CSRF;
+  if(bs){
+   o.headers["Content-Type"]="application/x-www-form-urlencoded";
+   o.body=bs;}}</pre></td><td>Todo lo que no es GET lleva <code>X-CSRF</code>. Si hay cuerpo, va como formulario URL-codificado, que es lo que lee <code>getFormParam()</code> en el servidor.</td></tr>
+<tr><td class="c"><pre> return fetch(path,o);
+}</pre></td><td>Sale por <code>fetch</code>, que en este archivo está envuelto (líneas 12–17) por la cola de 2 peticiones simultáneas.</td></tr>
+<tr><td class="c"><pre>/* Resolves with the parsed body ({} when empty). 401 ends the session, 403 asks for a reload,
+   a 409 from POST /api/registrar asks to confirm LOCKOUT and resends, anything else is the server's message. */
+function httpMethod(method,path,body,quiet,up){
+ var bs=typeof body==="string"?body:(body?formBody(body):"");</pre></td><td><code>httpMethod()</code>: un cuerpo objeto se convierte con <code>formBody()</code>; una cadena se usa tal cual.</td></tr>
+<tr><td class="c"><pre> return wire(method,path,bs,up).then(r=&gt;r.text().then(t=&gt;{
+  var d=parseJsonOr(t);
+  if(r.ok)return d;</pre></td><td>Lee el texto, intenta interpretarlo como JSON (<code>parseJsonOr</code>, <code>{}</code> si no lo es) y, si la respuesta fue 2xx, resuelve con el objeto.</td></tr>
+<tr><td class="c"><pre>  var st=r.status,msg=d.error||d.message||STATUS_TXT[st]||("HTTP "+st);
+  var e=new Error(msg);
+  e.status=r.status;
+  e.data=d;</pre></td><td>Si no, construye un <code>Error</code> con el mensaje del servidor (<code>error</code> o <code>message</code> del JSON, o un texto fijo por código) y le pega <code>status</code> y <code>data</code>.</td></tr>
+<tr><td class="c"><pre>  if(st===401){
+   if(adminState.loggedIn){e.message="Session expired: log in again to continue.";handleAuthExpired();}
+   else{e.message="Log in to continue.";if(!quiet)openLogin("Log in to continue.");}</pre></td><td>401: si había sesión, caducó (se cierra en el panel); si no, abre el formulario de inicio de sesión, salvo en peticiones <code>quiet</code>.</td></tr>
+<tr><td class="c"><pre>  }else if(st===403){
+   if(d.error==="setup_required"){e.message="Finish first-time setup before changing settings.";fetchAdminStatus();}
+   else if(/owner/i.test(d.error||""))e.message="Owner login required.";
+   else{e.message="Rejected: stale security token or cross-origin request. Reload the page.";reloadPrompt();}</pre></td><td>403: <code>setup_required</code> pide terminar la configuración inicial; un error de «owner» pide la cuenta de propietario; cualquier otro 403 es un CSRF viejo u origen cruzado, y ofrece recargar la página.</td></tr>
+<tr><td class="c"><pre>  }else if(st===409&amp;&amp;path==="/api/registrar"&amp;&amp;method==="POST"&amp;&amp;!/(^|&amp;)confirm=/.test(bs)){
+   return ui.confirm("Confirm this change",msg,"Apply anyway").then(ok=&gt;{
+    if(!ok){e.cancelled=true;throw e;}
+    return httpMethod(method,path,(bs?bs+"&amp;":"")+"confirm=LOCKOUT",quiet);});}</pre></td><td>Caso especial: un 409 de <code>POST /api/registrar</code> significa que el cambio de modo podría dejar teléfonos fuera. Pregunta con un diálogo y, si el usuario acepta, reenvía con <code>confirm=LOCKOUT</code>.</td></tr>
+<tr><td class="c"><pre>  return Promise.reject(e);}));
+}</pre></td><td>Cualquier otro error rechaza la promesa con el <code>Error</code> armado.</td></tr>
+<tr><td class="c"><pre>function post(path,body){
+ return httpMethod("POST",path,body);</pre></td><td><code>post(path, body)</code> es el atajo que usan las secciones (hay también <code>put</code>, <code>del</code> y <code>getJson</code>).</td></tr>
+</table>
+
+<p>El estado de la placa se consulta con <code>fetchStatus()</code>, que el temporizador del final del archivo (línea
+772) llama cada 2 s si la vista está «en vivo» y cada 10 s si no. El reloj de la barra lateral lo añadió Central Phone:
+avanza solo cada segundo a partir de la última lectura, así que un sondeo lento nunca muestra un reloj detenido.</p>
+
+<p class="src">web/app/00-core.js, líneas 380–794</p>
+<table class="ann">
+<tr><td class="c"><pre>/* central-phone: the rail clock. Uptime and the board's wall clock advance here every second from the last
+   /api/status reading, so a slow poll never shows a frozen clock. "epoch" (seconds, 0 until NTP has answered)
+   and "timezone" (an IANA name such as America/Mexico_City) are read when the firmware sends them; the
+   browser does the time-zone arithmetic, so the board needs no zone database. Until the board sends its
+   time, the clock shows this computer's time and says so. */</pre></td><td>Comentario original: tiempo encendido y hora de la placa avanzan cada segundo desde la última lectura de <code>/api/status</code>. <code>epoch</code> (segundos, 0 hasta que responde NTP) y <code>timezone</code> (nombre IANA, por ejemplo <code>America/Mexico_City</code>) vienen del firmware; el navegador hace la aritmética de zona horaria, así la placa no necesita base de datos de zonas.</td></tr>
+<tr><td class="c"><pre>var railClock={up:0,upAt:0,epoch:0,epochAt:0,tz:""};</pre></td><td><code>railClock</code>: último tiempo encendido y hora de la placa, y el momento local (<code>Date.now()</code>) en que se leyeron.</td></tr>
+<tr><td class="c"><pre>function railTick(){
+ var now=Date.now(),board=railClock.epochAt&gt;0;
+ if(railClock.upAt)$("s-uptime").textContent=fmtUptime(railClock.up+Math.floor((now-railClock.upAt)/1000));</pre></td><td><code>railTick()</code>: si ya hubo lectura, el tiempo encendido es el leído más lo transcurrido desde entonces.</td></tr>
+<tr><td class="c"><pre> var t=board?railClock.epoch*1000+(now-railClock.epochAt):now;
+ var tz=board?(railClock.tz||"UTC"):"";</pre></td><td>Hora a mostrar: la de la placa extrapolada, o la de esta PC si la placa aún no la sabe; zona de la placa (UTC si no envió ninguna).</td></tr>
+<tr><td class="c"><pre> var es=window.I18N&amp;&amp;I18N.lang==="es";
+ var opt={year:"numeric",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false};
+ var txt;
+ try{if(tz)opt.timeZone=tz;txt=new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(t);}
+ catch(e){delete opt.timeZone;txt=new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(t);tz="UTC?";}</pre></td><td>Formatea fecha y hora con <code>Intl.DateTimeFormat</code> en <code>es-MX</code> o <code>en-US</code> según el idioma, 24 horas. Si el nombre de zona es inválido, el <code>catch</code> formatea sin zona y muestra <code>UTC?</code>.</td></tr>
+<tr><td class="c"><pre> $("s-clock").textContent=txt;
+ $("s-tz").textContent=tz||(Intl.DateTimeFormat().resolvedOptions().timeZone+(es?" (esta PC)":" (this PC)"));
+}
+setInterval(railTick,1000);</pre></td><td>Escribe la hora y la zona; sin hora de la placa, muestra la zona de esta PC con «(esta PC)». <code>setInterval</code> repite cada segundo.</td></tr>
+<tr><td class="c"><pre>function updateRail(d){
+ railClock.up=Number(d.uptime)||0;railClock.upAt=Date.now();
+ if(typeof d.epoch==="number"&amp;&amp;d.epoch&gt;0){railClock.epoch=d.epoch;railClock.epochAt=Date.now();}
+ if(typeof d.timezone==="string")railClock.tz=d.timezone;
+ railTick();</pre></td><td><code>updateRail(d)</code>, con cada respuesta de estado: guarda tiempo encendido, hora y zona con el instante de lectura, y redibuja.</td></tr>
+<tr><td class="c"><pre> $("s-ip").textContent=(d.ip||"0.0.0.0")+":"+(d.port||5060);
+ $("s-phones").textContent=typeof d.clientCount==="number"?d.clientCount:(d.clients||[]).length;
+ $("s-calls").textContent=typeof d.sessionCount==="number"?d.sessionCount:(d.sessions||[]).length;
+ if(d.version)$("pb-brand").title="fw "+d.version;
+}</pre></td><td>Rellena IP y puerto SIP, número de teléfonos registrados y llamadas, y pone la versión de firmware como <em>tooltip</em> de la marca.</td></tr>
+<tr><td class="c"><pre>function fetchStatus(){
+ if(document.hidden)return Promise.resolve();</pre></td><td><code>fetchStatus()</code>: no consulta si la pestaña está oculta.</td></tr>
+<tr><td class="c"><pre> return fetch("/api/status",{credentials:"same-origin"}).then(rj).then(d=&gt;{
+  failCount=0;
+  setOnline(true);
+  updateRail(d);
+  if(typeof renderBoard==="function"){try{renderBoard(d);}catch(x){if(window.console)console.error(x);}}
+  sig.status.set(d);</pre></td><td>Pide <code>/api/status</code> (sin sesión también responde, con menos datos). Si llega: marca en línea, actualiza la barra, deja que el Resumen dibuje (<code>renderBoard</code>, si existe) y publica en <code>sig.status</code>, lo que dispara los efectos de las secciones.</td></tr>
+<tr><td class="c"><pre> }).catch(()=&gt;{
+  failCount++;
+  if(failCount&gt;=2)setOnline(false);});</pre></td><td>Un fallo suma a <code>failCount</code>; con dos seguidos el panel se marca fuera de línea.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 365 líneas: CDR, OTA, música en espera, consola, alarmas, sesión, navegación y el arranque)</td></tr>
+<tr><td class="c"><pre>/* central-phone: the "Show advanced options" switch under the menu; remembered per browser. */
+(function(){</pre></td><td>Central Phone: el interruptor «Show advanced options» bajo el menú, recordado por navegador.</td></tr>
+<tr><td class="c"><pre> var k="pd-adv",c=$("adv-tog");
+ if(!c)return;</pre></td><td>La clave en <code>localStorage</code> es <code>pd-adv</code>; el interruptor es la casilla <code>#adv-tog</code> de <code>index.html</code>.</td></tr>
+<tr><td class="c"><pre> function ap(v){document.body.classList.toggle("show-adv",v);c.checked=v;}</pre></td><td><code>ap(v)</code> pone o quita la clase <code>show-adv</code> en <code>&lt;body&gt;</code>. El CSS (<code>web/app.css</code> línea 439) oculta todo lo marcado <code>class=&quot;adv&quot;</code> mientras no esté, y la línea 440 oculta los avisos <code>adv-off</code> cuando sí está.</td></tr>
+<tr><td class="c"><pre> var v=false;try{v=localStorage.getItem(k)==="1";}catch(e){}
+ ap(v);
+ c.onchange=()=&gt;{ap(c.checked);try{localStorage.setItem(k,c.checked?"1":"0");}catch(e){}};
+})();</pre></td><td>Lee el valor guardado (dentro de <code>try</code>: <code>localStorage</code> puede estar bloqueado), lo aplica y guarda cada cambio.</td></tr>
+</table>
+
+<p>Para marcar una opción como avanzada basta con envolverla en un elemento con <code>class="adv"</code> en su
+<code>sections/NN-*.html</code>; se puede poner al lado un <code>&lt;p class="hint adv-off"&gt;</code> que avise que hay
+opciones ocultas (así lo hacen <code>50-routing.html</code> y <code>90-console.html</code>).</p>
+
+<h3>13.5 Traducción: <code>web/app/02-i18n.js</code> y <code>01-lang-es.js</code></h3>
+<p>Todo el panel está escrito en inglés. El español no se escribe en las secciones: <code>01-lang-es.js</code> define
+un único objeto <code>I18N_ES</code> cuya clave es el texto en inglés <b>exactamente</b> como aparece en pantalla y cuyo
+valor es la traducción. <code>02-i18n.js</code> recorre el documento y reemplaza el texto de cada nodo, y un
+<code>MutationObserver</code> traduce también lo que las secciones escriben después. Ninguna sección tiene que llamar a
+nada para estar traducida.</p>
+
+<p class="src">web/app/02-i18n.js, líneas 1–80</p>
+<table class="ann">
+<tr><td class="c"><pre>/* 02-i18n.js: language and theme.
+   English is the source text of every section; Spanish comes from the I18N_ES table (01-lang-es.js).
+   Text is translated where it is shown, by node, so no section script has to change: the first pass
+   walks the page once, and a MutationObserver translates whatever the scripts write afterwards.
+   A message a script builds from pieces ("Extension " + n + " deleted.") is matched by its fixed
+   pieces (FRAG below). Switching back to English restores each node's original text.
+   Elements with translate=no, and the console (.term), are never touched. */</pre></td><td>Comentario original: inglés como fuente; traducción por nodo donde se muestra; los mensajes armados por partes se traducen por sus piezas fijas (<code>FRAG</code>); volver a inglés restaura el texto original; los elementos con <code>translate=no</code> y la consola (<code>.term</code>) nunca se tocan.</td></tr>
+<tr><td class="c"><pre>var I18N={lang:"en"};
+(function(){</pre></td><td><code>I18N</code> es global (lo usan otras secciones, por ejemplo <code>I18N.lang</code> en el reloj); el resto queda dentro de una función.</td></tr>
+<tr><td class="c"><pre> var D=window.I18N_ES||{};
+ var LKEY="pd-lang",TKEY="pd-theme";
+ var ATTRS=["title","placeholder","aria-label"];
+ var orig=new WeakMap();</pre></td><td><code>D</code> es la tabla en español. Claves de <code>localStorage</code> para idioma y tema. Atributos que también se traducen: <code>title</code>, <code>placeholder</code>, <code>aria-label</code>. <code>orig</code> recuerda, por nodo, el inglés original y el español puesto.</td></tr>
+<tr><td class="c"><pre> /* pieces used inside longer text: a prefix ending in ": ", or an edge-spaced piece of 8+ characters
+    (shorter ones such as " for " would turn half-matched English into a mix of both languages) */
+ var FRAG=Object.keys(D).filter(k=&gt;/\S:\s*$/.test(k)||(k.length&gt;=8&amp;&amp;/^\s|\s$/.test(k))).sort((a,b)=&gt;b.length-a.length);</pre></td><td><code>FRAG</code>: claves que pueden aparecer dentro de un texto más largo. Son las que terminan en <code>&quot;: &quot;</code> (un prefijo como «Error: ») o las de 8 caracteres o más que empiezan o terminan con espacio (por ejemplo <code>&quot;Password for &quot;</code>). Se ordenan de la más larga a la más corta para que una pieza corta no se coma parte de una larga.</td></tr>
+<tr><td class="c"><pre> function own(k){
+  return Object.prototype.hasOwnProperty.call(D,k);
+ }</pre></td><td><code>own(k)</code>: ¿existe la clave en la tabla? (sin heredar de <code>Object.prototype</code>).</td></tr>
+<tr><td class="c"><pre> function tr(s){
+  if(own(s))return D[s];</pre></td><td><code>tr(s)</code>, el traductor. Primero, coincidencia exacta.</td></tr>
+<tr><td class="c"><pre>  var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(s);
+  if(m[2]&amp;&amp;own(m[2]))return m[1]+D[m[2]]+m[3];</pre></td><td>Segundo, la misma cadena sin espacios al principio ni al final, conservando esos espacios en el resultado.</td></tr>
+<tr><td class="c"><pre> var c=m[2].replace(/\s+/g," ");
+ if(c!==m[2]){var r=tr(m[1]+c+m[3]);if(r!==null)return r;}</pre></td><td>Tercero, añadido por Central Phone: el colapso de espacios. El HTML de las secciones parte frases en varias líneas, así que el nodo de texto trae saltos y sangría por dentro; aquí toda racha de espacios se vuelve uno y se vuelve a intentar. Por eso las claves de la tabla se escriben con espacios simples.</td></tr>
+<tr><td class="c"><pre>  if(!/[A-Za-z]{2}/.test(s))return null;</pre></td><td>Si el texto no tiene al menos dos letras seguidas (números, símbolos) no se traduce.</td></tr>
+<tr><td class="c"><pre>  var out=s,hit=false;
+  FRAG.forEach(k=&gt;{if(out.indexOf(k)&gt;=0){out=out.split(k).join(D[k]);hit=true;}});
+  return hit?out:null;</pre></td><td>Último recurso: reemplazar cada pieza <code>FRAG</code> que aparezca. Así «Password for 1001» se vuelve «Contraseña de 1001». Devuelve <code>null</code> si nada coincidió.</td></tr>
+<tr><td class="c"><pre> }
+ I18N.t=s=&gt;(I18N.lang==="es"?(tr(s)||s):s);</pre></td><td><code>I18N.t(s)</code>: para el código que necesita la traducción de un texto suelto (por ejemplo una opción de <code>&lt;select&gt;</code> que se arma en JavaScript).</td></tr>
+<tr><td class="c"><pre> function skip(el){
+  return el.closest&amp;&amp;el.closest("[translate=no],.term,script,style,textarea");
+ }</pre></td><td><code>skip(el)</code>: no se traduce nada dentro de <code>[translate=no]</code>, de la consola, ni de <code>script</code>, <code>style</code> o <code>textarea</code>. Úsalo para nombres propios, IPs, contraseñas generadas o la zona horaria (el reloj lleva <code>translate=&quot;no&quot;</code> en <code>index.html</code> línea 26).</td></tr>
+<tr><td class="c"><pre> function textNode(n){
+  var rec=orig.get(n),cur=n.nodeValue;
+  if(rec&amp;&amp;cur===rec.es){if(I18N.lang!=="es")n.nodeValue=rec.en;return;}</pre></td><td><code>textNode(n)</code>: si el nodo tiene el español que pusimos y ahora el idioma es inglés, restaura el original.</td></tr>
+<tr><td class="c"><pre>  if(I18N.lang!=="es"||!cur||!/[A-Za-z]/.test(cur))return;
+  if(n.parentNode&amp;&amp;skip(n.parentNode))return;</pre></td><td>Sale si el idioma es inglés, si el texto no tiene letras o si está en una zona excluida.</td></tr>
+<tr><td class="c"><pre>  var es=tr(cur);
+  if(es!==null&amp;&amp;es!==cur){orig.set(n,{en:cur,es:es});n.nodeValue=es;}
+ }</pre></td><td>Traduce y, si cambió, recuerda el par inglés/español y escribe el español.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 21 líneas: <code>attrs()</code>, lo mismo para los tres atributos, y <code>walk()</code>, que recorre un subárbol con <code>TreeWalker</code>)</td></tr>
+<tr><td class="c"><pre> var obs=new MutationObserver(list=&gt;{
+  list.forEach(m=&gt;{
+   if(m.type==="characterData")textNode(m.target);
+   else if(m.type==="attributes")attrs(m.target);
+   else m.addedNodes.forEach(walk);});});</pre></td><td>El observador: un texto cambiado se retraduce, un atributo cambiado también, y un nodo agregado se recorre completo.</td></tr>
+<tr><td class="c"><pre> function setLang(l,save){
+  I18N.lang=l==="es"?"es":"en";
+  document.documentElement.lang=I18N.lang;
+  if(save)try{localStorage.setItem(LKEY,I18N.lang);}catch(e){}</pre></td><td><code>setLang(l, save)</code>: fija el idioma, el atributo <code>lang</code> del documento y, si se pide, lo guarda.</td></tr>
+<tr><td class="c"><pre>  obs.disconnect();
+  walk(document.body);</pre></td><td>Desconecta el observador (para no reaccionar a sus propios cambios) y recorre todo el cuerpo.</td></tr>
+<tr><td class="c"><pre>  var pn=" - "+(window.PD_PRODUCT||"Central Phone");
+  document.title=I18N.t(document.title.split(pn)[0])+pn;</pre></td><td>Traduce el título de la pestaña conservando el sufijo « - Central Phone».</td></tr>
+<tr><td class="c"><pre>  obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});
+  var b=$("lang-btn");
+  if(b)b.textContent=I18N.lang==="es"?"EN":"ES";
+ }</pre></td><td>Reconecta el observador y pone en el botón de idioma el idioma al que se cambiaría (ES o EN).</td></tr>
+</table>
+
+<p>Las líneas 85–94 eligen el idioma inicial: el guardado, o el que indique <code>?lang=es</code> en la dirección, y
+el tema según la preferencia del sistema.</p>
+<h4>Cómo añadir un texto nuevo con su traducción</h4>
+<ol>
+<li>Escribe el texto en inglés en el HTML de la sección o en el JavaScript (<code>textContent</code>,
+<code>setMsg(...)</code>, un <code>title</code>, un <code>placeholder</code>...).</li>
+<li>Agrega una línea a <code>web/app/01-lang-es.js</code>, dentro de <code>I18N_ES</code>, con la clave idéntica al texto
+que se verá: <code>"Save password": "Guardar contraseña",</code>. Si el texto en el HTML está partido en varias líneas,
+escribe la clave con espacios simples.</li>
+<li>Si el mensaje se arma con piezas (<code>"Password saved for "+x.extension+"."</code>), traduce la pieza fija con su
+espacio incluido: <code>"Password saved for ": "Contraseña guardada para ",</code>. Recuerda que una pieza solo cuenta
+como fragmento si termina en <code>": "</code> o mide 8 caracteres o más con espacio en un borde.</li>
+<li>Lo que no deba traducirse (datos, nombres, contraseñas) va en un elemento con <code>translate="no"</code>.</li>
+<li>Regenera <code>index_html.h</code> y revisa en la vista previa con <code>?lang=es</code>. Una clave que falta no da
+error: el texto simplemente se queda en inglés.</li>
+</ol>
+
+<h3>13.6 Una sección completa: el registrador en <code>web/app/30-devices.js</code></h3>
+<p>La sección Dispositivos muestra la lista de teléfonos que el registrador ha «adoptado». En modo <em>Learn</em> la
+placa acepta el REGISTER de cualquier teléfono nuevo y lo anota; en modo <em>Secure</em> exige autenticación
+<em>digest</em> (el teléfono debe responder al desafío 401 con la contraseña SIP de su extensión). Central Phone
+añadió el botón «Password» de cada fila, que abre un editor para asignar esa contraseña. Todo sale de
+<code>GET /api/registrar</code>: <code>devFetchRegistrar()</code> (línea 52) lo pide con <code>httpMethod</code> y pasa la
+respuesta a <code>renderRegistrar()</code>; las tablas e IDs (<code>reg-roster-body</code>, <code>reg-msg</code>...)
+están en <code>web/sections/30-devices.html</code>.</p>
+
+<p class="src">web/app/30-devices.js, líneas 59–126</p>
+<table class="ann">
+<tr><td class="c"><pre>function renderRegistrar(d){
+  d=d||{};
+  var mode=d.mode||"unknown";
+  $("reg-mode-cur").textContent=(d.attached===false)?"(SIP engine not attached yet)":mode;
+  if(d.attached!==false&amp;&amp;mode!=="unknown"){$("reg-mode").value=mode;}</pre></td><td>Recibe el JSON del registrador. Muestra el modo actual o, si el motor SIP aún no está enganchado (<code>attached:false</code>), lo dice; y sincroniza el <code>&lt;select&gt;</code> de modo.</td></tr>
+<tr><td class="c"><pre>  var body=$("reg-roster-body");
+  body.textContent="";</pre></td><td>Vacía el cuerpo de la tabla; se redibuja completa cada vez.</td></tr>
+<tr><td class="c"><pre>  var devs=d.devices||[];
+  var learned=0;
+  devs.forEach(x=&gt;{if(x.state!=="secured")learned++;});
+  $("reg-forget-all").setAttribute("aria-disabled",learned?"false":"true");</pre></td><td>Cuenta los teléfonos no asegurados y habilita o deshabilita «Forget all» con el atributo <code>aria-disabled</code>.</td></tr>
+<tr><td class="c"><pre>  if(!devs.length){
+    devEmptyRow(body,5,(mode==="learn")
+      ? "No phones adopted yet. Register one now and it will appear here."
+      : "No phones adopted. Switch to Learn mode to onboard them.");
+    return;
+  }</pre></td><td>Lista vacía: una fila con un mensaje que depende del modo. Ambos textos están en <code>I18N_ES</code>.</td></tr>
+<tr><td class="c"><pre>  devs.forEach(x=&gt;{
+    var tr=mk("tr");
+    devCell(tr,x.extension);
+    devCell(tr,x.mac);</pre></td><td>Por cada teléfono, una fila: extensión y MAC con <code>devCell()</code>, que usa <code>textContent</code> y pone una raya si no hay valor.</td></tr>
+<tr><td class="c"><pre>    var tdS=mk("td");
+    var sec=x.state==="secured";
+    var words=[sec?"secured":"learned"];
+    if(!sec)words.push(x.shared?"shared":x.locked?"locked":"unlocked");
+    if(x.online)words.push("online");
+    words.forEach((w,i)=&gt;{if(i)tdS.appendChild(document.createTextNode(" \u00b7 "));var s=mk("span");s.textContent=w;tdS.appendChild(s);});
+    tr.appendChild(tdS);</pre></td><td>Columna de estado: «secured» o «learned»; si no está asegurado, «shared», «locked» o «unlocked»; y «online» si está registrado ahora. Cada palabra va en su propio <code>&lt;span&gt;</code> para que el traductor las traduzca una por una.</td></tr>
+<tr><td class="c"><pre>    var tdP=mk("td");
+    var pw=mk("span");pw.className="tag "+(x.hasSecret?"ok":"standby");pw.textContent=x.hasSecret?"has password":"no password";
+    tdP.appendChild(pw);
+    tr.appendChild(tdP);</pre></td><td>Columna de contraseña (Central Phone): etiqueta verde «has password» o gris «no password», según <code>hasSecret</code>. El servidor nunca envía la contraseña, solo si existe.</td></tr>
+<tr><td class="c"><pre>    var tdA=mk("td");
+    var p=mk("button");
+    p.type="button";
+    p.className="btn";
+    p.textContent="Password";
+    p.setAttribute("data-needs","login");
+    p.setAttribute("aria-label","Password for "+x.extension);
+    p.onclick=()=&gt;devSecretEditor(tr,x);
+    tdA.appendChild(p);</pre></td><td>Botón «Password»: <code>data-needs=&quot;login&quot;</code> lo desactiva sin sesión; el <code>aria-label</code> «Password for 1001» se traduce por el fragmento <code>&quot;Password for &quot;</code>. Abre el editor de esta fila.</td></tr>
+<tr><td class="c"><pre>    if(!sec){
+      var b=mk("button");
+      b.type="button";
+      b.className="btn";
+      b.textContent="Secure";</pre></td><td>Botón «Secure», solo para teléfonos no asegurados.</td></tr>
+<tr><td class="c"><pre>      b.setAttribute("data-needs","login");
+      if(x.hasSecret){
+        b.title="Demand the password from this phone from now on";
+        b.onclick=()=&gt;{devRegistrarAction("secure",x.mac,b);};</pre></td><td>Con contraseña, asegura el teléfono con <code>POST /api/registrar/device action=secure</code>.</td></tr>
+<tr><td class="c"><pre>      }else{
+        b.title="Give the extension a password first";
+        b.disabled=true;
+        b.setAttribute("aria-describedby","reg-secure-why");
+      }
+      tdA.appendChild(b);
+    }</pre></td><td>Sin contraseña, el botón se muestra deshabilitado y apunta con <code>aria-describedby</code> a la explicación <code>#reg-secure-why</code>: no se puede exigir una contraseña que no existe.</td></tr>
+<tr><td class="c"><pre>    var f=mk("button");
+    f.type="button";
+    f.className="btn";
+    f.textContent="[ ARM ] Forget";
+    f.setAttribute("aria-label","[ ARM ] Forget "+x.mac);
+    f.onclick=()=&gt;{devRegistrarAction("forget",x.mac,f);};
+    tdA.appendChild(f);</pre></td><td>Botón «Forget»: rótulo <code>[ ARM ] Forget</code> porque es destructivo; <code>devRegistrarAction</code> usa <code>ui.arm</code>, que requiere un segundo clic para ejecutar.</td></tr>
+<tr><td class="c"><pre>    tr.appendChild(tdA);
+    body.appendChild(tr);
+  });
+}</pre></td><td>Agrega las celdas y la fila a la tabla.</td></tr>
+</table>
+
+<p>El editor de contraseña no es un diálogo: inserta una fila debajo del teléfono. Envía a
+<code>POST /api/registrar/secret</code> (la ruta del capítulo 12.4) con <code>action=set</code>, <code>generate</code> o
+<code>clear</code>.</p>
+
+<p class="src">web/app/30-devices.js, líneas 128–173</p>
+<table class="ann">
+<tr><td class="c"><pre>/* central-phone: the password editor opens as a row under the device. Save stores a typed password,
+   Generate draws one on the board and shows it once, Remove clears it (refused while secured). */
+function devSecretEditor(tr,x){</pre></td><td>Comentario y firma: <code>tr</code> es la fila del teléfono y <code>x</code> su objeto del JSON.</td></tr>
+<tr><td class="c"><pre>  if(!devGate("reg-msg"))return;</pre></td><td><code>devGate()</code> comprueba que hay sesión (o muestra por qué no) antes de seguir.</td></tr>
+<tr><td class="c"><pre>  var next=tr.nextSibling;
+  if(next&amp;&amp;next.classList&amp;&amp;next.classList.contains("pw-row")){next.remove();return;}</pre></td><td>Si el editor de esta fila ya está abierto (la fila siguiente tiene clase <code>pw-row</code>), lo cierra: el botón funciona como interruptor.</td></tr>
+<tr><td class="c"><pre>  var row=mk("tr");row.className="pw-row";
+  var td=mk("td");td.colSpan=5;
+  var wrap=mk("div");wrap.className="btns";
+  var field=mk("div");field.className="field";</pre></td><td>Crea la fila nueva con una celda que abarca las 5 columnas y los contenedores con las clases de estilo del panel.</td></tr>
+<tr><td class="c"><pre>  var lab=mk("label");lab.textContent="New SIP password for "+x.extension;
+  var inp=mk("input");inp.type="text";inp.autocomplete="off";inp.spellcheck=false;inp.setAttribute("translate","no");
+  inp.placeholder="8 to 64 characters, no spaces";
+  inp.id="pw-"+x.mac;lab.htmlFor=inp.id;
+  field.appendChild(lab);field.appendChild(inp);</pre></td><td>Etiqueta y campo. El campo lleva <code>translate=&quot;no&quot;</code> (lo que se escribe no es inglés), sin autocompletar ni corrector, y un <code>id</code> único por MAC enlazado a la etiqueta con <code>htmlFor</code>.</td></tr>
+<tr><td class="c"><pre>  function send(body,done){
+    post("/api/registrar/secret","extension="+encodeURIComponent(x.extension)+"&amp;"+body).then(t=&gt;{
+      var d=devParse(t);
+      done(d);
+      devFetchRegistrar();
+    }).catch(fm("reg-msg"));
+  }</pre></td><td><code>send()</code>: envía <code>extension=...&amp;</code> más la acción, URL-codificada, por <code>post()</code> (que añade <code>X-CSRF</code>). Al terminar llama a <code>done</code> y vuelve a pedir la lista, que redibuja la tabla. Los errores van a <code>reg-msg</code> con <code>fm()</code>.</td></tr>
+<tr><td class="c"><pre>  function btn(label,cls,fn){var b=mk("button");b.type="button";b.className="btn"+(cls?" "+cls:"");b.textContent=label;b.onclick=fn;return b;}</pre></td><td><code>btn()</code>: pequeño constructor de botones.</td></tr>
+<tr><td class="c"><pre>  wrap.appendChild(field);
+  wrap.appendChild(btn("Save password","btn-primary",()=&gt;{
+    var v=inp.value;
+    if(v.length&lt;8||v.length&gt;64||/\s/.test(v)){setMsg("reg-msg","A SIP password is 8 to 64 characters, no spaces.","");return;}
+    send("action=set&amp;secret="+encodeURIComponent(v),()=&gt;{inp.value="";setMsg("reg-msg","Password saved for "+x.extension+". Type it in the phone, then press Secure.","ok");});
+  }));</pre></td><td>Agrega el campo al contenedor. «Save password»: valida en el navegador lo mismo que el servidor (8 a 64 caracteres, sin espacios) y envía <code>action=set&amp;secret=...</code>. Al guardar, el mensaje recuerda el siguiente paso: escribirla en el teléfono y pulsar Secure.</td></tr>
+<tr><td class="c"><pre>  wrap.appendChild(btn("Generate","",()=&gt;{
+    send("action=generate",d=&gt;{
+      /* shown in the message area, not in this row: the roster is redrawn right after */
+      setMsg("reg-msg","Generated password for "+x.extension+" (shown only once): ","ok");
+      var code=mk("code");code.setAttribute("translate","no");code.textContent=d.secret||"";
+      var m=$("reg-msg");m.appendChild(code);
+      m.appendChild(document.createTextNode(" Type it in the phone, then press Secure."));
+    });
+  }));</pre></td><td>«Generate»: la placa genera la contraseña y la devuelve una sola vez en <code>d.secret</code>. Se muestra en el área de mensajes, no en la fila, porque la tabla se redibuja enseguida. Va en un <code>&lt;code translate=&quot;no&quot;&gt;</code> para que el traductor no la toque.</td></tr>
+<tr><td class="c"><pre>  if(x.hasSecret)wrap.appendChild(btn("Remove password","",()=&gt;{
+    send("action=clear",()=&gt;setMsg("reg-msg","Password removed from "+x.extension+".","ok"));
+  }));</pre></td><td>«Remove password», solo si ya tiene una (<code>action=clear</code>). El servidor lo rechaza si el teléfono está asegurado.</td></tr>
+<tr><td class="c"><pre>  td.appendChild(wrap);
+  row.appendChild(td);
+  tr.parentNode.insertBefore(row,tr.nextSibling);
+  inp.focus();
+}</pre></td><td>Inserta la fila después de la del teléfono y pone el foco en el campo.</td></tr>
+</table>
+
+<h3>13.7 Previsualizar el panel sin flashear: <code>tools/preview.py</code></h3>
+<p>Compilar y flashear para ver un cambio de CSS es lento. <code>tools/preview.py</code> levanta en tu PC un pequeño
+servidor que sirve la página armada desde <code>web/</code> (con las guardas de una compilación ESP32-S3 Wi-Fi normal:
+<code>POCKETDIAL_MULTICAST_PAGING=1</code> y <code>POCKETDIAL_HAS_WIFI=1</code>, sin perfil SBC) y reenvía todo lo demás
+(<code>/api/...</code>, <code>/setup/...</code>) a una placa real:</p>
+<pre>python3 tools/preview.py --board 192.168.1.50            # luego abre http://127.0.0.1:8080/
+python3 tools/preview.py --board 192.168.1.50 --port 9000 --bind 0.0.0.0</pre>
+<ul>
+<li>La página se vuelve a armar en cada carga (<code>build_page()</code> llama a <code>gen.assemble_segments()</code>, el
+mismo código del generador): edita <code>web/</code> y recarga el navegador. Si el armado falla, el navegador muestra el
+error del generador como un 500.</li>
+<li>Al reenviar, cambia <code>Host</code> por la placa y reescribe <code>Origin</code> y <code>Referer</code> para que
+apunten a ella, así <code>requireSameOrigin</code> los acepta; pide <code>Accept-Encoding: identity</code> y no reenvía
+las cabeceras de conexión. La cookie de sesión pasa tal cual, de modo que puedes iniciar sesión y guardar cambios
+reales en la placa.</li>
+<li>Con un firmware anterior a Central Phone, que no envía <code>csrf</code> en <code>/api/admin/status</code>,
+<code>old_firmware_csrf()</code> lo toma de la página de la propia placa y lo añade.</li>
+</ul>
+<div class="warn">La vista previa habla con una placa real: lo que guardes desde ella se guarda de verdad.</div>
+<h2 id="d-ota" data-part="Panel y API">14. Actualización OTA y almacenamiento</h2>
+<p>OTA (<em>over the air</em>) es actualizar el firmware por la red, sin cable USB. La memoria flash de 16 MB de la
+placa está dividida según <code>partitions.csv</code>; para OTA importan tres particiones:</p>
+<pre>
+nvs,        data, nvs,      0x9000,    0x6000      ← configuración (NVS, sección 14.3)
+otadata,    data, ota,      0xf000,    0x2000      ← cuál de las dos aplicaciones arranca
+phy_init,   data, phy,      0x11000,   0x1000
+ota_0,      app,  ota_0,    0x20000,   0x600000    ← aplicación A (6 MB)
+ota_1,      app,  ota_1,    0x620000,  0x600000    ← aplicación B (6 MB)
+coredump,   data, coredump, 0xC20000,  0x20000
+prompts,    data, 0x40,     0xC40000,  0x3BF000
+cfgseed,    data, 0x41,     0xFFF000,  0x1000
+</pre>
+<p>El esquema es A/B: mientras corre la aplicación de <code>ota_0</code>, la nueva se escribe en <code>ota_1</code> (o al
+revés). Solo al final, si la imagen está completa y es válida, se cambia <code>otadata</code> para que el próximo
+arranque use la otra partición. Si la escritura se corta a la mitad, la placa sigue arrancando la versión de siempre.</p>
+
+<h3>14.1 Recepción del firmware por HTTP</h3>
+<p>El panel (sección Mantenimiento, <code>web/app/85-maintenance.js</code> línea 96) sube el archivo <code>.bin</code>
+con <code>uploadBody("/api/ota/upload", file, ...)</code>: un <code>POST</code> con el binario crudo como cuerpo y la
+cabecera <code>X-CSRF</code>. Una imagen mide más de 1.5 MB y el camino normal de <code>handleClient()</code> rechaza
+cuerpos mayores de 16 KB, así que la subida se intercepta antes (líneas 962–1043 de <code>HttpServer.cpp</code>): en
+cuanto el primer <code>recv()</code> trae la línea de petición y todas las cabeceras, si es
+<code>POST /api/ota/upload</code> se analizan solo las cabeceras, se aplica <code>requireAdmin</code> con CSRF y rol
+<code>Owner</code> (subir firmware es lo más delicado que hace el servidor), se lee <code>Content-Length</code> sin el
+tope de 16 KB (con techo de 32 MB; sin longitud responde 411) y se pasa el control a <code>handleOtaUpload()</code>
+con lo que ya se había leído. <code>POST /api/moh/upload</code> (audio de música en espera) usa el mismo desvío.</p>
+<p>El cuerpo se consume con <code>streamBody()</code> (línea 7921): primero entrega los bytes del cuerpo que llegaron
+junto con las cabeceras y luego lee el resto del socket en trozos de 4 KB de un <code>std::vector</code> (no de la pila,
+que es de 4 KB), llamando a una función por cada trozo. Devuelve <code>false</code> si el cliente cerró antes de tiempo
+o si la función rechazó un trozo.</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 8692–8777</p>
+<table class="ann">
+<tr><td class="c"><pre>void HttpServer::handleOtaUpload(int sock, const std::string&amp; alreadyRead,
+                                 size_t bodyStart, size_t contentLength)
+{</pre></td><td>Recibe el socket, lo ya leído (cabeceras y quizá el principio del cuerpo), dónde empieza el cuerpo y su longitud declarada.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 11 líneas: comentario del issue #986: grabar flash detiene a las tareas que ejecutan desde flash, incluidas las del motor SIP (se midieron bloqueos de 93 a 296 ms); por eso se rechaza la subida con una llamada en curso, comprobándolo una sola vez al inicio)</td></tr>
+<tr><td class="c"><pre>  if (RequestsHandler* h = _handler.load(std::memory_order_acquire); h &amp;&amp; h-&gt;hasLiveCall())
+  {
+    sendResponse(sock, 409, "Conflict", "application/json",
+                 "{\"error\":\"busy\",\"message\":\"call in progress; firmware upload "
+                 "refused until no call is up or ringing\"}");
+    return;
+  }</pre></td><td>Si hay una llamada activa o timbrando, responde <code>409 busy</code> y no lee el cuerpo. Protege una llamada de emergencia de los cortes que causa la escritura en flash. El operador reintenta con la línea libre.</td></tr>
+<tr><td class="c"><pre>  const char*  prefix    = (bodyStart &lt;= alreadyRead.size())
+                               ? alreadyRead.data() + bodyStart : nullptr;
+  const size_t prefixLen = (bodyStart &lt;= alreadyRead.size())
+                               ? alreadyRead.size() - bodyStart : 0;</pre></td><td>Puntero y longitud de la parte del cuerpo que ya llegó junto con las cabeceras.</td></tr>
+<tr><td class="c"><pre>#if defined(ESP_PLATFORM)
+  // Device path: stream the body straight into the inactive OTA slot.
+  OtaUpdater ota;</pre></td><td>Solo en la placa: crea el <code>OtaUpdater</code>, la envoltura de la API de ESP-IDF (siguiente fragmento).</td></tr>
+<tr><td class="c"><pre>  if (!ota.begin(contentLength))
+  {
+    // Drain the body so the client's send completes and we can reply cleanly
+    // instead of resetting the connection mid-upload.
+    streamBody(sock, prefix, prefixLen, contentLength,
+               [](const uint8_t*, size_t) { return true; });
+    sendResponse(sock, 500, "Internal Server Error", "application/json",
+                 "{\"error\":\"ota begin failed: " + jsonEscape(ota.lastError()) + "\"}");
+    return;
+  }</pre></td><td><code>begin()</code> elige la partición inactiva y la prepara. Si falla, igual consume todo el cuerpo (con una función que lo descarta) para que el cliente termine de enviar y reciba una respuesta limpia, no un reinicio de conexión; luego responde 500 con el motivo.</td></tr>
+<tr><td class="c"><pre>  bool writeOk = streamBody(sock, prefix, prefixLen, contentLength,
+    [&amp;ota](const uint8_t* p, size_t n) { return ota.write(p, n); });</pre></td><td>Transmite el cuerpo: cada trozo de 4 KB va directo a <code>ota.write()</code>, que lo graba en flash. El firmware nunca está entero en RAM.</td></tr>
+<tr><td class="c"><pre>  if (!writeOk)
+  {
+    ota.abort();
+    sendResponse(sock, 400, "Bad Request", "application/json",
+                 "{\"error\":\"incomplete upload or flash write failed: "
+                 + jsonEscape(ota.lastError()) + "\"}");
+    return;
+  }</pre></td><td>Si el envío quedó incompleto o una escritura falló, <code>abort()</code> libera la sesión OTA y responde 400. La partición activa no se tocó.</td></tr>
+<tr><td class="c"><pre>  if (!ota.end())
+  {
+    // end() already released the handle; report the validation error.
+    sendResponse(sock, 422, "Unprocessable Entity", "application/json",
+                 "{\"error\":\"image rejected: " + jsonEscape(ota.lastError()) + "\"}");
+    return;
+  }</pre></td><td><code>end()</code> cierra la escritura y valida la imagen. Una imagen corrupta o que no es de este chip responde <code>422 image rejected</code>.</td></tr>
+<tr><td class="c"><pre>  if (!ota.activate())
+  {
+    sendResponse(sock, 500, "Internal Server Error", "application/json",
+                 "{\"error\":\"activate failed: " + jsonEscape(ota.lastError()) + "\"}");
+    return;
+  }</pre></td><td><code>activate()</code> escribe en <code>otadata</code> que el próximo arranque use la partición recién grabada.</td></tr>
+<tr><td class="c"><pre>  std::ostringstream json;
+  json &lt;&lt; "{\"status\":\"ok\",\"bytes\":" &lt;&lt; ota.bytesWritten()
+       &lt;&lt; ",\"rebootRequired\":true"
+       &lt;&lt; ",\"nextPartition\":\"" &lt;&lt; jsonEscape(OtaUpdater::nextUpdatePartitionLabel()) &lt;&lt; "\""
+       &lt;&lt; ",\"message\":\"image staged; POST /api/ota/reboot to boot it\"}";
+  sendResponse(sock, 200, "OK", "application/json", json.str());</pre></td><td>Responde 200 con los bytes escritos, <code>rebootRequired:true</code> y la etiqueta de partición. No reinicia: el panel lo pide después con <code>POST /api/ota/reboot</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 11 líneas: versión de PC: consume el cuerpo y responde <code>501 OTA only available on device</code>; no simula éxito para que ninguna herramienta lo confunda con una actualización real)</td></tr>
+<tr><td class="c"><pre>}</pre></td><td>Al volver, <code>handleClient()</code> cierra el socket.</td></tr>
+</table>
+
+<p>El reinicio lo hace <code>sendApiOtaReboot()</code> (línea 8893), protegida con sesión y CSRF. Si hay
+imagen preparada (la partición de arranque ya no es la que corre) responde 200 y crea una tarea
+<code>ota_reboot</code> que espera 1 s, para que la respuesta llegue al navegador, y llama a
+<code>esp_restart()</code>. Si en ese momento hay una llamada de emergencia, la tarea espera a que termine (issue
+#652). Sin imagen preparada, la misma ruta sirve como «reiniciar» normal, pero exige <code>confirm=1</code> y se niega
+durante una llamada de emergencia.</p>
+
+<h3>14.2 <code>OtaUpdater</code>: escribir, validar, activar</h3>
+<p><code>src/Helpers/OtaUpdater.cpp</code> es una capa delgada sobre <code>esp_ota_ops.h</code> de ESP-IDF. Cada llamada
+de IDF se revisa y el error queda en <code>_lastError</code> (lo que el servidor devuelve en el JSON); la clase nunca
+reinicia ni aborta por su cuenta. En la compilación de PC hay una implementación falsa con las mismas firmas (líneas
+204–277). Una bandera global atómica, <code>s_inProgress</code>, permite a otras partes preguntar
+<code>OtaUpdater::isUpdateInProgress()</code>.</p>
+
+<p class="src">src/Helpers/OtaUpdater.cpp, líneas 47–108</p>
+<table class="ann">
+<tr><td class="c"><pre>bool OtaUpdater::begin(size_t totalSize)
+{
+  if (_inProgress)
+  {
+    _lastError = "OTA session already in progress";
+    return false;
+  }</pre></td><td><code>begin(totalSize)</code>: no se permiten dos sesiones a la vez en el mismo objeto.</td></tr>
+<tr><td class="c"><pre>  _bytesWritten  = 0;
+  _expectedSize  = totalSize;
+  _updatePending = false;
+  _lastError.clear();</pre></td><td>Reinicia contadores y el estado de error.</td></tr>
+<tr><td class="c"><pre>  const esp_partition_t* part = esp_ota_get_next_update_partition(nullptr);
+  if (part == nullptr)
+  {
+    _lastError = "no OTA update partition available (check partition table)";
+    return false;
+  }</pre></td><td><code>esp_ota_get_next_update_partition(nullptr)</code> devuelve la partición OTA que NO está corriendo (si corre <code>ota_0</code>, <code>ota_1</code>). Sin ella, la tabla de particiones no admite OTA.</td></tr>
+<tr><td class="c"><pre>  // Pass the known size so the IDF can erase exactly what it needs; if we don't
+  // know it, OTA_SIZE_UNKNOWN makes esp_ota_begin erase the whole slot lazily.
+  const size_t imageSize = (totalSize &gt; 0) ? totalSize : OTA_SIZE_UNKNOWN;</pre></td><td>Con el tamaño conocido, IDF borra solo los sectores necesarios; con <code>OTA_SIZE_UNKNOWN</code> borraría la partición entera.</td></tr>
+<tr><td class="c"><pre>  esp_ota_handle_t handle = 0;
+  esp_err_t err = esp_ota_begin(part, imageSize, &amp;handle);
+  if (err != ESP_OK)
+  {
+    _lastError = std::string("esp_ota_begin failed: ") + esp_err_to_name(err);
+    return false;
+  }</pre></td><td><code>esp_ota_begin()</code> borra esa zona de flash y abre una sesión; devuelve un <em>handle</em>. Un error se traduce a texto con <code>esp_err_to_name</code>.</td></tr>
+<tr><td class="c"><pre>  _updatePart = part;
+  _otaHandle  = static_cast&lt;uint64_t&gt;(handle);
+  _inProgress = true;
+  s_inProgress.store(true, std::memory_order_relaxed);
+  return true;
+}</pre></td><td>Guarda la partición y el <em>handle</em> (en el encabezado se guarda como <code>uint64_t</code> para no incluir tipos de IDF en el <code>.hpp</code>; <code>toHandle()</code> de la línea 32 lo convierte de vuelta) y marca la sesión en curso.</td></tr>
+<tr><td class="c"><pre>bool OtaUpdater::write(const uint8_t* data, size_t len)
+{
+  if (!_inProgress)
+  {
+    _lastError = "OTA write before begin()";
+    return false;
+  }</pre></td><td><code>write(data, len)</code>: escribir sin <code>begin()</code> es un error.</td></tr>
+<tr><td class="c"><pre>  if (data == nullptr || len == 0)
+  {
+    // Treat an empty chunk as a no-op success (e.g. a 0-byte recv slice).
+    return true;
+  }</pre></td><td>Un trozo vacío se acepta sin hacer nada.</td></tr>
+<tr><td class="c"><pre>  esp_err_t err = esp_ota_write(toHandle(_otaHandle), data, len);
+  if (err != ESP_OK)
+  {
+    _lastError = std::string("esp_ota_write failed: ") + esp_err_to_name(err);
+    return false;
+  }</pre></td><td><code>esp_ota_write()</code> graba el trozo a continuación de lo anterior.</td></tr>
+<tr><td class="c"><pre>  _bytesWritten += len;
+  return true;
+}</pre></td><td>Cuenta los bytes escritos (es el <code>bytes</code> de la respuesta).</td></tr>
+</table>
+
+<p class="src">src/Helpers/OtaUpdater.cpp, líneas 110–202</p>
+<table class="ann">
+<tr><td class="c"><pre>bool OtaUpdater::end()
+{
+  if (!_inProgress)
+  {
+    _lastError = "OTA end() without an active session";
+    return false;
+  }</pre></td><td><code>end()</code>: solo con una sesión abierta.</td></tr>
+<tr><td class="c"><pre>  esp_err_t err = esp_ota_end(toHandle(_otaHandle));
+  // Whether end() succeeds or fails, the handle is consumed by esp_ota_end.
+  _inProgress = false;
+  s_inProgress.store(false, std::memory_order_relaxed);
+  _otaHandle  = 0;</pre></td><td><code>esp_ota_end()</code> termina la escritura y valida la imagen completa. Pase lo que pase, el <em>handle</em> queda consumido, así que la sesión se da por cerrada.</td></tr>
+<tr><td class="c"><pre>  if (err != ESP_OK)
+  {
+    if (err == ESP_ERR_OTA_VALIDATE_FAILED)
+      _lastError = "image validation failed (corrupt or wrong magic)";
+    else
+      _lastError = std::string("esp_ota_end failed: ") + esp_err_to_name(err);
+    return false;
+  }
+  return true;
+}</pre></td><td>Un error de validación (<code>ESP_ERR_OTA_VALIDATE_FAILED</code>) se explica como imagen corrupta o de otro chip; cualquier otro, con su nombre.</td></tr>
+<tr><td class="c"><pre>bool OtaUpdater::activate()
+{
+  if (_inProgress)
+  {
+    _lastError = "activate() called before end()";
+    return false;
+  }</pre></td><td><code>activate()</code>: solo después de <code>end()</code>.</td></tr>
+<tr><td class="c"><pre>  const esp_partition_t* part = static_cast&lt;const esp_partition_t*&gt;(_updatePart);
+  if (part == nullptr)
+  {
+    _lastError = "no written partition to activate";
+    return false;
+  }</pre></td><td>Recupera la partición recién escrita (guardada como puntero sin tipo).</td></tr>
+<tr><td class="c"><pre>  esp_err_t err = esp_ota_set_boot_partition(part);
+  if (err != ESP_OK)
+  {
+    _lastError = std::string("esp_ota_set_boot_partition failed: ") + esp_err_to_name(err);
+    return false;
+  }</pre></td><td><code>esp_ota_set_boot_partition()</code> escribe <code>otadata</code>: desde ahora el cargador de arranque elegirá esta partición. Es el único paso que cambia qué firmware arranca.</td></tr>
+<tr><td class="c"><pre>  _updatePending = true;
+  return true;
+}</pre></td><td>Queda marcado que hay una actualización pendiente de reinicio.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 29 líneas: <code>abort()</code> (llama a <code>esp_ota_abort()</code> para liberar la sesión) y las funciones que devuelven la etiqueta de la partición en marcha, la siguiente y la de arranque)</td></tr>
+<tr><td class="c"><pre>bool OtaUpdater::isPendingVerify()
+{
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  if (running == nullptr) return false;
+
+  esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+  if (esp_ota_get_state_partition(running, &amp;state) != ESP_OK) return false;
+  return state == ESP_OTA_IMG_PENDING_VERIFY;
+}</pre></td><td><code>isPendingVerify()</code>: pregunta a IDF el estado de la imagen que corre. <code>ESP_OTA_IMG_PENDING_VERIFY</code> significa «arrancó por primera vez tras una actualización y nadie ha confirmado que funciona».</td></tr>
+<tr><td class="c"><pre>bool OtaUpdater::markValid()
+{
+  esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+  return err == ESP_OK;
+}</pre></td><td><code>markValid()</code>: confirma la imagen con <code>esp_ota_mark_app_valid_cancel_rollback()</code>; a partir de ahí ya no habrá vuelta atrás automática.</td></tr>
+</table>
+
+<h4>Rollback: volver atrás si la imagen nueva no sirve</h4>
+<p><code>sdkconfig.defaults</code> (línea 106) activa <code>CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y</code>. Con esa
+opción, ESP-IDF arranca la imagen nueva en estado «pendiente de verificar»; si la aplicación se reinicia antes de
+confirmarla, el cargador de arranque vuelve a la partición anterior. La confirmación está en la tarea HTTP de
+<code>main/esp_main.cpp</code>, justo después de arrancar el servidor:</p>
+
+<p class="src">main/esp_main.cpp, líneas 328–356</p>
+<table class="ann">
+<tr><td class="c"><pre>    // OTA rollback confirmation: the dashboard + SIP engine are up. After a few
+    // seconds of healthy operation, mark this firmware image valid so the
+    // bootloader keeps it (rollback is armed by
+    // CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE; a crash/boot-loop before this point
+    // rolls back to the previous slot). No-op unless the image is pending verify.</pre></td><td>Comentario original: con el panel y el motor SIP arriba, tras unos segundos de funcionamiento sano se marca la imagen como válida para que el cargador la conserve. Un fallo o un ciclo de reinicios antes de este punto vuelve a la partición anterior.</td></tr>
+<tr><td class="c"><pre>    int otaSettleSec = 0;
+    bool otaConfirmed = false;
+    bool handlerAttached = false;</pre></td><td>Contador de segundos y dos banderas de «ya hecho».</td></tr>
+<tr><td class="c"><pre>    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(1000));</pre></td><td>Esta tarea se queda en un bucle de 1 segundo para siempre (el servidor HTTP corre en sus propios hilos).</td></tr>
+<tr><td class="c"><pre>        SipServer* srv = g_sipServer.load(std::memory_order_acquire);
+        if (!handlerAttached &amp;&amp; srv != nullptr) {
+            http.attachHandler(&amp;srv-&gt;getHandler());
+            // Issue #164: push the persisted ITSP trunk settings into the
+            // engine now that it exists. Without this the trunk stays at
+            // Config{} (disabled) until someone re-saves the form, so a
+            // configured trunk would silently not survive a reboot.
+            srv-&gt;getHandler().applyStoredTrunkConfig();
+            handlerAttached = true;
+            ESP_LOGI("HttpTask", "Dashboard: live SIP registrar attached");
+        }</pre></td><td>En cuanto existe el <code>SipServer</code>, engancha su <code>RequestsHandler</code> al servidor HTTP (desde entonces las rutas pueden usar <code>_handler</code>) y aplica la configuración de troncal guardada.</td></tr>
+<tr><td class="c"><pre>        if (!otaConfirmed &amp;&amp; ++otaSettleSec &gt;= 5) {
+            otaConfirmed = true;</pre></td><td>A los 5 segundos, una sola vez...</td></tr>
+<tr><td class="c"><pre>            if (OtaUpdater::isPendingVerify()) {
+                OtaUpdater::markValid();
+                ESP_LOGI("HttpTask", "OTA: new image confirmed valid after healthy boot");
+            }
+        }
+    }</pre></td><td>...si la imagen está pendiente de verificar, la confirma con <code>markValid()</code>. En un arranque normal no hace nada. El estado también se ve en <code>GET /api/ota/status</code> (<code>pendingVerify</code>, línea 8804 de <code>HttpServer.cpp</code>).</td></tr>
+</table>
+
+<pre>
+ panel ──POST /api/ota/upload──► handleOtaUpload
+                                   begin()  → esp_ota_begin(ota_1)        (borra la partición inactiva)
+                                   write()* → esp_ota_write               (trozos de 4 KB)
+                                   end()    → esp_ota_end                 (valida)
+                                   activate → esp_ota_set_boot_partition  (otadata → ota_1)
+ panel ──POST /api/ota/reboot──► tarea ota_reboot: 1 s → esp_restart()
+ arranque en ota_1 (PENDING_VERIFY) ── 5 s sanos ──► markValid()  ✔
+                                    └─ falla antes ──► el cargador vuelve a ota_0
+</pre>
+
+<h3>14.3 NVS: dónde se guarda la configuración</h3>
+<p>NVS (<em>non-volatile storage</em>) es el almacén clave-valor de ESP-IDF, en la partición <code>nvs</code>. Las
+claves se agrupan en espacios de nombres (<em>namespaces</em>) de hasta 15 caracteres; se abre uno con
+<code>nvs_open(nombre, modo, &amp;handle)</code>, se lee o escribe con <code>nvs_get_*</code>/<code>nvs_set_*</code> y se
+confirma con <code>nvs_commit()</code>. <code>main/esp_main.cpp</code> inicializa la partición con
+<code>nvs_flash_init()</code> (línea 414). En la compilación de PC los almacenes guardan en memoria o en archivos, con
+las mismas funciones públicas.</p>
+<p>Esta tabla sale de buscar <code>nvs_open</code> en <code>src/</code> y <code>main/</code>. El espacio
+<code>pbxcfg</code> es <code>pbxpersist::kNvsNamespace</code> (<code>src/SIP/PbxPersist.hpp</code> línea 16), y varios
+archivos lo declaran también como su propia constante con el mismo valor.</p>
+<table>
+<tr><th>Espacio</th><th>Archivo</th><th>Qué guarda (claves)</th></tr>
+<tr><td><code>storage</code></td><td><code>src/Helpers/AdminAuth.cpp</code></td><td>Credencial de administrador (<code>admin_user</code>, <code>admin_pw_salt</code>, <code>admin_pw_hash</code>), PIN DTMF (<code>admin_pin_salt</code>, <code>admin_pin_hash</code>) y cuenta de propietario (<code>owner_user</code>, <code>owner_pw_salt</code>, <code>owner_pw_hash</code>). Solo hashes con sal, nunca la contraseña.</td></tr>
+<tr><td><code>storage</code></td><td><code>src/Helpers/DeviceConfig.cpp</code></td><td>Seguridad del punto de acceso (<code>ap_secure</code>, <code>ap_psk</code>), generación de la semilla de instalación (<code>cfgseed_gen</code>) y datos Wi-Fi.</td></tr>
+<tr><td><code>storage</code></td><td><code>src/Helpers/HttpServer.cpp</code>, <code>main/esp_main.cpp</code>, <code>main/esp_main_display.cpp</code>, <code>src/SIP/DtmfFeatureCodes.cpp</code></td><td>Wi-Fi: <code>wifi_mode</code> (1 estación, 2 AP), <code>wifi_ssid</code>, <code>wifi_pass</code>; además <code>provisioned</code> y <code>decayed</code> en el arranque.</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/SIP/Registrar.cpp</code></td><td>Teléfonos adoptados (<code>devices</code>, escrito por el NvsWriter) y modo del registrador (<code>reg_mode</code>, que también escribe <code>DeviceConfig.cpp</code>).</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/SIP/PbxFeatureConfig.cpp</code></td><td>Desvíos (<code>forwards</code>, por el NvsWriter), E911 (<code>e911</code>), plan de marcación (<code>dplan</code>), grupos (<code>groups</code>), zonas y voceo multicast (<code>pzones</code>, <code>mcastpage</code>), modo SBC (<code>sbcmode</code>), buzón (<code>vmenabled</code>).</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/SIP/DtmfFeatureCodes.cpp</code></td><td>Extensión administradora del menú DTMF (<code>admin_ext</code>).</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/SIP/PnpResponder.cpp</code></td><td>Modo de SIP PnP (<code>pnp_mode</code>).</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/Helpers/TrunkConfigStore.cpp</code></td><td>Troncal: <code>trunk_en</code>, <code>trunk_host</code>, <code>trunk_port</code>, <code>trunk_proxy</code>, <code>trunk_pxport</code>, <code>trunk_from</code>, <code>trunk_cid</code>, <code>trunk_authid</code>, <code>trunk_pass</code> (en claro: es la contraseña que se le presenta al proveedor).</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/Helpers/EmailConfigStore.cpp</code></td><td>Correo: <code>smtp_host</code>, <code>smtp_port</code>, <code>smtp_user</code>, <code>smtp_pass</code>, <code>smtp_from</code>, <code>smtp_to</code>, <code>smtp_mode</code>, <code>smtp_auth</code>, <code>smtp_insecure</code>, <code>smtp_ca_pem</code>, <code>gsa_email</code>, <code>gsa_key</code>.</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/Helpers/Syslog.cpp</code></td><td>Servidor syslog remoto (<code>syslog_host</code>, <code>syslog_port</code>).</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/Helpers/TimezoneConfig.cpp</code></td><td>Zona horaria del panel (<code>tz_name</code>), añadida por Central Phone.</td></tr>
+<tr><td><code>pbxcfg</code></td><td><code>src/Helpers/NvsWriter.cpp</code></td><td>No es dueño de claves: escribe <code>devices</code> y <code>forwards</code> por cuenta de los anteriores (sección 14.4).</td></tr>
+<tr><td><code>sipauth</code></td><td><code>src/Helpers/SipSecretStore.cpp</code></td><td>Contraseñas SIP por extensión, guardadas como HA1 de <em>digest</em> en claves <code>ext_</code> + extensión, más un índice <code>idx</code>.</td></tr>
+<tr><td><code>tapicfg</code></td><td><code>src/SIP/TelephonyApiConfig.cpp</code></td><td>Ranuras de configuración de la API de telefonía y la activa (<code>active</code>).</td></tr>
+<tr><td><code>didmap</code></td><td><code>src/SIP/DidMapping.cpp</code></td><td>Tabla de números DID → extensión, por ranura.</td></tr>
+<tr><td><code>cdrlog</code></td><td><code>src/SIP/CdrRing.cpp</code></td><td>Registro de llamadas (CDR) en anillo (<code>ringb</code>; <code>ring</code> es el formato anterior).</td></tr>
+</table>
+<div class="note">Antes de crear una clave nueva, busca su nombre con <code>grep -rn '"nombre"' src main</code>: dos
+módulos que comparten espacio (<code>pbxcfg</code> o <code>storage</code>) no deben usar la misma clave. NVS limita las
+claves a 15 caracteres y una cadena a 4000 bytes (<code>nvswriter::kNvsStrMax</code>).</div>
+
+<h3>14.4 Escrituras en una tarea aparte: <code>FlashWriter</code> y <code>NvsWriter</code></h3>
+<p>Escribir en flash tiene dos problemas en esta placa:</p>
+<ol>
+<li><b>Es lento y bloquea.</b> Un <code>nvs_set_str</code> + <code>nvs_commit</code> tarda decenas de milisegundos, y
+más si NVS tiene que compactar una página. La adopción de un teléfono en un REGISTER y los códigos *72/*73 (desvío)
+escribían en NVS con <code>RequestsHandler::_mutex</code> tomado, y todas las demás tareas que necesitan ese mutex,
+incluidas las de audio cada 20 ms y la ruta de emergencias, esperaban detrás (comentario inicial de
+<code>src/Helpers/NvsWriterLogic.hpp</code>, issue #986).</li>
+<li><b>No se puede hacer desde cualquier tarea.</b> Mientras se escribe en flash, la caché de flash se desactiva, y una
+tarea cuya pila está en PSRAM falla en ese momento. Varias tareas del proyecto tienen la pila en PSRAM para ahorrar RAM
+interna. La regla (issue #277, <code>src/SIP/PsramTask.hpp</code>): una tarea con pila en PSRAM nunca debe tocar flash,
+ni directa ni indirectamente.</li>
+</ol>
+<p>La solución: quien quiere guardar solo copia los datos a un búfer fijo y avisa; una única tarea con pila normal en
+RAM interna, <code>flash_writer</code>, hace las escrituras reales. Los productores son el anillo de CDR
+(<code>CdrRing::persist()</code>) y <code>nvswriter::stage()</code>, que llaman <code>Registrar::persistDevices()</code>,
+<code>PbxFeatureConfig::persistForwards()</code>, <code>DidMapping</code> y <code>TelephonyApiConfig</code>.</p>
+
+<p class="src">src/Helpers/FlashWriter.cpp, líneas 15–62</p>
+<table class="ann">
+<tr><td class="c"><pre>namespace flashwriter
+{
+namespace
+{
+  std::atomic&lt;TaskHandle_t&gt;&amp; taskHandle()
+  {
+    static std::atomic&lt;TaskHandle_t&gt; h{nullptr};
+    return h;
+  }</pre></td><td>El <em>handle</em> de la tarea, atómico y estático dentro de una función (se crea al primer uso).</td></tr>
+<tr><td class="c"><pre>  void flashWriterTask(void*)
+  {
+    for (;;)
+    {</pre></td><td>El cuerpo de la tarea: un bucle infinito.</td></tr>
+<tr><td class="c"><pre>      // Defense in depth (#277): created with a plain stack below, so this
+      // never fires unless someone changes that call without reading
+      // PsramTask.hpp first.
+      PD_ASSERT_NOT_PSRAM_STACK();</pre></td><td>Defensa extra (#277): <code>PD_ASSERT_NOT_PSRAM_STACK()</code> comprueba que la pila de esta tarea no esté en PSRAM; si alguien cambiara la creación de abajo, fallaría aquí con un mensaje claro en vez de un error críptico dentro de IDF.</td></tr>
+<tr><td class="c"><pre>      // The pass before the wait, so the first one runs on entry.
+      (void)passOnce&lt;&amp;CdrRing::writePending, &amp;nvswriter::writePending&gt;();</pre></td><td>Una pasada: <code>passOnce</code> llama, en este orden, a <code>CdrRing::writePending</code> y a <code>nvswriter::writePending</code>. Cada fuente escribe como máximo una unidad por cola y por pasada, así una fuente muy activa no puede dejar sin turno a la otra. La pasada va antes de esperar, para atender lo que se haya acumulado durante el arranque.</td></tr>
+<tr><td class="c"><pre>      (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    }
+  }
+}</pre></td><td>Duerme hasta recibir una notificación (<code>wake()</code>). Un aviso que llega durante una pasada no se pierde: la siguiente espera regresa de inmediato.</td></tr>
+<tr><td class="c"><pre>bool start()
+{
+  if (taskHandle().load(std::memory_order_acquire) != nullptr) return true;</pre></td><td><code>start()</code> es idempotente: si la tarea ya existe no hace nada.</td></tr>
+<tr><td class="c"><pre>  // PLAIN stack (no PD_TASK_STACK_CAPS): this task does every flash write for
+  // the CDR ring and the NVS writer's keys -- see PsramTask.hpp. 6144 B is what
+  // cdr_persist and nvs_writer each had: the deepest chain of the two, not their
+  // sum. The static gate stops at the IDF nvs_* calls, so stackHwm_flash_writer
+  // on /api/status is the figure to size it by.</pre></td><td>Comentario: pila normal (sin <code>PD_TASK_STACK_CAPS</code>, que la pondría en PSRAM) de 6144 bytes, lo que tenían las dos tareas que esta sustituyó.</td></tr>
+<tr><td class="c"><pre>  TaskHandle_t h = nullptr;
+  if (xTaskCreatePinnedToCore(flashWriterTask, "flash_writer", 6144, nullptr, 1, &amp;h, 0) != pdPASS)
+  {
+    ESP_LOGE("flash_writer", "xTaskCreate flash_writer failed");
+    return false;
+  }</pre></td><td>Crea la tarea <code>flash_writer</code> con prioridad 1 (baja), fijada al núcleo 0. Si no se puede crear, lo registra y devuelve <code>false</code>; quien llama deshace lo que preparó.</td></tr>
+<tr><td class="c"><pre>  taskHandle().store(h, std::memory_order_release);
+  return true;
+}</pre></td><td>Publica el <em>handle</em> con <code>release</code> para que otros hilos lo vean ya inicializado.</td></tr>
+<tr><td class="c"><pre>void wake()
+{
+  const TaskHandle_t h = taskHandle().load(std::memory_order_acquire);
+  if (h != nullptr) xTaskNotifyGive(h);   // never blocks
+}</pre></td><td><code>wake()</code>: notifica a la tarea. <code>xTaskNotifyGive</code> nunca bloquea, así que se puede llamar con el mutex del motor tomado.</td></tr>
+</table>
+
+<p>La política de <code>NvsWriter</code> está en <code>src/Helpers/NvsWriterLogic.hpp</code>, sin nada de FreeRTOS, para
+que las pruebas de PC ejecuten el mismo código. Hay cuatro claves lógicas (<code>Key::Devices</code>,
+<code>Forwards</code>, <code>DidMap</code>, <code>Telephony</code>) y cada una tiene su propia cola de profundidad 1:
+si llega una instantánea nueva antes de que se escriba la anterior, la reemplaza (gana la última, que es lo correcto
+para un estado completo). <code>nvswriter::stage()</code> (<code>NvsWriter.cpp</code> línea 286) devuelve
+<code>NotRunning</code> si el escritor no arrancó y, cuando el <code>Stager</code> acepta, llama a
+<code>flashwriter::wake()</code>.</p>
+
+<p class="src">src/Helpers/NvsWriterLogic.hpp, líneas 190–254</p>
+<table class="ann">
+<tr><td class="c"><pre>    // `fill(BlobWriter&amp;)` serialises into the key's staging slot. A refused
+    // stage leaves whatever the queue already holds untouched.
+    template &lt;class Fill&gt;
+    StageResult stage(Key k, Fill&amp;&amp; fill)</pre></td><td><code>stage(k, fill)</code>: <code>fill</code> es una función que serializa la tabla en un <code>BlobWriter</code>. Corre en el hilo que llama, con <code>_mutex</code> tomado.</td></tr>
+<tr><td class="c"><pre>    {
+      if (resetguard::inProgress())
+      {
+        _suppressed.fetch_add(1);
+        return StageResult::Reset;
+      }</pre></td><td>Si hay un restablecimiento de fábrica en curso, se rechaza: no se debe volver a escribir lo que se está borrando (sección 14.5).</td></tr>
+<tr><td class="c"><pre>      const SlotRef&amp; s = _slots[indexOf(k)];
+      BlobWriter w(s.data, s.cap);
+      fill(w);</pre></td><td>Serializa (llamando a <code>fill</code>) directamente en la ranura de preparación de esa clave, reservada una sola vez al arrancar (en PSRAM si hay). Nunca pide memoria.</td></tr>
+<tr><td class="c"><pre>      if (!w.finish())
+      {
+        _tooBig.fetch_add(1);
+        return StageResult::TooBig;
+      }</pre></td><td><code>finish()</code> indica si cupo; si no, se rechaza entera (<code>TooBig</code>): nunca se guarda una tabla truncada.</td></tr>
+<tr><td class="c"><pre>      *s.len = static_cast&lt;uint32_t&gt;(w.size());
+      if (_t.overwrite(k, s.item)) _overwrites.fetch_add(1);
+      _staged.fetch_add(1);
+      return StageResult::Ok;
+    }</pre></td><td>Guarda la longitud y <b>sobrescribe</b> la cola de esa clave con la ranura. No bloquea nunca.</td></tr>
+<tr><td class="c"><pre>    // One pass over the keys. `sink(Key, const char* nulTerminated, size_t len)`
+    // returns whether the write succeeded. Returns how many keys it wrote.
+    template &lt;class Sink&gt;
+    unsigned drainOnce(Sink&amp;&amp; sink)
+    {
+      unsigned wrote = 0;
+      for (size_t i = 0; i &lt; kKeyCount; ++i)
+      {
+        const Key k = keyAt(i);
+        if (!_t.waiting(k)) continue;</pre></td><td><code>drainOnce(sink)</code>, llamado por la tarea <code>flash_writer</code>: recorre las claves y salta las que no tienen nada esperando.</td></tr>
+<tr><td class="c"><pre>        // Registered BEFORE the take: the writer is a resetguard writer for
+        // exactly the time it holds data, so a reset's waitForWritersIdle()
+        // either waits for this write or finds the flag already set.
+        resetguard::WriteScope scope;</pre></td><td>Antes de sacar el dato se registra como escritor ante <code>resetguard</code>: un restablecimiento que empiece ahora esperará a que termine esta escritura, o esta verá la bandera puesta.</td></tr>
+<tr><td class="c"><pre>        if (!_t.receive(k, _scratch)) continue;
+        if (!scope.allowed())
+        {
+          _suppressed.fetch_add(1);
+          continue;
+        }</pre></td><td>Saca el dato a un búfer propio de RAM interna (<code>_scratch</code>). Si hay restablecimiento en curso, lo descarta sin escribirlo.</td></tr>
+<tr><td class="c"><pre>        uint32_t len = 0;
+        std::memcpy(&amp;len, _scratch, sizeof(len));
+        char* data = static_cast&lt;char*&gt;(_scratch) + kDataOffset;
+        if (len &gt;= _slots[i].cap)
+        {
+          _failed.fetch_add(1);
+          continue;
+        }
+        data[len] = '\0';</pre></td><td>Lee la longitud del principio del búfer, comprueba que quepa en la ranura (si no, cuenta un fallo) y termina la cadena en NUL.</td></tr>
+<tr><td class="c"><pre>        if (sink(k, static_cast&lt;const char*&gt;(data), static_cast&lt;size_t&gt;(len)))
+        {
+          ++wrote;
+          _written.fetch_add(1);
+        }
+        else
+        {
+          _failed.fetch_add(1);
+        }</pre></td><td><code>sink</code> hace la escritura real (<code>nvsSink()</code> en <code>NvsWriter.cpp</code>: <code>nvs_open(&quot;pbxcfg&quot;)</code>, <code>nvs_set_str</code>, <code>nvs_commit</code>; la tabla DID y la de telefonía las escriben sus propios módulos) y se cuentan éxitos y fallos para <code>/api/status</code>.</td></tr>
+<tr><td class="c"><pre>      }
+      return wrote;
+    }</pre></td><td>Devuelve cuántas claves escribió en esta pasada.</td></tr>
+</table>
+
+<p>La consecuencia que debes conocer: entre <code>stage()</code> y el <code>nvs_commit</code> hay una ventana breve en la
+que la tabla nueva está en RAM pero todavía no en flash. Si se va la luz en ese momento queda la instantánea anterior,
+que sigue siendo válida (un <em>commit</em> de NVS es atómico por elemento). No escribas en NVS desde código que corra
+con <code>_mutex</code> tomado: usa <code>nvswriter::stage()</code>. Las escrituras puntuales desde el servidor HTTP
+(credenciales, troncal, correo) sí se hacen directamente, porque los hilos <code>http_conn</code> tienen pila en RAM
+interna (<code>HttpServer.hpp</code>, comentario de <code>kReadBufBytes</code>: «the handlers write NVS») y no tienen el
+mutex del motor.</p>
+
+<h3>14.5 Restablecimiento de fábrica: <code>ResetGuard</code> y <code>FactoryReset</code></h3>
+<p><code>POST /api/factory-reset</code> (solo propietario, línea 1602) lo atiende <code>sendApiFactoryReset()</code> (<code>HttpServer.cpp</code> línea
+5344). Exige <code>confirm=ERASE</code>, se niega durante una llamada de emergencia, y luego borra almacén por almacén,
+clave por clave (nunca un espacio de nombres completo): la credencial de administrador, la configuración del
+dispositivo, la troncal (guardando una configuración vacía), los secretos de <code>FactoryReset</code>, desvíos, E911,
+API de telefonía, DID, historial de llamadas, archivos de la tarjeta SD y, en placas Wi-Fi, las claves Wi-Fi de
+<code>storage</code>. Informa en JSON qué almacén falló, si alguno, y reinicia la placa; la tarea de reinicio (líneas 5619–5640), un segundo después de responder, borra además la partición NVS entera con
+<code>nvs_flash_erase()</code>, porque <code>nvs_erase_key()</code> deja los bytes viejos legibles en flash hasta que NVS
+recicla la página.</p>
+<p>El riesgo es que, mientras se borra, otra tarea (el escritor de CDR, el NvsWriter) vuelva a escribir datos personales.
+<code>src/Helpers/ResetGuard.hpp</code> lo impide de forma estructural: el restablecimiento llama a
+<code>resetguard::begin()</code> y luego a <code>resetguard::waitForWritersIdle(500)</code> antes del primer borrado
+(<code>HttpServer.cpp</code> líneas 5360 y 5378, y otra vez en la tarea de reinicio, línea 5624), y cada escritor de datos se envuelve en un
+<code>resetguard::WriteScope</code>.</p>
+
+<p class="src">src/Helpers/ResetGuard.hpp, líneas 105–143</p>
+<table class="ann">
+<tr><td class="c"><pre>  // RAII around one NVS data write. Construct first, then check allowed().
+  class WriteScope
+  {
+  public:</pre></td><td><code>WriteScope</code>: objeto RAII que rodea una escritura de datos en NVS. Se construye primero y luego se pregunta <code>allowed()</code>.</td></tr>
+<tr><td class="c"><pre>    WriteScope()
+    {
+      // Count first, THEN check. The reverse order lets a reset that
+      // begins between the two steps see zero writers and erase under a
+      // writer that has already decided it is allowed.
+      writersRef().fetch_add(1, std::memory_order_seq_cst);</pre></td><td>Constructor: PRIMERO incrementa el contador de escritores en vuelo y DESPUÉS mira la bandera. Al revés, un restablecimiento que empezara entre ambos pasos vería cero escritores y borraría mientras este escribe.</td></tr>
+<tr><td class="c"><pre>#if !(defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO))
+      if (BetweenStepsHook h = betweenStepsHookForTest()) h();
+#endif</pre></td><td>Gancho solo de pruebas de PC, para provocar justo ese caso entre los dos pasos.</td></tr>
+<tr><td class="c"><pre>      _allowed = !inProgress();
+    }</pre></td><td>Permitido solo si no hay restablecimiento en curso.</td></tr>
+<tr><td class="c"><pre>    ~WriteScope() { writersRef().fetch_sub(1, std::memory_order_seq_cst); }</pre></td><td>El destructor decrementa el contador al salir del ámbito, por cualquier camino.</td></tr>
+<tr><td class="c"><pre>    WriteScope(const WriteScope&amp;) = delete;
+    WriteScope&amp; operator=(const WriteScope&amp;) = delete;
+    bool allowed() const { return _allowed; }</pre></td><td>No se copia; <code>allowed()</code> devuelve la decisión.</td></tr>
+<tr><td class="c"><pre>  private:
+    bool _allowed = false;
+  };</pre></td><td>Estado privado.</td></tr>
+<tr><td class="c"><pre>  // After begin(): wait (bounded) until no data write is in flight. Returns
+  // false on timeout, which the caller should log; the reset still proceeds.
+  inline bool waitForWritersIdle(uint32_t timeoutMs)
+  {
+    for (uint32_t waited = 0; writersRef().load(std::memory_order_seq_cst) != 0; waited += 5)
+    {</pre></td><td><code>waitForWritersIdle(ms)</code>: después de <code>begin()</code> (que pone la bandera), espera en pasos de 5 ms hasta que no haya escritores en vuelo; con tiempo vencido devuelve <code>false</code> (el restablecimiento lo registra y sigue).</td></tr>
+<tr><td class="c"><pre>      if (waited &gt;= timeoutMs) return false;
+#if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO)
+      vTaskDelay(pdMS_TO_TICKS(5));
+#else
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+#endif
+    }
+    return true;
+  }</pre></td><td>La espera es <code>vTaskDelay</code> en la placa y <code>sleep_for</code> en la PC. Como todo usa orden <code>seq_cst</code>, al volver con <code>true</code> ninguna escritura puede estar en curso ni empezar.</td></tr>
+</table>
+
+<p>No existe <code>resetguard::end()</code>: el restablecimiento siempre reinicia la placa, y un arranque nuevo empieza
+con la bandera limpia. Los borrados no pasan por la guarda (borrar durante un restablecimiento es justamente lo que se
+quiere).</p>
+<p><code>src/Helpers/FactoryReset.cpp</code> existe porque la ruta HTTP borraba cada almacén nombrándolo, y un almacén que
+nadie nombraba sobrevivía en flash. Su encabezado enumera qué borra la ruta por sí misma y qué queda para esta
+función:</p>
+
+<p class="src">src/Helpers/FactoryReset.cpp, líneas 15–37</p>
+<table class="ann">
+<tr><td class="c"><pre>  bool eraseStoredSecrets()
+  {
+    bool ok = true;</pre></td><td><code>eraseStoredSecrets()</code>: intenta todos los borrados aunque alguno falle, y devuelve si todos salieron bien.</td></tr>
+<tr><td class="c"><pre>    // clear(), not save(Config{}): erasing each key does not depend on a
+    // zero-length nvs_set_blob succeeding for gsa_key, and save()'s chain
+    // would stop at the first failure with the private key still in flash.
+    ok &amp;= EmailConfigStore::clear();</pre></td><td>Correo: <code>smtp_pass</code>, la clave privada de la cuenta de servicio de Google (<code>gsa_key</code>) y demás. Usa <code>clear()</code> (borrar cada clave) y no «guardar una configuración vacía», porque esa cadena de guardado se detiene en el primer fallo y podría dejar la clave privada en flash.</td></tr>
+<tr><td class="c"><pre>    ok &amp;= SipSecretStore::clearAll();</pre></td><td>Todas las contraseñas SIP de las extensiones (espacio <code>sipauth</code>).</td></tr>
+<tr><td class="c"><pre>    // Erased unconditionally, with no query() first: before #405's cache,
+    // query() is itself a deep flash probe, and this runs on a 4 KB
+    // connection thread. Its result is NOT folded into `ok`: it fails
+    // legitimately on a board whose partition table predates #382 (no
+    // coredump partition at all), which is not a failed reset. erase()
+    // invalidates CoreDumpStore's own cached Info/Summary.
+    (void)CoreDumpStore::erase();</pre></td><td>El volcado del último fallo (<code>coredump</code>), que puede contener copias de secretos en la pila. Su resultado no cuenta: en una placa cuya tabla de particiones no tiene partición <code>coredump</code> falla legítimamente.</td></tr>
+<tr><td class="c"><pre>    // central-phone: the dashboard's time zone. Not a secret, so not folded into `ok`
+    // either; forgotten so a reset board shows UTC like a new one.
+    (void)TimezoneConfig::clear();</pre></td><td>Central Phone: también olvida la zona horaria del panel, para que una placa restablecida muestre UTC como una nueva. No es un secreto, así que tampoco cuenta para <code>ok</code>.</td></tr>
+<tr><td class="c"><pre>#if !(defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO))
+    if (g_failNext) { g_failNext = false; ok = false; }
+#endif</pre></td><td>Solo en PC: permite a una prueba forzar el camino de error.</td></tr>
+<tr><td class="c"><pre>    return ok;
+  }</pre></td><td>Devuelve el resultado combinado; la ruta lo anota en el diario de restablecimiento y lo informa en la respuesta.</td></tr>
+</table>
+
+<p>Si añades un almacén nuevo que guarde algo sensible, agrégalo aquí (o en la ruta) y a la lista de
+<code>FactoryReset.hpp</code>; si su escritura puede ocurrir en segundo plano, envuélvela en un
+<code>resetguard::WriteScope</code>. El menú DTMF tiene su propio restablecimiento (<code>*&lt;PIN&gt;#999#1</code>,
+<code>DtmfFeatureCodes.cpp</code>) que borra toda la partición NVS directamente; el comentario de
+<code>sendApiFactoryReset()</code> pide mantener ambos caminos de acuerdo.</p>

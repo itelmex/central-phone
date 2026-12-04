@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Central Phone — Manual del desarrollador</title>
+<link rel="stylesheet" href="manual.css">
+</head>
+<body>
+<section class="cover">
+  <p class="t">Central Phone</p>
+  <p class="s">Manual del desarrollador</p>
+  <div class="bar"></div>
+  <p class="d">Estructura del firmware, código comentado, entorno de programación y prerrequisitos.</p>
+  <p class="d">Firmware para ESP32-S3 · ESP-IDF v6 · C++17</p>
+  <div class="meta">
+    <p>Repositorio: <span class="mono">github.com/itelmex/central-phone</span> · basado en pocket-dial v1.8.0 y SipServer.</p>
+    <p>Cómo leerlo: los capítulos 1–3 preparan el entorno; 4–11 recorren el firmware; 12–14 el panel, la API y el almacenamiento; 15–17 el trabajo diario. Los fragmentos de código se copian tal cual del repositorio, con su archivo y números de línea, y se comentan línea por línea. Los números de línea corresponden a la versión de diciembre de 2026 y pueden moverse con cambios posteriores.</p>
+  </div>
+</section>
+
+<h2 id="toc">Contenido</h2>
+<div class="toc"><!--TOC--></div>
+
+<!--INCLUDE dev/10-entorno.html-->
+<!--INCLUDE dev/20-arranque.html-->
+<!--INCLUDE dev/30-sip.html-->
+<!--INCLUDE dev/40-llamadas.html-->
+<!--INCLUDE dev/50-web.html-->
+<!--INCLUDE dev/60-pruebas.html-->
+<!--INCLUDE dev/80-mapa.html-->
+
+<h2 id="d-glosario" data-part="Referencia">C. Glosario</h2>
+<dl class="gl">
+  <dt>ACK</dt><dd>Mensaje SIP con el que quien llamó confirma que recibió la respuesta final (por ejemplo el 200 OK) a su INVITE.</dd>
+  <dt>B2BUA</dt><dd><i>Back-to-back user agent</i>: un equipo que termina la llamada de un lado y crea otra distinta hacia el destino, con su propio diálogo en cada pierna. Central Phone lo hace solo con las llamadas de la troncal (y su audio pasa por la placa). Entre extensiones actúa como un proxy que reenvía: comparte el Call-ID, pasa el SDP sin cambios y el audio va directo de teléfono a teléfono (capítulo 9).</dd>
+  <dt>BYE</dt><dd>Mensaje SIP que cuelga una llamada establecida.</dd>
+  <dt>CDR</dt><dd><i>Call detail record</i>: el registro de una llamada en el historial (quién, a quién, cuándo, cuánto duró, cómo terminó).</dd>
+  <dt>CSRF</dt><dd>Ataque en el que otra página hace que el navegador envíe una petición al panel. El panel lo evita exigiendo el encabezado <code>X-CSRF</code> con un token de la sesión.</dd>
+  <dt>Diálogo</dt><dd>La relación SIP entre dos extremos durante una llamada, identificada por Call-ID y las etiquetas (<i>tags</i>) de From y To.</dd>
+  <dt>Digest</dt><dd>Autenticación de SIP (RFC 2617/3261): el servidor responde 401 con un <i>nonce</i> y el teléfono repite la petición con un resumen MD5 calculado con su contraseña, sin enviarla.</dd>
+  <dt>DRAM / PSRAM</dt><dd>Memoria interna rápida del ESP32-S3 (unos cientos de KB) y memoria externa más grande y más lenta (varios MB). Las pilas de ciertas tareas y los búferes DMA deben ir en DRAM.</dd>
+  <dt>FreeRTOS</dt><dd>El sistema operativo de tiempo real de ESP-IDF: tareas, colas, semáforos.</dd>
+  <dt>HA1</dt><dd><code>MD5(usuario:realm:contraseña)</code>. Es lo que la placa guarda en lugar de la contraseña; con él puede verificar el digest.</dd>
+  <dt>Host build</dt><dd>La compilación del mismo código C++ para la PC, usada para pruebas.</dd>
+  <dt>INVITE</dt><dd>Mensaje SIP que inicia una llamada; lleva un SDP con la oferta de audio.</dd>
+  <dt>NVS</dt><dd><i>Non-volatile storage</i>: almacén clave-valor de ESP-IDF en la partición <code>nvs</code> de la flash, organizado en espacios de nombres.</dd>
+  <dt>OTA</dt><dd><i>Over the air</i>: actualizar el firmware por la red, escribiendo la imagen en la partición que no está en uso (<code>ota_0</code>/<code>ota_1</code>) y cambiando <code>otadata</code>.</dd>
+  <dt>REGISTER</dt><dd>Mensaje SIP con el que un teléfono le dice a la central en qué dirección IP y puerto se le puede llamar.</dd>
+  <dt>RTP</dt><dd>El protocolo que lleva el audio (paquetes UDP de 20 ms en G.711 PCMU/PCMA).</dd>
+  <dt>SDP</dt><dd>Descripción de la sesión de audio dentro de INVITE/200 OK: dirección y puerto RTP, códecs.</dd>
+  <dt>SIP</dt><dd>El protocolo de señalización de la telefonía IP (RFC 3261): mensajes de texto parecidos a HTTP sobre UDP 5060.</dd>
+  <dt>Troncal</dt><dd>La cuenta SIP con la que la placa se registra en un proveedor para llamadas externas.</dd>
+</dl>
+
+<h2 id="d-creditos" data-part="Referencia">Créditos</h2>
+<div class="credit c1"><h4>SipServer — BarGabriel</h4><p>El servidor SIP original en C++ del que parte todo el proyecto. Licencia MIT (<code>LICENSE-MIT</code>).</p></div>
+<div class="credit c2"><h4>pocket-dial — GlomarGadaffi</h4><p>Convirtió SipServer en una central completa para ESP32/ESP32-S3: casi todo el firmware descrito aquí. Licencia Apache 2.0 (<code>LICENSE</code>, <code>NOTICE</code>).</p></div>
+<div class="credit c3"><h4>Central Phone — itelmex</h4><p>Panel rediseñado (inglés/español, tema claro/oscuro), reloj y zona horaria, contraseñas SIP por extensión, troncal en el panel con su estado, marca [T] y fecha y hora en el historial, opciones avanzadas ocultas, CI corto y estos manuales.</p></div>
+</body>
+</html>

@@ -1,0 +1,1309 @@
+<h2 id="d-llamada" data-part="Firmware">9. Una llamada de principio a fin</h2>
+
+<p>Este capítulo sigue una llamada concreta: la extensión <code>101</code> marca a la <code>102</code>, las dos están registradas en la placa, 102 contesta, hablan y 102 cuelga. Iremos por el código en el mismo orden en que llegan los paquetes. Casi todo ocurre en <code>src/SIP/RequestsHandler.cpp</code> (unas 15 700 líneas), que es el corazón del motor SIP.</p>
+
+<h3>Vocabulario mínimo</h3>
+<ul>
+<li><strong>INVITE</strong>: la petición SIP que inicia una llamada. Lleva en el cuerpo una descripción de audio en formato <strong>SDP</strong> (<em>Session Description Protocol</em>): la IP (línea <code>c=</code>), el puerto (línea <code>m=audio</code>) y los códecs con que el teléfono quiere recibir audio.</li>
+<li><strong>Respuestas</strong>: <code>100 Trying</code> (recibido, trabajando), <code>180 Ringing</code> (está sonando), <code>200 OK</code> (contestó; trae el SDP del que contesta). Los códigos 4xx/5xx/6xx son finales de error: 403 prohibido, 404 no existe, 480 no disponible, 486 ocupado, 488 SDP inaceptable, 503 sin recursos.</li>
+<li><strong>ACK</strong>: confirma la respuesta final a un INVITE. <strong>BYE</strong>: cuelga. <strong>CANCEL</strong>: cancela un INVITE que aún suena.</li>
+<li><strong>Diálogo</strong>: la relación entre dos extremos que crea un INVITE contestado. Lo identifican el <strong>Call-ID</strong> (una cadena única por llamada) y los <em>tags</em> del From y del To. Cuando un mensaje trae <code>tag=</code> en el To, pertenece a un diálogo que ya existe.</li>
+<li><strong>RTP</strong>: el protocolo que transporta el audio, en paquetes UDP aparte de la señalización SIP.</li>
+<li><strong>B2BUA</strong> (<em>back-to-back user agent</em>): un equipo que termina un diálogo con cada lado y crea otro hacia el otro lado, en lugar de solamente reenviar mensajes como un <em>proxy</em>.</li>
+</ul>
+
+<div class="note">
+<p><strong>¿La central es un B2BUA o un proxy?</strong> Depende del tipo de llamada, y el código lo dice explícitamente. Para una llamada normal entre dos extensiones, el motor es «un proxy que reenvía / híbrido de UAC con bifurcación, no un B2BUA»: el 200 OK de 102 llega a 101 casi sin cambios (comentarios en <code>src/SIP/TransactionLayer.hpp</code>, línea 41, y en <code>RequestsHandler.cpp</code>, línea 1817). Ambas piernas comparten el mismo Call-ID y la central no está en el camino del audio. La excepción es el <strong>BYE</strong>: la central lo contesta ella misma y origina su propio BYE hacia la otra parte (ver más abajo). En cambio, una llamada por la <strong>troncal</strong> sí es un B2BUA completo, con dos diálogos y el audio retransmitido por la placa (capítulo 10).</p>
+</div>
+
+<h3>9.1 Llega el INVITE</h3>
+
+<p>El hilo que recibe datos del socket UDP de SIP llama a <code>RequestsHandler::handle()</code> con cada datagrama ya convertido en <code>SipMessage</code>. Antes de despachar, <code>handle()</code> aplica dos filtros a cualquier mensaje: un control de cabeceras (<code>SipMessage::checkHeaders</code>) y un control estructural de todo cuerpo SDP (<code>SipMessage::checkSdp</code>, líneas 1075–1170). Un SDP mal formado o con demasiadas secciones o atributos se rechaza con 488 antes de que ningún manejador lo vea. Después, <code>handle()</code> elige el manejador en el mapa <code>_handlers</code>, que <code>initHandlers()</code> llena al arrancar (líneas 926–947): para peticiones, la clave es el método (<code>INVITE</code> → <code>onInvite</code>); para respuestas, el código numérico (100 → <code>onTrying</code>, 180 → <code>onRinging</code>, 200 → <code>onOk</code>, 486 → <code>onBusy</code>...), nunca la frase de texto, que cambia entre fabricantes.</p>
+
+<p><code>onInvite()</code> empieza en la línea 2398 y es una larga cadena de comprobaciones: cada una contesta y hace <code>return</code>, o deja pasar a la siguiente. Lo primero es distinguir un INVITE nuevo de una retransmisión.</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 2398–2422</p>
+<table class="ann">
+<tr><td class="c"><pre>void RequestsHandler::onInvite(std::shared_ptr&lt;SipMessage&gt; data)
+{</pre></td><td>Firma del manejador. Recibe el INVITE ya analizado como <code>SipMessage</code>, dentro de un <code>shared_ptr</code> que viene del pool de mensajes.</td></tr>
+<tr><td class="c"><pre>  // Task 2A: Retransmission guard — silently drop if a session for this Call-ID
+  // is already active (Invited or Connected). RFC 3261 §17.2.3: a UAS that receives
+  // a retransmission of a request for which a non-2xx final response has been sent
+  // should retransmit that response; for 2xx, the ACK re-drive handles it. The
+  // simplest safe policy here is a silent drop so we never create a second session
+  // slot for the same dialog, which could exhaust the pool and trigger spurious 503.
+  if (auto existing = getSession(data-&gt;getCallID()); existing.has_value())</pre></td><td>Guarda contra retransmisiones. Por UDP el teléfono reenvía el INVITE si no recibe respuesta a tiempo; si ya hay una <code>Session</code> con ese Call-ID, no se trata como llamada nueva. El comentario original explica el porqué: crear una segunda sesión para el mismo diálogo podría agotar el pool y provocar 503 falsos.</td></tr>
+<tr><td class="c"><pre>  {
+    const auto st = existing.value()-&gt;getState();</pre></td><td>Lee el estado actual de la sesión existente.</td></tr>
+<tr><td class="c"><pre>    // Mid-dialog re-INVITE (RFC 3261 §12.2): To-tag present = established dialog.
+    // This is the hold/resume path — route to onReinvite().
+    if ((st == Session::State::Connected || st == Session::State::Held) &amp;&amp;
+      std::string_view(data-&gt;getTo()).find("tag=") != std::string_view::npos)
+    {
+      onReinvite(data);
+      return;
+    }</pre></td><td>Si la sesión ya está conectada (o en espera) y el INVITE trae <code>tag=</code> en el To, no es una retransmisión sino un <em>re-INVITE</em> dentro del diálogo (poner en espera o reanudar). Se delega a <code>onReinvite()</code>.</td></tr>
+<tr><td class="c"><pre>    if (st == Session::State::Invited || st == Session::State::Connected ||
+      st == Session::State::Held)
+    {
+      return; // silent drop per RFC 3261 §17.2.3
+    }
+  }</pre></td><td>Cualquier otro INVITE para un Call-ID vivo es una retransmisión: se descarta en silencio (RFC 3261 §17.2.3).</td></tr>
+</table>
+
+<p>Siguen dos filtros que no mostramos completos: un INVITE con To-tag cuyo diálogo no existe recibe <code>481 Call/Transaction Does Not Exist</code> (líneas 2424–2442), y un From o To con caracteres inválidos recibe 400 (líneas 2444–2453). Después se identifica al llamante:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 2455–2495</p>
+<table class="ann">
+<tr><td class="c"><pre>  // Check if the caller is registered
+  auto caller = findClient(data-&gt;getFromNumber());
+</pre></td><td>Busca al llamante entre los clientes registrados usando el número del From (en nuestro ejemplo, <code>101</code>). <code>findClient</code> devuelve un <code>optional</code>.</td></tr>
+<tr><td class="c"><pre>#if POCKETDIAL_TRUNK_INBOUND
+  // #398: a new call from the carrier. Its From names a PSTN caller, so the 403
+  // below and #497 would refuse every one. Recognised by source address alone
+  // (#356), never by From. Not caught, so on exactly the path they had: a phone
+  // registered from that same address (an FXS port on the carrier's gateway),
+  // a 911/933 To, and any tagged INVITE -- the 481 check above lets the
+  // carrier's session refresh on a live trunk call through, and a 404 to it
+  // would end that call (RFC 5057 §5.1). Everything caught here was refused
+  // before #398.</pre></td><td>Bloque que sólo existe si el firmware se compiló con <code>POCKETDIAL_TRUNK_INBOUND</code>: detecta una llamada <em>entrante</em> del proveedor (se ve en el capítulo 10). El comentario recalca que se reconoce sólo por la dirección de origen, nunca por el From.</td></tr>
+<tr><td class="c"><pre>  if (!(caller.has_value() &amp;&amp;
+        caller.value()-&gt;getAddress().sin_addr.s_addr == data-&gt;getSource().sin_addr.s_addr) &amp;&amp;
+    std::string_view(data-&gt;getTo()).find("tag=") == std::string_view::npos &amp;&amp;
+    isTrunkSbcSource(data-&gt;getSource()) &amp;&amp;
+    !pbx::classifyEmergencyDial(data-&gt;getToNumber()).isEmergency)</pre></td><td>Condiciones: el origen no es un teléfono registrado desde esa misma IP, el INVITE no lleva To-tag (es inicial), la IP de origen es la del SBC del proveedor y el destino no es 911/933.</td></tr>
+<tr><td class="c"><pre>  {
+    routeInboundTrunkCall(data);
+    return;
+  }
+#endif
+</pre></td><td>Si se cumple, la llamada se desvía a <code>routeInboundTrunkCall()</code> y aquí termina el manejo. En una llamada 101→102 esto no aplica.</td></tr>
+<tr><td class="c"><pre>  const std::string destNumber(data-&gt;getToNumber());
+  const auto inviteAt = std::chrono::steady_clock::now();   // #1115: one clock read for the alert window
+</pre></td><td>Guarda el número marcado (el usuario del To, <code>102</code>) y la hora de llegada, que sólo se usa para el registro de emergencias.</td></tr>
+<tr><td class="c"><pre>  if (!caller.has_value())
+  {
+    auto response = getMessageFromPool(*data);
+    if (!response)
+    {
+      noteUnregisteredEmergencyDial(data, destNumber, inviteAt);   // #1107: the 911 is still on the record
+      return;   // pool exhausted: drop, peer retransmits (#101A)
+    }</pre></td><td>Si el llamante no está registrado se le contesta 403. Primero se pide un mensaje al pool; si el pool está agotado no se responde nada (el teléfono retransmitirá).</td></tr>
+<tr><td class="c"><pre>    response-&gt;setHeader("SIP/2.0 403 Forbidden");
+    response-&gt;clearBody();
+    response-&gt;setVia(sipwire::viaWithReceived(data-&gt;getVia(), data-&gt;getSource()));
+    _outbox.emplace_back(data-&gt;getSource(), std::move(response));</pre></td><td>La respuesta se construye clonando la petición: se cambia la línea de estado, se vacía el cuerpo y se añade <code>received=</code> al Via para que la respuesta vuelva a la dirección real de origen. Todo lo que se envía pasa por <code>_outbox</code>, que se vacía hacia el socket UDP fuera del candado.</td></tr>
+<tr><td class="c"><pre>    noteUnregisteredEmergencyDial(data, destNumber, inviteAt);   // #1107: after the 403, as routeEmergencyCall orders it
+    return;
+  }</pre></td><td>Si el número marcado era de emergencia, se deja constancia aunque se haya rechazado.</td></tr>
+</table>
+
+<p>Antes de mirar el destino hay un control de códecs (líneas 2497–2515): si el SDP de 101 no ofrece ningún códec de audio que la central sepa retransmitir (PCMU, PCMA o G.722), se contesta <code>488 Not Acceptable Here</code> con una cabecera <code>Warning</code> que lo explica. Así se evita el caso de «la llamada conecta pero no se oye nada».</p>
+
+<h3>9.2 Clasificación del destino</h3>
+
+<p>Con el llamante identificado, <code>onInvite()</code> decide qué es el número marcado. El orden de las comprobaciones es deliberado, y la primera son las emergencias:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 2517–2546</p>
+<table class="ann">
+<tr><td class="c"><pre>  // ── Emergency dialing, before anything an operator can configure (#166) ──
+  //
+  // This is the FIRST destination check in onInvite, ahead of the reserved
+  // virtual extensions, ring groups and the dial plan. That ordering is the
+  // whole feature, not a style choice — see EmergencyCall.hpp for why a
+  // dial-plan rule cannot be trusted to carry 911 (an operator's "9*" +
+  // stripDigits=1 outside-line rule silently rewrites a dialed 911 into 11).
+  //
+  // It also sits deliberately ABOVE the secure-mode challenge below, so
+  // call-setup policy cannot block 911 — while staying BELOW the registration
+  // and codec gates above, which are not policy: a caller this PBX cannot
+  // identify or cannot relay audio for has no working call to place. See
+  // EmergencyCall.hpp's "capability gates stay, policy gates do not".</pre></td><td>Comentario original: la clasificación de emergencias es la <strong>primera</strong> comprobación de destino, antes de las extensiones reservadas, los grupos y el plan de marcación, porque una regla del plan (por ejemplo «9*» quitando un dígito) podría convertir 911 en 11. Va después de los controles de registro y de códec, que no son «política» sino capacidad.</td></tr>
+<tr><td class="c"><pre>  if (const pbx::EmergencyDial emergency = pbx::classifyEmergencyDial(destNumber);
+    emergency.isEmergency)
+  {
+    routeEmergencyCall(data, caller.value(), emergency, destNumber);
+    return;
+  }</pre></td><td><code>pbx::classifyEmergencyDial()</code> (<code>src/SIP/EmergencyCall.hpp</code>) reconoce 911 y 933, también con un dígito de acceso delante (9911, 9933). Si es emergencia se pasa a <code>routeEmergencyCall()</code>.</td></tr>
+<tr><td class="c"><pre>  // #834 (desmo: "the same as dialed"): a 911/933 that a dial-plan rule
+  // produces takes this early path too, so #497, the secure-mode challenge
+  // and the 422 floor below never stand in front of it. routeTrunkCall()
+  // still diverts one that reaches it (#538 M2), as a backstop.
+  if (std::string ruled; dialRuleMakesEmergency(destNumber, &amp;ruled))
+  {
+    queueLog("EMERGENCY: a dial-plan rule turned " + destNumber + " into " + ruled +
+      "; routing it as an emergency call", true);
+    routeEmergencyCall(data, caller.value(), pbx::classifyEmergencyDial(ruled), ruled);
+    return;
+  }</pre></td><td>Segundo caso: un número que, tras aplicarle una regla de troncal del plan de marcación, <em>se convierte</em> en 911/933. También se trata como emergencia desde aquí.</td></tr>
+</table>
+
+<p>Después de las emergencias vienen, en este orden: la comprobación de que el INVITE llega desde la misma IP con la que el llamante se registró (403 si no, líneas 2574–2603), el desafío digest de la llamada si el registrador está en modo seguro o la extensión está marcada como segura (líneas 2605–2645), el piso del temporizador de sesión (422) y luego las <strong>extensiones reservadas</strong>, que la central atiende ella misma:</p>
+
+<table>
+<tr><th>Marcado</th><th>Qué hace</th><th>Dónde</th></tr>
+<tr><td><code>777</code></td><td>Prueba de eco: la central contesta devolviendo el propio SDP del llamante (el audio rebota entre los teléfonos; la placa no toca RTP).</td><td><code>onInvite</code>, líneas 2665–2818</td></tr>
+<tr><td><code>999</code></td><td>Voceo a todos los registrados (intercomunicador).</td><td><code>CallForker::startBroadcastFork</code></td></tr>
+<tr><td><code>980</code>–<code>989</code></td><td>Zonas de voceo configuradas.</td><td><code>CallForker::routePageZone</code></td></tr>
+<tr><td><code>440</code></td><td>Tono de prueba generado por la placa.</td><td><code>onMediaInvite</code></td></tr>
+<tr><td><code>888</code></td><td>Sala de conferencia.</td><td><code>onConferenceInvite</code></td></tr>
+<tr><td><code>997</code></td><td>Voceo por multicast en la LAN.</td><td><code>onMulticastPageInvite</code></td></tr>
+<tr><td><code>555</code></td><td>Llamada «anclada»: la placa contesta y une el audio con el proveedor de telefonía elegido al arrancar (el ancla 3CX).</td><td><code>onAnchorInvite</code></td></tr>
+<tr><td><code>796</code></td><td>Consultar el buzón de voz propio.</td><td><code>answerVoicemailRetrieval</code></td></tr>
+<tr><td><code>700</code>–<code>709</code></td><td>Estacionamiento de llamadas (10 ranuras por defecto, <code>POCKETDIAL_PARK_SLOTS</code>).</td><td><code>ParkOrbit::onInvite</code></td></tr>
+<tr><td><code>*8</code>, <code>**ext</code></td><td>Captura de llamada de grupo o dirigida.</td><td><code>CallPickup::complete</code></td></tr>
+</table>
+
+<p>Los números 555, 796 y 997 son constantes al principio de <code>RequestsHandler.cpp</code> (líneas 126–135); 888 es <code>ConferenceRoom::EXT</code>. No hay que confundirlos con las <strong>extensiones de servicio</strong> de <code>src/SIP/ServiceExtensions.hpp</code>: esas son nombres alfanuméricos (<code>pbx</code>, <code>moh</code>, <code>server</code>) con los que la propia central firma los mensajes que origina (el pitido de registro, la vista previa de música en espera, el BYE de servidor). La tabla <code>kServiceEndpoints</code> los reserva para que nadie pueda registrarse ni configurar un desvío con esos nombres, y todos tienen <code>dialable = false</code>: no se pueden marcar. El comentario del archivo explica por qué: hacerlos marcables requeriría que el motor creara un Call-ID nuevo para la pierna interna, cosa que no hace porque en llamadas normales es un proxy y no un B2BUA.</p>
+
+<p>Si el número no es reservado, se pasa a grupos, plan de marcación, desvíos y, finalmente, la extensión:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 2946–3011</p>
+<table class="ann">
+<tr><td class="c"><pre>  if (const pbx::RingGroup* group = _cfg.findRingGroup(destNumber))
+  {
+    _forker.routeRingGroup(data, caller.value(), destNumber, *group);
+    return;
+  }</pre></td><td>Grupos de timbrado: si el número marcado es una extensión de grupo configurada, <code>CallForker::routeRingGroup()</code> se encarga (timbrar a todos o en cacería).</td></tr>
+<tr><td class="c"><pre>
+  // Dial plan (Issue #69): the bounded, ordered pattern → action rule table.
+  // Deliberately evaluated HERE — after every reserved virtual extension (777,
+  // 999, 98x zones, 440, 70x orbits) and after the direct ring-group lookup, but
+  // before CFU/DND/extension lookup. That ordering is what makes the feature
+  // additive rather than a behavior change: a rule can only ever intercept a
+  // dialed number that would otherwise have reached the ordinary extension
+  // lookup (and, for an unknown number, 404). No rule can shadow the echo test,
+  // a park retrieval or a configured group extension — so even a catch-all "*"
+  // pattern leaves the built-ins working. Nothing matched ⇒ routeDialPlan()
+  // returns false and everything below runs exactly as it did before #69.
+  if (_forker.routeDialPlan(data, caller.value(), destNumber))
+  {
+    return;
+  }</pre></td><td>Plan de marcación. El comentario explica la posición: se evalúa después de todas las extensiones reservadas (777, 999, 98x, 440, 70x...) y del grupo directo, pero antes de desvíos, DND y la búsqueda de la extensión. Así una regla nunca puede ocultar una función integrada. Si ninguna regla coincide, <code>routeDialPlan()</code> devuelve <code>false</code> y se sigue.</td></tr>
+<tr><td class="c"><pre>
+  // Call Forward Unconditional (CFU): if the destination has an "always" forward
+  // target, redirect the call to that target before ringing the original callee.
+  {
+    std::string cfu = _cfg.getForwardTarget(destNumber, "always");
+    if (!cfu.empty() &amp;&amp; cfu != destNumber)</pre></td><td>Desvío incondicional (CFU, <em>call forward unconditional</em>): se consulta en <code>PbxFeatureConfig</code> el destino del disparador <code>"always"</code> para la extensión marcada.</td></tr>
+<tr><td class="c"><pre>    {
+      queueLog("CFU: forwarding " + destNumber + " -&gt; " + cfu);
+      if (_forker.redirectInvite(data, caller.value(), cfu))
+      {
+        return;
+      }
+      // Forward target offline: fall through and try the original callee.
+    }
+  }</pre></td><td>Si existe, <code>redirectInvite()</code> reenvía el INVITE al destino del desvío. Si ese destino no está en línea, se cae de vuelta a timbrar al llamado original.</td></tr>
+<tr><td class="c"><pre>
+  // Do Not Disturb (Phase 2): if the target extension has DND enabled, decline
+  // with 480 Temporarily Unavailable instead of ringing it. This branch is reached
+  // only for ordinary extensions — the virtual 777 (echo) and 999 (broadcast)
+  // extensions are handled above and so are never affected by DND.
+  if (_cfg.isDndEnabled(destNumber))</pre></td><td>No molestar (DND): si el destino lo tiene activo...</td></tr>
+<tr><td class="c"><pre>  {
+    auto response = getMessageFromPool(*data);
+    if (!response) return;   // pool exhausted: drop, peer retransmits (#101A)
+    response-&gt;setHeader("SIP/2.0 480 Temporarily Unavailable");
+    response-&gt;setTo(toWithTag(data-&gt;getTo()));   // #1023, RFC 3261 §8.2.6.2: a UAS final carries a To tag
+    response-&gt;clearBody();
+    response-&gt;setVia(sipwire::viaWithReceived(data-&gt;getVia(), data-&gt;getSource()));
+    response-&gt;setContact(buildContact(caller.value()-&gt;getNumber()));
+    endHandle(data-&gt;getFromNumber(), response);
+    return;
+  }</pre></td><td>...se responde 480 Temporarily Unavailable. Nótese el To con tag (una respuesta final de un UAS debe llevarlo) y que se envía con <code>endHandle()</code> dirigido al llamante.</td></tr>
+<tr><td class="c"><pre>
+  // Check if the called is registered
+  auto called = findClient(data-&gt;getToNumber());
+  if (!called.has_value())
+  {</pre></td><td>Ahora sí: ¿está registrado el llamado (<code>102</code>)?</td></tr>
+<tr><td class="c"><pre>    // Send "SIP/2.0 404 Not Found"
+    std::shared_ptr&lt;SipMessage&gt; responseObj = getMessageFromPool(*data);
+    if (!responseObj) return;   // pool exhausted: drop, peer retransmits (#101A)
+    responseObj-&gt;setHeader(SipMessageTypes::NOT_FOUND);
+    responseObj-&gt;clearBody();
+    responseObj-&gt;setContact(buildContact(caller.value()-&gt;getNumber()));
+    endHandle(data-&gt;getFromNumber(), responseObj);
+    return;
+  }</pre></td><td>Si no, 404 Not Found al llamante.</td></tr>
+</table>
+
+<h4>El plan de marcación</h4>
+
+<p>El plan de marcación (<code>src/SIP/DialPlan.hpp</code>) es una tabla ordenada de reglas <code>DialRule</code> con cuatro campos: <code>pattern</code>, <code>action</code> (<code>group</code>, <code>page</code>, <code>park</code> o <code>trunk</code>), <code>target</code> y <code>stripDigits</code>. La gramática del patrón es mínima y no usa expresiones regulares (<code>dialPatternMatches</code>, líneas 122–152): dígitos y letras coinciden literalmente, <code>X</code> coincide con un dígito y un <code>*</code> <em>final</em> coincide con el resto del número. Un <code>*</code> en cualquier otra posición es literal, porque <code>*8</code> o <code>*60</code> son cadenas que de verdad se marcan. Gana la primera regla que coincide, en el orden en que el operador las escribió (<code>DialPlan::match</code>, líneas 262–269). La acción <code>trunk</code> aplica <code>applyTrunkTransform</code>: quita <code>stripDigits</code> dígitos del principio y antepone <code>target</code>. Por ejemplo, el patrón <code>9XXXXXXXXXX</code> con stripDigits 1 y target <code>1</code> convierte 92025550123 en 12025550123.</p>
+
+<p>En una llamada 101→102 sin reglas configuradas, <code>routeDialPlan()</code> devuelve <code>false</code> de inmediato (la tabla está vacía y el modo SBC está apagado), no hay CFU ni DND, y 102 está registrada: se llega a la creación de la sesión.</p>
+
+<h3>9.3 La sesión</h3>
+
+<p>Una <code>Session</code> (<code>src/SIP/Session.hpp</code>/<code>.cpp</code>) representa una llamada. Las sesiones no se crean con <code>new</code>: hay un pool fijo (<code>_sessionPool</code>) del tamaño de <code>POCKETDIAL_MAX_SESSIONS</code>, y una sesión activa es la que aparece en el mapa <code>_sessions</code> bajo su Call-ID.</p>
+
+<p class="src">src/SIP/Session.hpp, líneas 21–58</p>
+<table class="ann">
+<tr><td class="c"><pre>  enum class State : uint8_t
+  {</pre></td><td>Estados de una llamada. El tipo subyacente es <code>uint8_t</code> porque las sesiones viven en un pool fijo.</td></tr>
+<tr><td class="c"><pre>    Invited,
+    Busy,
+    Unavailable,
+    Cancel,
+    Bye,
+    Connected,</pre></td><td><code>Invited</code>: INVITE enviado, aún no contestan (estado inicial tras <code>reset()</code>). <code>Busy</code>, <code>Unavailable</code>, <code>Cancel</code>: estados terminales de una llamada que no se contestó. <code>Bye</code>: alguien colgó y la central espera la confirmación. <code>Connected</code>: contestada.</td></tr>
+<tr><td class="c"><pre>    // Mid-dialog hold (re-INVITE with a=sendonly/recvonly/inactive). Resuming
+    // (Held -&gt; Connected) preserves _startTime so CDR talk time spans the hold.
+    Held,
+  };</pre></td><td><code>Held</code>: en espera mediante un re-INVITE con <code>a=sendonly/recvonly/inactive</code>. Al volver a <code>Connected</code> se conserva la hora de inicio, para que el tiempo hablado del historial incluya la espera.</td></tr>
+<tr><td class="c"><pre>
+  // How the call ended (#690). Kept apart from State so an outcome does not
+  // overwrite the dialog state it ended in. Written once; a later write is
+  // ignored. Slice 1: State still carries Busy/Unavailable/Cancel/Bye and
+  // every reader still reads State; the readers move in the next slice.
+  enum class Disposition : uint8_t
+  {
+    None,
+    Busy,
+    Unavailable,
+    Cancel,
+    Bye,
+  };
+</pre></td><td><code>Disposition</code> guarda <em>cómo terminó</em> la llamada sin sobrescribir el estado del diálogo. Se escribe una sola vez: la primera causa gana.</td></tr>
+<tr><td class="c"><pre>
+  Session();
+  Session(std::string callID, std::shared_ptr&lt;SipClient&gt; src);
+
+  void reset(std::string callID, std::shared_ptr&lt;SipClient&gt; src);</pre></td><td>Constructores y <code>reset()</code>, que recicla una ranura del pool con un Call-ID nuevo y el cliente de origen.</td></tr>
+<tr><td class="c"><pre>
+  void setState(State state);
+  void setDest(std::shared_ptr&lt;SipClient&gt; dest);</pre></td><td><code>setState()</code> y <code>setDest()</code>. Al pasar a <code>Connected</code>, <code>Session::setState()</code> (en <code>Session.cpp</code>) reinicia <code>_startTime</code>, salvo que venga de <code>Held</code>.</td></tr>
+<tr><td class="c"><pre>
+  const std::string&amp; getCallID() const;
+  std::shared_ptr&lt;SipClient&gt; getSrc() const;
+  std::shared_ptr&lt;SipClient&gt; getDest() const;</pre></td><td>Identidad de la llamada: el Call-ID y las <strong>dos piernas</strong>, <code>src</code> (quien llama, 101) y <code>dest</code> (quien contesta, 102). <code>dest</code> se rellena hasta que llega el 200 OK.</td></tr>
+</table>
+
+<p>Con esto, el final de <code>onInvite()</code> crea la sesión y reenvía el INVITE a 102:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 3030–3101</p>
+<table class="ann">
+<tr><td class="c"><pre>  auto newSession = allocateSession(std::string(data-&gt;getCallID()), caller.value());
+  if (!newSession)
+  {
+    std::shared_ptr&lt;SipMessage&gt; responseObj = getMessageFromPool(*data);
+    if (!responseObj) return;   // pool exhausted: drop, peer retransmits (#101A)
+    responseObj-&gt;setHeader("SIP/2.0 503 Service Unavailable");
+    responseObj-&gt;clearBody();
+    responseObj-&gt;setContact(buildContact(caller.value()-&gt;getNumber()));
+    endHandle(data-&gt;getFromNumber(), responseObj);
+    return;
+  }
+</pre></td><td>Se toma una <code>Session</code> del pool fijo (<code>allocateSession</code>: busca una ranura libre y llama a <code>Session::reset()</code> con el Call-ID y el cliente de origen). Si no hay ranuras, 503 Service Unavailable.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 14 líneas: el caso opcional en que el llamante exige provisionales fiables (<code>Require: 100rel</code>, RFC 3262) y la central asume ese papel; está apagado por defecto)</td></tr>
+<tr><td class="c"><pre>  // Issue #715: draw the relay BEFORE publishing the session. Published first, a
+  // pool refusal left an Invited session with no ring timer (no CFNA/voicemail on
+  // the callee) and no relay on the wire, and the caller's INVITE retransmit is
+  // dropped by the retransmission guard at the top of this function because that
+  // session exists: the slot leaked. Refused here, nothing is committed --
+  // allocateSession() already reset newSession but never published it, so the next
+  // allocateSession() reclaims the slot -- and the retransmit is a fresh INVITE.
+  auto response = getMessageFromPool(*data);
+  if (!response) return;   // pool exhausted: nothing committed, drop, peer retransmits (#101A)</pre></td><td>Se saca del pool el mensaje que se reenviará a 102 <em>antes</em> de publicar la sesión. Si se publicara primero y el pool fallara, la sesión quedaría colgada y la retransmisión del teléfono sería descartada por la guarda del principio.</td></tr>
+<tr><td class="c"><pre>
+  _sessions.emplace(data-&gt;getCallID(), newSession);
+  newSession-&gt;setEmergency(isEmergencyCallback(called.value()-&gt;getNumber()));   // #659
+  if (takeOver100rel) newSession-&gt;openForwardedReliable(siphdr::cseqNumber(data-&gt;getCSeq()));   // #172 step 3</pre></td><td>Publica la sesión en el mapa <code>_sessions</code>, indexado por Call-ID. A partir de aquí, toda respuesta o petición con ese Call-ID encontrará la llamada.</td></tr>
+<tr><td class="c"><pre>
+  // Retain the original INVITE on every direct-call session — not only when
+  // the callee has a conditional forward (busy/no-answer) configured.
+  // onBusy()/tick() already relied on this for CFB/CFNA; it's now also how
+  // isSessionRingingExt() finds "who's ringing" for call pickup (Issue #68)
+  // without needing to pre-populate Session::dest before an answer exists.
+  // #754: kept with the Request-URI endHandle() gives the relay below, because
+  // CallForker::buildCancel() and the 487 ACK copy it (RFC 3261 §9.1, §17.1.1.3).
+  retargetRequest(*data, *called.value());
+  newSession-&gt;setInviteMessage(data);</pre></td><td><code>retargetRequest()</code> cambia la Request-URI al Contact registrado de 102, y la sesión guarda el INVITE original: lo necesitan el CANCEL, el ACK de un 487, los desvíos por ocupado/no contesta y la captura de llamadas.</td></tr>
+<tr><td class="c"><pre>  // Every direct call is bounded by the callee's ring time. Without this a plain call (no forward,
+  // no voicemail) never armed the timer, so a caller that vanished left the callee ringing forever.
+  // The CFNA and voicemail arms below set the same deadline again, which is harmless.
+  newSession-&gt;armRingTimer(std::chrono::steady_clock::now() + _cfg.noAnswerTimeout(destNumber));</pre></td><td>Toda llamada directa arma un temporizador de timbrado con el tiempo de no-respuesta de la extensión destino; sin él, si el llamante desaparece, 102 sonaría para siempre.</td></tr>
+<tr><td class="c"><pre>  std::string cfna = _cfg.getForwardTarget(destNumber, "noanswer");
+  if (!cfna.empty() &amp;&amp; cfna != destNumber)
+  {
+    newSession-&gt;setNoAnswerTarget(cfna);
+    newSession-&gt;armRingTimer(std::chrono::steady_clock::now() + _cfg.noAnswerTimeout(destNumber));
+  }</pre></td><td>Si 102 tiene desvío por no contestar (CFNA), se apunta el destino en la sesión.</td></tr>
+<tr><td class="c"><pre>  // Issue #246: no explicit CFNA target, but this extension has voicemail
+  // enabled -- arm the timer anyway with the voicemail sentinel, decided
+  // once here rather than re-checked at sweep time (see the sentinel's
+  // own doc comment for why that would be a TOCTOU).
+  else if (cfna.empty() &amp;&amp; _cfg.isVoicemailEnabled(destNumber))
+  {
+    newSession-&gt;setNoAnswerTarget(pbx::kVoicemailForwardSentinel);
+    newSession-&gt;armRingTimer(std::chrono::steady_clock::now() + _cfg.noAnswerTimeout(destNumber));
+  }</pre></td><td>Si no hay CFNA pero 102 tiene buzón de voz, se usa un valor centinela que, al vencer el temporizador, manda la llamada al buzón.</td></tr>
+<tr><td class="c"><pre>
+  response-&gt;setContact(buildContact(caller.value()-&gt;getNumber()));
+  endHandle(data-&gt;getToNumber(), response);
+}</pre></td><td>Finalmente se reescribe el Contact del INVITE para que apunte a la central (con el número de 101) y <code>endHandle()</code> lo envía a 102. Por eso 102 manda sus peticiones dentro del diálogo (BYE, re-INVITE) a la central y no directamente a 101.</td></tr>
+</table>
+
+<p>Todo envío hacia una extensión pasa por <code>endHandle()</code>:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 10184–10216</p>
+<table class="ann">
+<tr><td class="c"><pre>// #754: a request this PBX relays into a leg names that leg, not the PBX. The
+// sender addressed the PBX (the Contact the PBX presented, #425), so the
+// Request-URI it wrote is the PBX's; RFC 3261 §16.6 has the proxy retarget it to
+// the registered contact, URI parameters kept (#798). Idempotent, so a request a
+// handler already addressed to the leg (onBye) is unchanged. No-op on a response.
+static void retargetRequest(SipMessage&amp; msg, const SipClient&amp; leg)
+{
+  msg.setRequestUri(memberRequestUri(leg));
+}</pre></td><td><code>retargetRequest()</code>: lo que la central reenvía a una pierna debe nombrar a esa pierna. El teléfono escribió en la Request-URI la dirección de la central (el Contact que la central le presentó); se cambia por el Contact registrado del destino, conservando sus parámetros (RFC 3261 §16.6).</td></tr>
+<tr><td class="c"><pre>
+void RequestsHandler::endHandle(std::string_view destNumber, std::shared_ptr&lt;SipMessage&gt; message)
+{
+  auto destClient = findClient(destNumber);
+  if (destClient.has_value())
+  {</pre></td><td><code>endHandle()</code> es el «enviar a la extensión X» de todo el motor. Busca el cliente registrado con ese número.</td></tr>
+<tr><td class="c"><pre>    retargetRequest(*message, *destClient.value());
+    // #560: the caller's digest credential is for this PBX; never relay it.
+    message-&gt;removeHeaders("Authorization");
+    message-&gt;removeHeaders("Proxy-Authorization");</pre></td><td>Si existe: se reescribe la Request-URI (no afecta a respuestas) y se quitan las credenciales digest del llamante, que eran para la central y no deben viajar a nadie más.</td></tr>
+<tr><td class="c"><pre>    markRelay(message.get());   // #424: a relay, exempt from the no-reply guard
+    _outbox.emplace_back(destClient.value()-&gt;getAddress(), std::move(message));
+  }</pre></td><td>Marca el mensaje como reenvío y lo encola hacia la dirección registrada del destino.</td></tr>
+<tr><td class="c"><pre>  else
+  {
+    // Clone the message so we don't mutate a shared object's header
+    auto notFound = getMessageFromPool(*message);
+    if (!notFound) return;   // pool exhausted: drop, peer retransmits (#101A)
+    notFound-&gt;setHeader(SipMessageTypes::NOT_FOUND);
+    notFound-&gt;clearBody();
+    auto src = message-&gt;getSource();
+    _outbox.emplace_back(src, std::move(notFound));
+  }
+}</pre></td><td>Si el destino no existe, se contesta 404 al origen del mensaje, sobre una copia para no alterar el mensaje compartido.</td></tr>
+</table>
+
+<p>Así, el INVITE que recibe 102 es el mismo que mandó 101, con el mismo Call-ID, el mismo From y el mismo SDP, pero con la Request-URI y el Contact cambiados. Cuando un número está configurado como grupo de timbrado, el reenvío lo hace <code>src/SIP/CallForker.cpp</code>: <code>buildInviteFork()</code> clona el INVITE para cada miembro, <code>startBroadcastFork()</code> los hace sonar a todos a la vez y <code>huntRingNext()</code> los recorre uno por uno (modo cacería). En una llamada directa <code>CallForker</code> no interviene.</p>
+
+<h3>9.4 Respuestas: 100, 180, 200 y ACK</h3>
+
+<p>La central no genera su propio <code>100 Trying</code> hacia 101 en una llamada directa: el <code>100</code> y el <code>180</code> que manda 102 llegan a <code>onTrying()</code> (línea 6896) y <code>onRinging()</code> (línea 7016). Ambos descartan primero las respuestas que pertenecen a diálogos que la central originó (troncal, pitido de registro, música en espera, transferencias) y luego hacen <code>endHandle(data-&gt;getFromNumber(), data)</code>: reenvían la respuesta a la extensión del From, que es 101. <code>onRinging()</code> además guarda el tag que eligió 102 (<code>setLocalTag</code>), para que un 480 que la central genere después (por ejemplo, cuando vence el tiempo de timbrado) quede dentro del mismo diálogo temprano.</p>
+
+<p>Cuando 102 contesta, su <code>200 OK</code> llega a <code>onOk()</code>:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 8210–8298</p>
+<table class="ann">
+<tr><td class="c"><pre>      auto client = findClient(data-&gt;getToNumber());
+      if (!client.has_value())
+      {
+        return;
+      }
+</pre></td><td>Dentro de <code>onOk()</code>, tras descartar los casos especiales (troncal, grupos, transferencias...), se busca al cliente que contesta: el usuario del To es 102.</td></tr>
+<tr><td class="c"><pre>      // #1120: the 200 must come from the address the callee registered from (the
+      // address the fork went to), in every session state. A mismatch ends here, so a
+      // forged 200 can neither answer a ringing call nor re-run the answer logic below
+      // on a Connected or Held one. The genuine callee, a retransmit included, matches.
+      if (!okSourceAccepted(*data, client.value()-&gt;getAddress()))
+      {
+        logDroppedOk(*data, sipwire::addrToIpPort(client.value()-&gt;getAddress()));
+        return;
+      }
+</pre></td><td>El 200 debe venir de la IP desde la que 102 se registró. Uno que llegue de otra dirección se descarta: así un 200 falsificado no puede «contestar» la llamada.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 51 líneas: se ignora un 200 tardío si otra extensión ya capturó la llamada, se exige que el 200 traiga SDP y se rechaza con 502 uno cuyas líneas From/To sean demasiado largas para poder construir luego el BYE)</td></tr>
+<tr><td class="c"><pre>      session-&gt;get()-&gt;setDest(client.value());
+      session-&gt;get()-&gt;setState(Session::State::Connected);
+      session-&gt;get()-&gt;clearRingTimer();   // answered: disarm any CFNA timeout</pre></td><td>La llamada queda contestada: <code>dest</code> = 102, estado <code>Connected</code> (que fija la hora de inicio del tiempo hablado) y se desarma el temporizador de timbrado.</td></tr>
+<tr><td class="c"><pre>      // Capture dialog From/To and callee SDP so attended transfer can
+      // cross-connect two live sessions without querying stored invite messages.
+      session-&gt;get()-&gt;setDialogHeaders(std::string(data-&gt;getFrom()),
+                                      std::string(data-&gt;getTo()));
+      session-&gt;get()-&gt;setRemoteSdp(std::string(data-&gt;getBody()));</pre></td><td>Se guardan los From/To del diálogo y el SDP de 102. Los usan después la transferencia atendida y el BYE que origina la propia central.</td></tr>
+<tr><td class="c"><pre>      armSessionTimer(session-&gt;get(), data);</pre></td><td>Arma, si se negoció, el temporizador de sesión (RFC 4028).</td></tr>
+<tr><td class="c"><pre>      auto response = getMessageFromPool(*data);
+      if (!response) return;   // pool exhausted: drop, peer retransmits (#101A)
+      response-&gt;setContact(buildContact(data-&gt;getToNumber()));
+      endHandle(data-&gt;getFromNumber(), std::move(response));
+      return;
+    }</pre></td><td>Se clona el 200, se cambia su Contact por la central (con el número de 102) y se reenvía a 101. El cuerpo SDP de 102 viaja tal cual.</td></tr>
+<tr><td class="c"><pre>
+    if (session.value()-&gt;getState() == Session::State::Bye)
+    {
+      // The 200 to the PBX's own BYE (#808). The hanging-up phone was answered
+      // when its BYE arrived; relaying this would hand it a second final.
+      endCall(data-&gt;getCallID(), data-&gt;getToNumber(), data-&gt;getFromNumber());
+    }</pre></td><td>Otro uso del 200: si la sesión está en <code>Bye</code>, es la confirmación del BYE que la central envió a la otra pierna; ahí se llama a <code>endCall()</code>.</td></tr>
+</table>
+
+<p>101 recibe el 200 y manda su <code>ACK</code> a la central (porque el Contact del 200 apunta a ella). <code>onAck()</code> (línea 8302) descarta los casos especiales y, para la llamada directa, hace <code>endHandle(data-&gt;getToNumber(), data)</code>: el ACK sigue hacia 102. Si la sesión estaba en <code>Busy</code>, <code>Unavailable</code> o <code>Cancel</code>, ese ACK confirmaba un rechazo y se llama a <code>endCall()</code> en ese momento.</p>
+
+<h3>9.5 El SDP: qué se reescribe y por qué</h3>
+
+<p>En la llamada directa, la respuesta corta es: <strong>el SDP no se reescribe</strong>. Ni el INVITE de 101 ni el 200 de 102 cambian sus líneas <code>c=</code> o <code>m=</code>, así que cada teléfono recibe la IP y el puerto del otro, y el audio RTP va <strong>directo de teléfono a teléfono</strong>, sin pasar por la placa. El código lo repite en varios sitios, por ejemplo en <code>buildMediaSdp()</code> («el audio de una llamada ordinaria es de igual a igual», línea 3122) y en el barrido de <code>tick()</code>, que no lleva contador de medios para estas llamadas (línea 12117). Lo que sí hace la central con el SDP:</p>
+<ul>
+<li><strong>Validarlo</strong> estructuralmente en <code>handle()</code> (<code>checkSdp</code>) y, en <code>onInvite()</code>, exigir al menos un códec soportado (<code>offersSupportedAudio</code>).</li>
+<li><strong>Filtrar códecs</strong> con <code>SipMessage::filterAudioCodecs()</code> (<code>src/SIP/SipMessage.cpp</code>, línea 712) en los caminos donde la central arma o reenvía una oferta o respuesta en nombre de otro: la respuesta de un miembro de grupo (<code>onOk</code>, línea 8179), las transferencias (líneas 8758, 9066 y 9358) y el eco 777. El filtro conserva la numeración, el orden y las líneas <code>a=rtpmap</code>/<code>a=fmtp</code> del teléfono, y sólo quita los códecs que la central no admite. El comentario original explica por qué ya no se reescribe la línea a un literal <code>0 8 101</code>: anunciaba códecs que el teléfono nunca ofreció y algunas pilas (pjsip) rechazaban la respuesta.</li>
+<li><strong>Leerlo</strong> con el modelo de <code>src/SIP/Sdp.hpp</code>: <code>sdp::parse()</code> (en <code>Sdp.cpp</code>, generado con re2c a partir de <code>Sdp.re</code>; no se edita a mano) y las funciones de <code>SdpModel.cpp</code> (<code>effectiveConnection</code>, <code>effectiveDirection</code>, <code>isHold</code>). El modelo guarda desplazamientos en lugar de punteros (los mensajes del pool se copian, y un puntero quedaría apuntando al cuerpo de otro mensaje), tiene capacidades fijas y falla cerrado: un SDP con más secciones o atributos que los límites se rechaza en vez de truncarse. <code>onReinvite()</code> lo usa para saber si un re-INVITE pone la llamada en espera.</li>
+<li><strong>Escribir uno propio</strong> sólo cuando la placa sí maneja el audio: tono 440, conferencia 888, voceo 997, buzón, ancla 555 y troncal. Lo genera <code>RequestsHandler::buildMediaSdp()</code> (línea 3103): <code>c=</code> con la IP de la placa, PCMU (tipo 0) y, si el teléfono lo ofreció, <code>telephone-event</code> para DTMF.</li>
+</ul>
+
+<p>Por eso las clases de medios (<code>src/SIP/RtpReceiver.cpp</code>, <code>RtpSender.cpp</code>, <code>MediaBridge.cpp</code>) no intervienen en una llamada 101→102. <code>RtpReceiver</code> abre un socket, valida RTP y entrega la carga útil a un «sink»; <code>RtpSender</code> genera y empaqueta audio; <code>MediaBridge</code> une el RTP de un teléfono con un ancla o con el <code>MixBus</code> de la conferencia. En la troncal se usan dos <code>RtpReceiver</code> cruzados en modo de relé crudo (capítulo 10).</p>
+
+<h3>9.6 Colgar: BYE</h3>
+
+<p>Supongamos que cuelga 102. Su BYE llega a la central (por el Contact que la central puso en el INVITE) y entra en <code>onBye()</code> (línea 7392). Tras los casos especiales (troncal, buzón, puentes, conferencia...), el camino de la llamada directa es este:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 7797–7860</p>
+<table class="ann">
+<tr><td class="c"><pre>  // An ordinary relayed call (#808). Relaying the sender's BYE untouched keeps
+  // only the sender's Via, so the far phone answers it to the sender's port on
+  // the PBX's IP (RFC 3261 §18.2.2) and neither the PBX nor the sender ever sees
+  // the 200: the sender retransmits until Timer F and the session leaks. This PBX
+  // is a B2BUA, so it answers the sender itself and originates its own BYE, whose
+  // Via and branch are the PBX's (§8.1.1.7) and whose Request-URI is the far
+  // phone's registered Contact (#798, §12.2.1.1). The far phone's answer ends the
+  // session (onOk, onFinalFailure); one that never comes ends it at Timer F
+  // (onClientTransactionTimeout).</pre></td><td>Comentario original: si la central reenviara el BYE intacto, el BYE sólo llevaría el Via del teléfono que cuelga y la otra parte contestaría a un puerto equivocado; nadie vería el 200 y la sesión se quedaría colgada. Por eso en el BYE la central actúa como B2BUA: contesta ella misma y origina su propio BYE hacia la otra pierna.</td></tr>
+<tr><td class="c"><pre>  if (session.has_value())
+  {
+    const auto src  = session.value()-&gt;getSrc();
+    const auto dest = session.value()-&gt;getDest();
+    // Dispatch on the session, not on the To number (rule 2): the far leg is
+    // whichever one the sender is not.
+    std::shared_ptr&lt;SipClient&gt; farLeg;
+    if (src &amp;&amp; dest)
+    {
+      if (data-&gt;getFromNumber() == src-&gt;getNumber())       farLeg = dest;
+      else if (data-&gt;getFromNumber() == dest-&gt;getNumber()) farLeg = src;
+    }</pre></td><td>Determina la «pierna lejana»: si quien manda el BYE es <code>src</code>, la lejana es <code>dest</code>, y viceversa. Se decide por la sesión, no por el número del To.</td></tr>
+<tr><td class="c"><pre>    if (farLeg)
+    {
+      // A BYE already in flight for this dialog: a retransmit that got past the
+      // transaction layer, or both phones hanging up at once. Answer, originate
+      // nothing further.
+      const bool inFlight = session.value()-&gt;getState() == Session::State::Bye;
+      // Drawn before any state is committed (#715): on a refusal the sender
+      // retransmits and this runs again from scratch.
+      auto response = getMessageFromPool(*data);
+      if (!response) return;
+      std::shared_ptr&lt;SipMessage&gt; bye;
+      uint32_t byeCSeq = 0;
+      bool refused = false;</pre></td><td>Si ya había un BYE en curso (retransmisión, o ambos colgaron a la vez) no se origina otro. La respuesta se saca del pool antes de tocar ningún estado.</td></tr>
+<tr><td class="c"><pre>      if (!inFlight)
+      {
+        byeCSeq = session.value()-&gt;nextServerCSeq();
+        // The sender's own From/To are the dialog as the far phone knows it.
+        bye = buildServerBye(farLeg-&gt;getNumber(), farLeg-&gt;getAddress(), std::string(data-&gt;getCallID()),
+          std::string(data-&gt;getFrom()), std::string(data-&gt;getTo()), byeCSeq, &amp;refused);
+        // A refused pool draw commits nothing and the retransmit tries again
+        // (#715). A BYE the builder refused is refused again on every
+        // retransmit, so the sender is answered anyway and the far leg's BYE
+        // is dropped.
+        if (!bye &amp;&amp; !refused) return;
+      }</pre></td><td>Construye el BYE propio con <code>buildServerBye()</code>, con un CSeq mayor que cualquiera visto en el diálogo y los From/To tal como los conoce la otra parte.</td></tr>
+<tr><td class="c"><pre>      response-&gt;setHeader(SipMessageTypes::OK);
+      response-&gt;clearBody();
+      response-&gt;setVia(sipwire::viaWithReceived(data-&gt;getVia(), data-&gt;getSource()));
+      _outbox.emplace_back(data-&gt;getSource(), std::move(response));</pre></td><td>Contesta 200 OK al teléfono que colgó.</td></tr>
+<tr><td class="c"><pre>      if (bye)
+      {
+        session.value()-&gt;noteServerCSeq(byeCSeq);
+        setCallState(data-&gt;getCallID(), Session::State::Bye);
+        setCallDisposition(data-&gt;getCallID(), Session::Disposition::Bye);   // #690, same writer as the generic path below
+        _outbox.emplace_back(farLeg-&gt;getAddress(), std::move(bye));
+      }</pre></td><td>Envía el BYE a la otra pierna, marca la sesión en <code>Bye</code> y anota la causa. La sesión <strong>no</strong> se cierra aún: se cerrará cuando llegue el 200 de la otra pierna (fragmento anterior) o cuando venza el Timer F.</td></tr>
+<tr><td class="c"><pre>      else if (refused)
+      {
+        // No BYE goes out whose answer would end the session, so it ends here
+        // (counted and logged by buildServerBye).
+        setCallDisposition(data-&gt;getCallID(), Session::Disposition::Bye);
+        endCall(data-&gt;getCallID(), src-&gt;getNumber(), dest-&gt;getNumber(), "BYE to the far leg not sent (#744)");
+      }</pre></td><td>Si el BYE no se pudo construir, la llamada se cierra aquí mismo con <code>endCall()</code>.</td></tr>
+</table>
+
+<p>101 contesta 200 al BYE de la central; ese 200 entra en <code>onOk()</code>, encuentra la sesión en estado <code>Bye</code> y llama a <code>endCall()</code> (último renglón del fragmento de <code>onOk</code> mostrado arriba).</p>
+
+<h3>9.7 Fin: <code>endCall()</code> y el historial</h3>
+
+<p><code>endCall()</code> (línea 9565) es el embudo único de cierre: lo usan el BYE, el CANCEL, los temporizadores, la desconexión forzada desde el panel y los barridos. Libera DTMF, transacciones, estacionamiento, conferencia, voceo, ancla, buzón y relé de troncal, y registra la llamada:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 9609–9664</p>
+<table class="ann">
+<tr><td class="c"><pre>  // Capture the session (for CDR start time / final state) BEFORE we erase it.
+  std::shared_ptr&lt;Session&gt; ending;
+  auto sit = _sessions.find(std::string(callID));
+  if (sit != _sessions.end())
+  {
+    ending = sit-&gt;second;
+  }
+</pre></td><td>Ya se limpiaron antes DTMF, transacciones, estacionamiento y conferencia. Aquí se captura la sesión <em>antes</em> de borrarla, porque el historial necesita su hora de inicio y su estado final.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 16 líneas: se copian a variables locales los campos de puente con 3CX, porque <code>release()</code> los borra más abajo)</td></tr>
+<tr><td class="c"><pre>  if (_sessions.erase(std::string(callID)) &gt; 0)
+  {
+    // Record exactly once per torn-down dialog (Phase 2 CDR).
+    const CallDetailRecord&amp; rec = _cdr.record(ending, srcNumber, destNumber);</pre></td><td>Si la sesión existía (y se borró), se escribe <strong>exactamente un</strong> registro en el historial con <code>CdrRing::record()</code>.</td></tr>
+<tr><td class="c"><pre>
+    // Issue #194 Stage 1: queue the same teardown for the SD archive, reusing
+    // the CallDetailRecord CdrRing just derived (startMs/durationSec/result)
+    // plus the two pieces of context only this call site has and previously
+    // discarded -- callID and `reason`. Non-blocking; see CdrArchive.hpp for
+    // why this is safe to call here, under _mutex, on the SIP thread.
+    // Issue #221: direction comes from flags Session already carries. The
+    // anchor flags are read from the entry snapshot above because release()
+    // clears them; isTrunk() survives release() by design.
+#if POCKETDIAL_TRUNK_INBOUND
+    // #398: a carrier's call to us is inbound, not the trunk's default outbound.
+    cdrarchive::record(rec, callID, reason,
+      cdrarchive::directionFor(endingWasAnchor,
+        endingWasAnchorInbound || (ending &amp;&amp; isTrunkInbound(*ending)), ending &amp;&amp; ending-&gt;isTrunk()));
+#else
+    cdrarchive::record(rec, callID, reason,
+      cdrarchive::directionFor(endingWasAnchor,
+        endingWasAnchorInbound, ending &amp;&amp; ending-&gt;isTrunk()));
+#endif
+</pre></td><td>Además se encola el mismo registro para el archivo en tarjeta SD (<code>CdrArchive</code>), con la dirección de la llamada (entrante/saliente) derivada de las banderas de la sesión.</td></tr>
+<tr><td class="c"><pre>    std::ostringstream message;
+    message &lt;&lt; "Session has been disconnected between " &lt;&lt; srcNumber &lt;&lt; " and " &lt;&lt; destNumber;
+    if (!reason.empty())
+    {
+      message &lt;&lt; " because " &lt;&lt; reason;
+    }
+    queueLog(message.str());
+  }</pre></td><td>Mensaje de bitácora «Session has been disconnected between 101 and 102 because ...».</td></tr>
+</table>
+
+<p>Después devuelve la ranura al pool con <code>Session::release()</code>. El registro se hace en <code>src/SIP/CdrRing.cpp</code>. Cada registro es un <code>CallDetailRecord</code> (<code>src/SIP/CallDetailRecord.hpp</code>): <code>caller</code>, <code>callee</code>, <code>startMs</code>, <code>durationSec</code>, <code>result</code> y los dos campos que agrega Central Phone, <code>trunk</code> y <code>wallSec</code>.</p>
+
+<p class="src">src/SIP/CdrRing.cpp, líneas 395–468</p>
+<table class="ann">
+<tr><td class="c"><pre>const CallDetailRecord&amp; CdrRing::record(const std::shared_ptr&lt;Session&gt;&amp; session,
+  std::string_view srcNumber, std::string_view destNumber)
+{</pre></td><td>Recibe la sesión que termina y los números de origen y destino.</td></tr>
+<tr><td class="c"><pre>  CallDetailRecord rec;
+  rec.caller = std::string(srcNumber);
+  rec.callee = std::string(destNumber);
+  rec.trunk = session &amp;&amp; session-&gt;isTrunk();</pre></td><td>Arma el registro. <code>trunk</code> es un campo añadido por Central Phone: verdadero si la sesión estaba marcada como llamada de troncal (en cualquier dirección).</td></tr>
+<tr><td class="c"><pre>
+  uint64_t startMs = nowEpochMs();
+  uint32_t durationSec = 0;
+  CdrResult result = CdrResult::Failed;
+</pre></td><td>Valores por omisión: inicio = ahora, duración 0, resultado <code>Failed</code>.</td></tr>
+<tr><td class="c"><pre>  if (session)
+  {
+    auto now = std::chrono::steady_clock::now();
+    startMs = static_cast&lt;uint64_t&gt;(
+      std::chrono::duration_cast&lt;std::chrono::milliseconds&gt;(
+        session-&gt;getStartTime().time_since_epoch()).count());
+</pre></td><td>La hora de inicio sale de <code>Session::getStartTime()</code>, en milisegundos del reloj monotónico (<code>steady_clock</code>), que se reinicia en cada arranque.</td></tr>
+<tr><td class="c"><pre>    switch (session-&gt;getState())
+    {</pre></td><td>El resultado se deduce del estado final de la sesión.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 6 líneas: comentario original: <code>Bye</code> también cuenta como contestada, porque la hora de inicio se fijó al pasar a <code>Connected</code> y no cambia al pasar a <code>Bye</code>; así la duración es ahora − inicio en ambos casos)</td></tr>
+<tr><td class="c"><pre>      case Session::State::Connected:
+      case Session::State::Held:   // call torn down mid-hold → still Answered (#73)
+      case Session::State::Bye:
+        result = CdrResult::Answered;
+        {
+          int64_t secs = static_cast&lt;int64_t&gt;(
+            std::chrono::duration_cast&lt;std::chrono::seconds&gt;(
+              now - session-&gt;getStartTime()).count());
+          if (secs &lt; 0) secs = 0;
+          durationSec = static_cast&lt;uint32_t&gt;(secs);
+        }
+        break;</pre></td><td>Contestada (también si se colgó en espera): duración = ahora − inicio, en segundos, nunca negativa.</td></tr>
+<tr><td class="c"><pre>      case Session::State::Busy:        result = CdrResult::Busy;        break;
+      case Session::State::Cancel:      result = CdrResult::Cancelled;   break;
+      case Session::State::Unavailable: result = CdrResult::Unavailable; break;
+      default:                          result = CdrResult::Failed;      break;
+    }
+  }</pre></td><td>Los demás estados se traducen a <code>Busy</code>, <code>Cancelled</code>, <code>Unavailable</code> o <code>Failed</code>.</td></tr>
+<tr><td class="c"><pre>
+  rec.startMs = startMs;
+  rec.durationSec = durationSec;
+  rec.result = result;</pre></td><td>Copia los valores calculados.</td></tr>
+<tr><td class="c"><pre>  // central-phone: the wall-clock start, so the dashboard can show a date and time
+  // that survive a reboot. The board's clock now, less how long ago the call
+  // started on the steady clock; 0 while SNTP has not answered yet.
+  if (const uint64_t wallNow = timesync::epochSeconds(); wallNow != 0)
+  {
+    const uint64_t agoSec = (nowEpochMs() &gt;= startMs) ? (nowEpochMs() - startMs) / 1000 : 0;
+    rec.wallSec = (wallNow &gt; agoSec) ? wallNow - agoSec : 0;
+  }</pre></td><td>Campo <code>wallSec</code> de Central Phone: la hora real (Unix) de inicio = hora actual de SNTP (<code>timesync::epochSeconds()</code>) menos lo que pasó desde el inicio en el reloj monotónico. Si la placa aún no tiene hora, queda en 0. A diferencia de <code>startMs</code>, sobrevive a un reinicio.</td></tr>
+<tr><td class="c"><pre>
+  // Fixed ring write: overwrite the oldest slot once full (no heap growth).
+  const size_t writtenIdx = _head;
+  _ring[writtenIdx] = std::move(rec);
+  _head = (_head + 1) % POCKETDIAL_CDR_RECORDS;
+  if (_count &lt; POCKETDIAL_CDR_RECORDS)
+  {
+    ++_count;
+  }</pre></td><td>Escritura en el anillo fijo de <code>POCKETDIAL_CDR_RECORDS</code> entradas (32 por defecto): al llenarse, el más nuevo sobrescribe al más viejo. No crece en el heap.</td></tr>
+<tr><td class="c"><pre>
+  // Persist the ring so records survive reboot (write-through on teardown; no-op
+  // on host). Caller (RequestsHandler::endCall) holds _mutex. See persist()
+  // for the wear note.
+  persist();
+
+  return _ring[writtenIdx];
+}</pre></td><td><code>persist()</code> guarda el anillo completo para que sobreviva al reinicio y se devuelve una referencia al registro recién escrito.</td></tr>
+</table>
+
+<p>Para guardar el anillo en NVS (la memoria no volátil clave-valor del ESP32), <code>persist()</code> primero lo serializa a texto:</p>
+
+<p class="src">src/SIP/CdrRing.cpp, líneas 318–353</p>
+<table class="ann">
+<tr><td class="c"><pre>void CdrRing::serializeForPersist(
+  const std::array&lt;CallDetailRecord, POCKETDIAL_CDR_RECORDS&gt;&amp; ring,
+  size_t head, size_t count, CdrRingBlob&amp; out)
+{</pre></td><td>Convierte el anillo en texto dentro de un búfer fijo <code>CdrRingBlob</code>. Es trabajo de CPU puro, sin reservas de memoria.</td></tr>
+<tr><td class="c"><pre>  // Reset first: `out` may be a reused static (see persist()'s and
+  // writePending()'s) carrying a longer previous blob, and
+  // std::memset is the only way to guarantee every trailing byte is '\0'
+  // again -- a shorter new blob must not leave stale bytes from the last
+  // call sitting after its own NUL terminator.
+  std::memset(out.text, 0, sizeof(out.text));
+  size_t used = 0;
+  const size_t cap = sizeof(out.text) - 1;   // reserve the last byte as a hard NUL</pre></td><td>Pone el búfer a ceros (es una variable estática reutilizada) y reserva el último byte para el terminador.</td></tr>
+<tr><td class="c"><pre>  for (size_t i = 0; i &lt; count; ++i)
+  {
+    size_t idx = (head + POCKETDIAL_CDR_RECORDS - count + i) % POCKETDIAL_CDR_RECORDS;
+    const CallDetailRecord&amp; r = ring[idx];</pre></td><td>Recorre los registros del más viejo al más nuevo.</td></tr>
+<tr><td class="c"><pre>    appendField(out.text, cap, used, r.caller, kMaxAorRaw, '\t');
+    appendField(out.text, cap, used, r.callee, kMaxAorRaw, '\t');
+    appendUInt(out.text, cap, used, r.startMs, 20, '\t');
+    appendUInt(out.text, cap, used, r.durationSec, 10, '\t');</pre></td><td>Campos 1 a 4, separados por tabulador: llamante, llamado, <code>startMs</code>, duración.</td></tr>
+<tr><td class="c"><pre>    // central-phone: a trunk call carries a sixth field "1", and a record whose
+    // wall-clock start is known a seventh, its Unix time (the sixth is then "0"
+    // or "1"). Older firmware reads only the first five, so a downgrade still
+    // loads the ring.
+    const bool more = r.trunk || r.wallSec != 0;</pre></td><td>Central Phone añade un sexto campo (<code>trunk</code>, «0»/«1») y un séptimo (<code>wallSec</code>). Sólo se escriben cuando hacen falta, y un firmware antiguo lee sólo los cinco primeros, así que volver a una versión anterior no rompe el historial.</td></tr>
+<tr><td class="c"><pre>    appendUInt(out.text, cap, used, static_cast&lt;uint64_t&gt;(r.result), 1, more ? '\t' : '\n');
+    if (more) appendField(out.text, cap, used, r.trunk ? "1" : "0", 1, r.wallSec != 0 ? '\t' : '\n');
+    if (r.wallSec != 0) appendUInt(out.text, cap, used, r.wallSec, 10, '\n');
+  }</pre></td><td>El quinto campo es el resultado; el separador cambia a fin de línea según haya o no campos extra.</td></tr>
+<tr><td class="c"><pre>  out.len = static_cast&lt;uint16_t&gt;(used);
+  // Issue #470: an empty ring is persisted as the ABSENCE of one (clearAll(),
+  // including the factory reset), so the writer erases the keys instead of
+  // storing an empty blob -- and that erase is allowed during a reset. Set
+  // here rather than in persist() so it is host-testable (#476 review).
+  out.erase = (count == 0);
+}</pre></td><td>Longitud final. Un anillo vacío se marca como «borrar», y el escritor elimina la clave en lugar de guardar un blob vacío.</td></tr>
+</table>
+
+<p><code>CdrRing::persist()</code> (línea 580) <strong>no</strong> escribe en flash. El comentario explica por qué: <code>endCall()</code> puede ejecutarse en tareas cuya pila está en PSRAM, y una escritura en flash desactiva la caché de flash, lo que deja la PSRAM ilegible y tumba esa tarea. Por eso <code>persist()</code> sólo serializa en un búfer estático, lo deposita con <code>xQueueOverwrite</code> en una cola de un elemento (cada blob es una copia completa del anillo, así que el más nuevo siempre gana) y despierta a la tarea <code>flash_writer</code> con <code>flashwriter::wake()</code> (<code>src/Helpers/FlashWriter.cpp</code>). Esa tarea, con su pila en RAM interna, llama a <code>CdrRing::writePending()</code> (línea 236), que toma el blob y lo guarda con <code>nvs_set_blob</code> en el espacio de nombres <code>cdrlog</code>, clave <code>ringb</code>, y hace <code>nvs_commit</code>. Al arrancar, <code>load()</code> → <code>loadFromText()</code> reconstruye el anillo y lee el sexto y séptimo campo si existen (líneas 385–386).</p>
+
+<h3>9.8 La secuencia completa</h3>
+
+<pre>
+ Ext 101                      Placa (RequestsHandler)                    Ext 102
+    |                                   |                                    |
+    |-- INVITE (SDP de 101) ----------&gt;| handle(): checkHeaders, checkSdp   |
+    |                                   | onInvite(): ¿retransmisión? ¿101   |
+    |                                   |  registrada? códec, 911, 777...,   |
+    |                                   |  grupo, plan, CFU, DND, ¿102?      |
+    |                                   | allocateSession(Call-ID, 101)      |
+    |                                   | _sessions[Call-ID] = sesión        |
+    |                                   |-- INVITE (mismo Call-ID, R-URI de-&gt;|
+    |                                   |   102, Contact = placa, SDP igual) |
+    |                                   |&lt;------------------- 100 Trying -----|
+    |&lt;--- 100 Trying (onTrying) --------|                                    |
+    |                                   |&lt;------------------- 180 Ringing ----|
+    |&lt;--- 180 Ringing (onRinging) ------|                                    |
+    |                                   |&lt;------------- 200 OK (SDP de 102) -|
+    |                                   | onOk(): dest=102, Connected,       |
+    |&lt;--- 200 OK (Contact = placa) -----|  inicio del tiempo hablado         |
+    |-- ACK ---------------------------&gt;| onAck(): endHandle(102)            |
+    |                                   |-- ACK ----------------------------&gt;|
+    |                                                                        |
+    |&lt;================ RTP directo entre teléfonos (no pasa por la placa) ===&gt;|
+    |                                                                        |
+    |                                   |&lt;------------------------- BYE -----|
+    |                                   | onBye(): pierna lejana = 101       |
+    |                                   |-- 200 OK -------------------------&gt;|
+    |&lt;--- BYE (propio de la placa) -----| estado Bye                         |
+    |-- 200 OK ------------------------&gt;| onOk(): estado Bye -&gt; endCall()    |
+    |                                   |  CdrRing::record() -&gt; persist()    |
+    |                                   |  -&gt; cola -&gt; flash_writer -&gt; NVS    |
+    |                                   |  Session::release()                |
+</pre>
+
+<h2 id="d-troncal" data-part="Firmware">10. La troncal SIP</h2>
+
+<p>La <strong>troncal</strong> conecta la placa con un proveedor de telefonía o con un PBX en línea, para llamar a números externos y recibir llamadas de afuera. Del lado del proveedor suele haber un <strong>SBC</strong> (<em>session border controller</em>), el equipo que recibe el SIP del cliente. Para que el proveedor sepa dónde está la placa, ésta se <strong>registra</strong> con él igual que un teléfono se registra con la placa: envía un <code>REGISTER</code> y el proveedor responde con un <strong>desafío</strong> <code>401 Unauthorized</code> (o <code>407</code> si lo pide un proxy) que contiene un <em>nonce</em>. La placa calcula una respuesta <strong>digest</strong> (un hash MD5 de usuario, realm, contraseña, nonce y método) y repite el REGISTER con una cabecera <code>Authorization</code>.</p>
+
+<p>Las piezas son:</p>
+<table>
+<tr><th>Archivo</th><th>Responsabilidad</th></tr>
+<tr><td><code>src/Helpers/TrunkConfigStore.cpp</code></td><td>Guardar y leer la configuración en NVS.</td></tr>
+<tr><td><code>src/SIP/SipRegistrationClient.cpp</code></td><td>Máquina de estados del REGISTER hacia el proveedor. No toca sockets: devuelve bytes.</td></tr>
+<tr><td><code>src/SIP/SipTrunk.cpp</code></td><td>Los diálogos con el proveedor (INVITE, ACK, BYE, CANCEL, respuestas a desafíos) y el arranque del registro.</td></tr>
+<tr><td><code>src/SIP/TrunkResolver.cpp</code></td><td>Resolver el nombre DNS del SBC en otra tarea, porque <code>getaddrinfo</code> bloquea sin límite en lwIP.</td></tr>
+<tr><td><code>RequestsHandler.cpp</code> (desde la línea 14544)</td><td>El «cableado B2BUA»: unir el diálogo del proveedor con el del teléfono y cruzar el audio.</td></tr>
+</table>
+
+<h3>10.1 Configuración</h3>
+
+<p>El panel escribe la configuración con POST <code>/api/trunk</code>; se guarda con <code>TrunkConfigStore::save()</code> en el espacio NVS <code>pbxcfg</code>, con claves de máximo 15 caracteres (<code>trunk_host</code>, <code>trunk_port</code>, <code>trunk_proxy</code>, <code>trunk_pxport</code>, <code>trunk_from</code>, <code>trunk_cid</code>, <code>trunk_authid</code>, <code>trunk_pass</code>, <code>trunk_en</code>). <code>load()</code> lee una vez y guarda en caché, protegido por un <code>std::mutex</code>; en la compilación para PC no hay NVS y la caché en memoria es el almacén.</p>
+
+<p class="src">src/Helpers/TrunkConfigStore.cpp, líneas 40–67</p>
+<table class="ann">
+<tr><td class="c"><pre>  Config loadFromNvs()
+  {
+    Config cfg; // defaults stand for anything absent/corrupt
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &amp;h) != ESP_OK)
+    {
+      return cfg;
+    }</pre></td><td>Abre el espacio de nombres NVS <code>pbxcfg</code> en sólo lectura. Si no se puede, se devuelve la configuración por omisión.</td></tr>
+<tr><td class="c"><pre>
+    readStr(h, "trunk_host", cfg.host);
+    uint16_t port = cfg.port;
+    if (nvs_get_u16(h, "trunk_port", &amp;port) == ESP_OK) cfg.port = port;</pre></td><td>Servidor del proveedor (<code>trunk_host</code>) y puerto (<code>trunk_port</code>, 5060 por omisión).</td></tr>
+<tr><td class="c"><pre>
+    readStr(h, "trunk_proxy", cfg.proxyHost);
+    uint16_t pxport = cfg.proxyPort;
+    if (nvs_get_u16(h, "trunk_pxport", &amp;pxport) == ESP_OK) cfg.proxyPort = pxport;</pre></td><td>Proxy de salida opcional (<code>trunk_proxy</code>, <code>trunk_pxport</code>).</td></tr>
+<tr><td class="c"><pre>
+    readStr(h, "trunk_from", cfg.fromUser);
+    readStr(h, "trunk_cid", cfg.callerId);
+    readStr(h, "trunk_authid", cfg.authUser);
+    readStr(h, "trunk_pass", cfg.pass);</pre></td><td>Identidad: usuario del From (normalmente el número principal), identificador de llamante saliente, usuario de autenticación digest y la contraseña, que se guarda en claro porque un cliente digest necesita la contraseña real (el realm del proveedor no se conoce hasta el 401).</td></tr>
+<tr><td class="c"><pre>
+    uint8_t en = cfg.enabled ? 1 : 0;
+    if (nvs_get_u8(h, "trunk_en", &amp;en) == ESP_OK) cfg.enabled = (en != 0);
+
+    nvs_close(h);
+    return cfg;
+  }</pre></td><td>Bandera de habilitado y cierre del handle.</td></tr>
+</table>
+
+<div class="warn">La contraseña de la troncal queda en NVS en texto plano, salvo que se activen el cifrado de flash y de NVS del ESP32. El comentario de <code>TrunkConfigStore.hpp</code> pide expresamente no describirlo como «almacenamiento seguro». El GET <code>/api/trunk</code> nunca la devuelve: sólo informa <code>hasPassword</code>.</div>
+
+<p>La configuración guardada pasa al motor con <code>RequestsHandler::applyStoredTrunkConfig()</code>:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 14611–14668</p>
+<table class="ann">
+<tr><td class="c"><pre>void RequestsHandler::applyStoredTrunkConfig()
+{
+  // The ONE place the persisted form is translated into engine state. Boot
+  // and the HTTP PUT both come through here so the two cannot drift -- a PUT
+  // that persisted without applying would leave the running trunk pointed at
+  // the old carrier until the next reboot, which is the kind of bug that only
+  // shows up during a cutover.
+  const TrunkConfigStore::Config stored = TrunkConfigStore::load();</pre></td><td>Único punto donde la configuración guardada se convierte en estado del motor. Lo llaman el arranque y el POST <code>/api/trunk</code>, así no pueden divergir.</td></tr>
+<tr><td class="c"><pre>
+  SipTrunk::Config cfg;
+  auto copyField = [](char* dst, size_t cap, const std::string&amp; src)
+  {
+    const size_t n = src.size() &lt; cap - 1 ? src.size() : cap - 1;
+    std::memcpy(dst, src.data(), n);
+    dst[n] = '\0';
+  };
+  copyField(cfg.host,      sizeof(cfg.host),      stored.host);
+  copyField(cfg.proxyHost, sizeof(cfg.proxyHost), stored.proxyHost);
+  copyField(cfg.fromUser,  sizeof(cfg.fromUser),  stored.fromUser);</pre></td><td>Copia los textos a los arreglos fijos de <code>SipTrunk::Config</code>, truncando de forma segura.</td></tr>
+<tr><td class="c"><pre>  copyField(cfg.callerId,  sizeof(cfg.callerId),  stored.callerId);
+  // Empty authUser means "use fromUser", matching SipRegistrationClient's
+  // "digest username (often == aorUser)". Resolving the default HERE rather
+  // than at the challenge site means what the operator sees in the UI and
+  // what would go on the wire are the same string.
+  copyField(cfg.authUser,  sizeof(cfg.authUser),
+    stored.authUser.empty() ? stored.fromUser : stored.authUser);
+  cfg.port      = stored.port;
+  cfg.proxyPort = stored.proxyPort;
+  cfg.enabled   = stored.enabled;</pre></td><td>Identificador de llamante y usuario de autenticación. Si este último está vacío se usa el del From: lo que el operador ve en el panel es lo que viaja por el cable.</td></tr>
+<tr><td class="c"><pre>
+  // ONE critical section for the config AND the credential. Two separate
+  // acquisitions would leave a window in which the SIP thread can route a
+  // call with the new carrier and the old password. That is harmless only
+  // while nothing transmits the password; the day 401/407 lands, a cutover
+  // save would sign INVITEs to carrier B with carrier A's credential. Fix
+  // the window now rather than leave a note for someone to miss.
+  //
+  // Note for future callers: this takes _mutex itself, so it must NOT be
+  // called with _mutex already held -- the mutex is non-recursive.
+  std::lock_guard&lt;pd::TimedMutex&gt; lock(_mutex);</pre></td><td>Un solo candado para configuración y contraseña: con dos, habría un instante en que se firmaría con la contraseña del proveedor anterior.</td></tr>
+<tr><td class="c"><pre>  _sipTrunk.setConfig(cfg);
+  // The operator has pointed the trunk somewhere else, so any cached address
+  // is not merely stale, it is wrong -- see TrunkResolver::clear().
+  _trunkResolver.clear();
+  publishTrunkPeer(/*retire=*/true);   // #1092: the old carrier IP loses its bucket now
+</pre></td><td><code>setConfig()</code> reinicia el registro (nuevo Call-ID) y se vacía la caché DNS de <code>TrunkResolver</code>, porque la dirección vieja ya es incorrecta.</td></tr>
+<tr><td class="c"><pre>  // Checked, not discarded. The HTTP route caps the password well below
+  // kMaxSecret, but this path reads raw NVS, which an older or different
+  // build could have written. On rejection setCredentials() leaves the
+  // previous secret in place, so engine and store would silently diverge --
+  // which is invisible from the UI, because hasPassword is reported from the
+  // STORE, not from the engine.
+  if (!_sipTrunk.setCredentials(stored.pass))
+  {
+    _sipTrunk.clearCredentials();
+    queueLog("trunk: stored password rejected (too long for this build); "
+             "credential cleared -- re-enter it on /setup/trunk", true);
+  }</pre></td><td>Instala la contraseña. Si no cabe en el búfer de esta compilación, se borra y se avisa en la bitácora.</td></tr>
+</table>
+
+<p>En <code>SipTrunk::Config</code> (<code>src/SIP/SipTrunk.hpp</code>, línea 138), la troncal es <strong>válida</strong> si está habilitada y tiene host, puerto y usuario del From. <code>transportHost()</code>/<code>transportPort()</code> devuelven el proxy si hay uno configurado y, si no, el servidor: es la dirección a la que realmente se mandan los paquetes.</p>
+
+<h3>10.2 Registro de la placa en el proveedor</h3>
+
+<p>Cada pasada de <code>RequestsHandler::tick()</code> (que se limita a sí misma a 1 Hz) hace, si la troncal es válida, <code>_trunkResolver.resolve()</code> sobre el host de transporte (líneas 11544–11556). <code>resolve()</code> nunca bloquea: si es una IP literal la contesta en el acto; si es un nombre, consulta la caché o lanza la resolución en la tarea del resolvedor y devuelve <code>Pending</code>. Las resoluciones fallidas se guardan 30 s (<code>kNegativeTtl</code>) para no repetir una búsqueda lenta en cada intento. Cuando hay dirección (<code>Hit</code>), se llama a <code>SipTrunk::tickRegistration()</code>:</p>
+
+<p class="src">src/SIP/SipTrunk.cpp, líneas 1593–1623</p>
+<table class="ann">
+<tr><td class="c"><pre>void SipTrunk::tickRegistration(uint64_t nowMs, const sockaddr_in&amp; sbc)
+{
+  if (!_cfg.valid() || !hasCredentials()) return;</pre></td><td>La llama <code>RequestsHandler::tick()</code> cuando <code>TrunkResolver</code> ya tiene la dirección del SBC. Sin configuración válida o sin contraseña no hace nada.</td></tr>
+<tr><td class="c"><pre>  if (!_regLive)
+  {
+    SipRegistrationClient::Config rc;
+    if (std::snprintf(rc.registrarHost, sizeof(rc.registrarHost), "%s", _cfg.host) &lt; 0) return;
+    rc.registrarPort = _cfg.port;
+    if (std::snprintf(rc.domain,   sizeof(rc.domain),   "%s", _cfg.host) &lt; 0) return;
+    if (std::snprintf(rc.aorUser,  sizeof(rc.aorUser),  "%s", _cfg.fromUser) &lt; 0) return;
+    if (std::snprintf(rc.authUser, sizeof(rc.authUser), "%s",
+      _cfg.authUser[0] ? _cfg.authUser : _cfg.fromUser) &lt; 0) return;
+    if (std::snprintf(rc.localIp,  sizeof(rc.localIp),  "%s", _env.localIp().c_str()) &lt; 0) return;
+    rc.localPort = static_cast&lt;uint16_t&gt;(_env.serverPort());</pre></td><td>La primera vez arma la configuración del cliente de registro: registrador = host del proveedor, dominio = host, usuario AOR = usuario del From, usuario digest, y la IP y puerto locales de la placa.</td></tr>
+<tr><td class="c"><pre>    if (!_reg.configure(rc, _secret)) return;
+    _reg.start(nowMs);
+    _regLive = true;
+  }</pre></td><td><code>configure()</code> (genera Call-ID, tag e identificador de instancia) y <code>start()</code>, que arma el envío del primer REGISTER.</td></tr>
+<tr><td class="c"><pre>  _regPeer = sbc;
+  sendRegisterIfDue(nowMs);
+}</pre></td><td>Recuerda a dónde enviar y pregunta si toca mandar algo.</td></tr>
+<tr><td class="c"><pre>
+void SipTrunk::sendRegisterIfDue(uint64_t nowMs)
+{
+  // #617: Timer E resends the bytes still in _regReq -- same branch and CSeq.
+  // REGISTER is not tracked by TransactionLayer (classify() excludes it), so
+  // this is its only retransmit schedule.
+  if (!_reg.tick(nowMs, _regReq) &amp;&amp; !_reg.retransmitDue(nowMs)) return;
+  _env.enqueue(_regPeer, _env.messageFromPool(
+    std::string_view(_regReq.bytes, _regReq.len), _regPeer));
+}</pre></td><td><code>sendRegisterIfDue()</code>: si <code>tick()</code> compuso un REGISTER nuevo, o si toca retransmitir el anterior (Timer E), se encola. El REGISTER no pasa por <code>TransactionLayer</code>; este es su único calendario de reenvíos.</td></tr>
+</table>
+
+<p><code>SipRegistrationClient</code> tiene cuatro estados (<code>src/SIP/SipRegistrationClient.hpp</code>, líneas 116–122):</p>
+<ul>
+<li><code>Idle</code>: sin configurar o detenido.</li>
+<li><code>Registering</code>: hay un REGISTER en vuelo (inicial, con credencial o de refresco).</li>
+<li><code>Registered</code>: un 2xx listó nuestro binding; vigente hasta <code>bindingExpiresAtMs</code>.</li>
+<li><code>Failed</code>: esperando para reintentar en <code>nextActionMs</code>.</li>
+</ul>
+<p>La lógica del tiempo está en <code>tick()</code>:</p>
+
+<p class="src">src/SIP/SipRegistrationClient.cpp, líneas 438–481</p>
+<table class="ann">
+<tr><td class="c"><pre>bool SipRegistrationClient::tick(uint64_t nowMs, Request&amp; out)
+{
+  if (!_configured) return false;
+  // Idle with a send armed means start() was called on a configured client;
+  // fall through so the first REGISTER can go out.
+  if (_state == State::Idle &amp;&amp; !_sendArmed) return false;</pre></td><td>Sin configurar no hace nada. En <code>Idle</code> sólo avanza si <code>start()</code> armó un envío.</td></tr>
+<tr><td class="c"><pre>
+  // Timer F: a REGISTER with no final response inside 32 s is a failure, not a
+  // permanent Registering.
+  if (_state == State::Registering &amp;&amp; nowMs &gt;= _sentAtMs + kTransactionTimeoutMs)
+  {
+    failCycle(nowMs, 0, "no response from registrar (timer F)");
+    return false;
+  }</pre></td><td>Timer F: 32 s sin respuesta final en <code>Registering</code> es un fallo (pasa a <code>Failed</code> con espera exponencial), no un «registrando» eterno.</td></tr>
+<tr><td class="c"><pre>
+  // A live registration reaching its refresh point starts a new cycle.
+  if (_state == State::Registered &amp;&amp; !_sendArmed &amp;&amp; nowMs &gt;= _refreshAtMs)
+  {
+    armSend(nowMs);
+  }</pre></td><td>Registro vivo que llega a su punto de refresco: se arma un nuevo REGISTER.</td></tr>
+<tr><td class="c"><pre>
+  if (!_sendArmed || nowMs &lt; _sendAtMs)
+  {
+    return false;
+  }</pre></td><td>Si no hay envío armado, o aún no es la hora, no se hace nada.</td></tr>
+<tr><td class="c"><pre>
+  if (!composeRegister(out))
+  {
+    // composeRegister already recorded the precise reason; nullptr preserves
+    // it. This is a configuration-class fault, not a network one, so it backs
+    // off like any other failure rather than retrying the identical
+    // impossible request on the very next tick.
+    failCycle(nowMs, 0, nullptr);
+    return false;
+  }</pre></td><td>Compone el REGISTER en un búfer fijo (con cabecera Authorization si hay un desafío guardado). Si no cabe o el desafío no se puede contestar, cuenta como fallo y espera.</td></tr>
+<tr><td class="c"><pre>
+  _sendArmed = false;
+  _sentAtMs  = nowMs;
+  _state     = State::Registering;
+  _retransmitIntervalMs = kTimerET1Ms;
+  _retransmitAtMs       = nowMs + kTimerET1Ms;
+  if (_registerAttempts &lt; 0xFFFFFFFFu) ++_registerAttempts;
+  return true;
+}</pre></td><td>Pasa a <code>Registering</code>, guarda la hora de envío y arma el primer reenvío a T1 = 500 ms (se duplica hasta T2 = 4 s).</td></tr>
+</table>
+
+<p>Los reintentos tras un fallo los programa <code>failCycle()</code> (línea 266) con <code>backoffMs()</code> (línea 243): espera exponencial desde 2 s (<code>kBackoffBaseMs</code>), duplicando en cada fallo consecutivo, hasta un tope de 5 minutos (<code>kBackoffCapMs</code>). Un <code>Retry-After</code> del servidor puede alargar la espera, nunca acortarla. El tope existe porque varios proveedores bloquean automáticamente una IP que reintenta muy seguido, y no hay variación aleatoria (<em>jitter</em>) porque es una sola placa contra un solo SBC.</p>
+
+<p>El REGISTER lo arma <code>composeRegister()</code> (línea 331) con <code>snprintf</code> en un búfer fijo de 1024 bytes: Request-URI <code>sip:host</code> (con puerto si no es 5060), From/To con el usuario AOR, un Call-ID estable para todo el registro, CSeq creciente, Contact con <code>+sip.instance</code>, <code>Expires</code> (3600 s por omisión) y, si hay un desafío guardado, la cabecera <code>Authorization</code> calculada por <code>SipDigest::buildAuthorization()</code>. Si el mensaje no cabe, no se envía truncado. Las respuestas del proveedor llegan por <code>onOk()</code> u otro manejador; <code>SipTrunk::handleResponse()</code> las intercepta primero y <code>handleRegisterResponse()</code> (línea 1625) las reconoce por el Call-ID del registro, verifica que vengan de la IP a la que se mandó el REGISTER y las pasa a <code>onResponse()</code>. El caso de éxito:</p>
+
+<p class="src">src/SIP/SipRegistrationClient.cpp, líneas 512–583</p>
+<table class="ann">
+<tr><td class="c"><pre>  _lastStatusCode = static_cast&lt;uint16_t&gt;(r.code);
+
+  // ── 2xx ───────────────────────────────────────────────────────────────────
+  if (r.code &gt;= 200 &amp;&amp; r.code &lt; 300)
+  {</pre></td><td>Guarda el código y entra al caso 2xx.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 16 líneas: se recorre el Contact de la respuesta buscando <em>nuestra</em> entrada (la que lleva nuestro usuario y dirección, o nuestro <code>+sip.instance</code>) y su <code>;expires</code>)</td></tr>
+<tr><td class="c"><pre>    if (!ours)
+    {
+      failCycle(nowMs, r.code, "2xx without our binding");
+      return;
+    }</pre></td><td>Un 2xx que no lista nuestro binding no nos registra (hay proveedores que contestan «200 Authorization failure»).</td></tr>
+<tr><td class="c"><pre>
+    // The lease is the SERVER's: our binding's ;expires, else the Expires
+    // header (§10.2.4). Never the one we asked for (§10.3 step 8 has the
+    // registrar state it), so a 2xx stating none is a failure.
+    if (!haveGranted &amp;&amp; !parseUint(r.expires, kMaxExpiresSec, granted))
+    {
+      failCycle(nowMs, r.code, "2xx with no lease");
+      return;
+    }
+    _lastError[0] = '\0';</pre></td><td>La duración es la que concede el servidor (parámetro <code>;expires</code> o cabecera Expires), nunca la que pedimos. Sin duración, fallo.</td></tr>
+<tr><td class="c"><pre>
+    if (granted == 0)
+    {
+      // A 0-second grant is the registrar saying "you are not registered".
+      // Treating it as success would park us in Registered with a binding
+      // that does not exist.
+      failCycle(nowMs, r.code, "registrar granted a 0 second lease");
+      return;
+    }</pre></td><td>Una concesión de 0 s significa «no registrado».</td></tr>
+<tr><td class="c"><pre>
+    _grantedExpiresSec   = granted;
+    _bindingExpiresAtMs  = nowMs + static_cast&lt;uint64_t&gt;(granted) * 1000ULL;</pre></td><td>Guarda la duración concedida y cuándo vence.</td></tr>
+<tr><td class="c"><pre>
+    // Refresh at 90% of the lease. The remaining 10% is deliberate retry
+    // headroom: on a 3600 s carrier lease that is six minutes, enough for
+    // several backed-off attempts before the binding actually lapses and
+    // inbound calls start failing. Short leases fall back to half, because
+    // 10% of 20 s is not enough time to retry anything.
+    uint32_t refreshSec = (granted &gt; 20) ? (granted - granted / 10) : (granted / 2);
+    if (refreshSec == 0) refreshSec = 1;
+    _refreshAtMs = nowMs + static_cast&lt;uint64_t&gt;(refreshSec) * 1000ULL;</pre></td><td>Programa el refresco al 90 % de la concesión (a la mitad si es de 20 s o menos), para tener margen de reintentos antes de que venza.</td></tr>
+<tr><td class="c"><pre>
+    _state               = State::Registered;
+    // "authenticated" means THIS registration was carried by a credential, not
+    // merely that a challenge was seen at some point. An IP-authenticated
+    // trunk never sets it, which is exactly the distinction an operator
+    // staring at a dashboard needs.
+    _authenticated       = _haveChallenge;
+    _consecutiveFailures = 0;
+    _authAttempts        = 0;
+    _minExpiresApplied   = false;
+    _sendArmed           = false;
+    // The cached challenge is KEPT: the next refresh authenticates
+    // pre-emptively with nc+1 against the same nonce and skips a 401.
+    return;
+  }</pre></td><td>Estado <code>Registered</code>. <code>authenticated</code> sólo es verdadero si este registro llevó credencial. Se ponen a cero los contadores de fallos y se conserva el desafío para autenticar el próximo refresco sin esperar otro 401.</td></tr>
+</table>
+
+<p>Y el desafío digest, donde la placa actúa como <em>cliente</em>:</p>
+
+<p class="src">src/SIP/SipRegistrationClient.cpp, líneas 585–642</p>
+<table class="ann">
+<tr><td class="c"><pre>  // ── 401 / 407 ─────────────────────────────────────────────────────────────
+  if (r.code == 401 || r.code == 407)
+  {
+    const bool proxy = (r.code == 407);
+    std::string_view hdr = proxy ? r.proxyAuthenticate : r.wwwAuthenticate;
+    if (hdr.empty())
+    {
+      // Some SBCs send the wrong one for the code. Accept the other rather
+      // than fail, but keep the code's own semantics for which header we
+      // answer under — parseChallenge takes that from the header NAME when
+      // one is present.
+      hdr = proxy ? r.wwwAuthenticate : r.proxyAuthenticate;
+    }</pre></td><td>401 (del registrador) o 407 (de un proxy). Se toma la cabecera de desafío correspondiente, aceptando la otra si el SBC se equivoca.</td></tr>
+<tr><td class="c"><pre>    if (hdr.empty())
+    {
+      failCycle(nowMs, r.code, "challenge with no Authenticate header");
+      return;
+    }
+
+    SipDigest::BoundedChallenge&amp; ch = _parsed;
+    if (!SipDigest::parseChallenge(hdr, ch, proxy))
+    {
+      failCycle(nowMs, r.code, "unparseable challenge, or a field exceeds a fixed buffer");
+      return;
+    }</pre></td><td>Sin cabecera, o si no se puede analizar o no cabe en los búferes fijos, el ciclo falla.</td></tr>
+<tr><td class="c"><pre>
+    // Wrong-password detection. If we already answered THIS nonce and the
+    // server challenged again with the SAME nonce and did NOT mark it stale,
+    // the credential is what it rejected — not the nonce. Retrying cannot
+    // help, and retrying fast is how an account gets auto-blacklisted.
+    if (_haveChallenge &amp;&amp; _nc &gt; 0 &amp;&amp; !ch.stale &amp;&amp;
+        std::strcmp(ch.nonce, _chNonce) == 0)
+    {
+      _haveChallenge = false;
+      _nc            = 0;
+      _authenticated = false;
+      failCycle(nowMs, r.code, "credentials rejected (re-challenged, not stale)");
+      return;
+    }</pre></td><td>Detección de contraseña incorrecta: si ya contestamos este mismo nonce y el servidor vuelve a desafiar con el mismo nonce sin marcarlo <code>stale</code>, lo rechazado es la credencial. Reintentar rápido sólo lograría que el proveedor bloquee la IP.</td></tr>
+<tr><td class="c"><pre>
+    if (_authAttempts + 1 &gt; kMaxAuthAttempts)
+    {
+      failCycle(nowMs, r.code, "too many challenges in one cycle");
+      return;
+    }</pre></td><td>Máximo de desafíos por ciclo (<code>kMaxAuthAttempts</code> = 3).</td></tr>
+<tr><td class="c"><pre>
+    if (!cacheChallenge(ch))
+    {
+      failCycle(nowMs, r.code, "challenge field exceeds a fixed buffer");
+      return;
+    }
+
+    ++_authAttempts;
+    // Retry immediately: a stale nonce or a first challenge is a normal part
+    // of the exchange, not a failure, so it must not consume backoff.
+    armSend(nowMs);
+    return;
+  }</pre></td><td>Guarda el desafío (realm, nonce, algoritmo, qop) y arma un reenvío <strong>inmediato</strong>: un primer desafío es parte normal del intercambio y no consume espera.</td></tr>
+</table>
+
+<p>También se manejan el <code>423 Interval Too Brief</code> (se adopta el <code>Min-Expires</code> del servidor y se reintenta de inmediato, una sola vez por ciclo), las redirecciones 3xx (no se siguen: el ciclo falla con un mensaje que lo dice) y cualquier otro código (fallo con espera). La contraseña sólo vive en el búfer interno de <code>SipRegistrationClient</code>: ningún getter la devuelve, la clase no se puede copiar y <code>clearCredentials()</code> la sobrescribe.</p>
+
+<h3>10.3 Llamadas salientes por la troncal</h3>
+
+<p>Un número sale por la troncal cuando el plan de marcación lo decide. En <code>CallForker::routeDialPlan()</code> (<code>src/SIP/CallForker.cpp</code>, línea 390) hay dos formas:</p>
+<ol>
+<li>Una regla explícita con acción <code>trunk</code>: <code>matchDialRule()</code> devuelve la primera regla que coincide, y <code>applyTrunkTransform()</code> calcula el número final.</li>
+<li>El <strong>modo SBC</strong> (<code>_cfg.sbcEnabled()</code>): si ninguna regla coincide, una regla sintética <code>*</code> sin transformación manda a la troncal todo lo marcado, <em>salvo</em> que el número sea de una extensión registrada o de una extensión propia desconectada que tiene buzón, para no sacar por la troncal (que se cobra) una llamada interna.</li>
+</ol>
+<p>En ambos casos se llama a <code>_env.routeTrunkCall()</code>, que en el motor es:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 14836–14862</p>
+<table class="ann">
+<tr><td class="c"><pre>bool RequestsHandler::routeTrunkCall(const std::shared_ptr&lt;SipMessage&gt;&amp; data,
+  const std::shared_ptr&lt;SipClient&gt;&amp; caller, const std::string&amp; destination)
+{</pre></td><td>La llama <code>CallForker::routeDialPlan()</code> (a través de la interfaz <code>PbxEnv</code>) cuando una regla con acción <code>trunk</code> coincide; <code>destination</code> ya trae los dígitos transformados.</td></tr>
+<tr><td class="c"><pre>  // #538 review M2: a dial-plan Trunk rule whose transform PRODUCES an
+  // emergency number ("0" -&gt; "911") takes the emergency path, not a plain trunk
+  // call. pstnUri() sends 911/933 bare, so without this the carrier gets a real
+  // 911 with no EMERGENCY log line and no Kari's Law notification, and with no
+  // trunk a real anchor dials it the same way. routeEmergencyCall() always
+  // answers the INVITE, so this owns it. The loopback guard in
+  // originateAnchorCall() stays as the backstop.</pre></td><td>Comentario: si la transformación produjo un número de emergencia, se trata como emergencia, no como llamada normal por troncal.</td></tr>
+<tr><td class="c"><pre>  if (const pbx::EmergencyDial em = pbx::classifyEmergencyDial(destination); em.isEmergency)
+  {
+    queueLog("EMERGENCY: a dial-plan rule turned " + std::string(data-&gt;getToNumber()) +
+      " into " + destination + "; routing it as an emergency call", true);
+    routeEmergencyCall(data, caller, em, destination);
+    return true;
+  }</pre></td><td>Se desvía a <code>routeEmergencyCall()</code>, que siempre contesta el INVITE.</td></tr>
+<tr><td class="c"><pre>
+  // No generic trunk configured: this is the vendor-API anchor route it has
+  // always been. respondIfDisconnected=false keeps the "rule matched but
+  // nothing to route to" 404 with CallForker, which owns that tail.
+  if (!_sipTrunk.config().valid())
+  {
+    return originateAnchorCall(data, caller, destination, /*respondIfDisconnected=*/false);</pre></td><td>Sin troncal SIP configurada (<code>config().valid()</code> es falso), la ruta de salida es el «ancla» de 3CX, como en el firmware original.</td></tr>
+<tr><td class="c"><pre>  }
+  return placeSipTrunkCall(data, caller, destination, /*placedOut=*/nullptr);
+}</pre></td><td>Con troncal configurada, <code>placeSipTrunkCall()</code> coloca la llamada por la troncal SIP.</td></tr>
+</table>
+
+<p><code>placeSipTrunkCall()</code> (línea 15251) hace, en orden: rechaza con 503 cualquier 911/933 (una emergencia nunca sale por la troncal; sólo la lleva el ancla 3CX); consulta <strong>sólo la caché</strong> de <code>TrunkResolver::lookup()</code>, porque resolver aquí bloquearía el hilo SIP (si no hay dirección aún, 503); toma un par de relé libre; lee del SDP del teléfono a dónde quiere recibir audio; arranca el receptor del lado del proveedor (<code>_trunkRx[slot]</code>) con su «sink» apuntando al receptor del lado del teléfono (<code>_handsetRx[slot]</code>); crea la sesión con <code>setTrunk(true)</code> y un destino virtual llamado <code>trunk</code>; manda <code>180 Ringing</code> al teléfono; y llama a <code>SipTrunk::placeCall()</code>. Ésta crea el diálogo del lado del proveedor con Call-ID, branch y tag nuevos, un plazo de 60 s para contestar y un SDP propio de la placa (<code>buildMediaSdp</code> con el puerto de <code>_trunkRx</code> y <code>telephone-event</code> 101), y encola el INVITE (<code>SipTrunk::buildInvite</code>, línea 351). Si el proveedor desafía el INVITE con 401/407, <code>SipTrunk::answerChallenge()</code> lo reenvía con credencial.</p>
+
+<p>Cuando el proveedor contesta 200, <code>SipTrunk::handleResponse()</code> lo procesa y avisa a <code>RequestsHandler::onTrunkAnswered()</code> (línea 15522): ésta configura el destino RTP del proveedor (<code>bringUpTrunkRelay</code>) y manda al teléfono un 200 con <strong>el SDP de la placa</strong> (puerto de <code>_handsetRx</code>), no el del proveedor. Aquí la central sí es un B2BUA: dos diálogos con Call-IDs distintos, y el audio entra y sale por la placa. El relé copia los paquetes RTP byte por byte con <code>RtpReceiver::sendRaw()</code>, sin decodificarlos; así los tonos DTMF RFC 4733 llegan intactos al IVR del proveedor y nunca disparan los códigos <code>*</code> locales (comentario de <code>SipTrunk.hpp</code>, líneas 44–59).</p>
+
+<h3>10.4 Llamadas entrantes por la troncal</h3>
+
+<p>Con <code>POCKETDIAL_TRUNK_INBOUND</code> activo, <code>onInvite()</code> reconoce una llamada del proveedor porque la IP de origen es la del SBC (<code>isTrunkSbcSource()</code>; fragmento de 9.1) y la manda a <code>routeInboundTrunkCall()</code> (línea 14886). Ésta busca la extensión destino en la tabla de DID (<code>trunkDidExtension()</code>, que consulta <code>DidMapping</code> con el usuario del To y, si no, con el de la Request-URI) y contesta 404 si el DID no está asignado, 480 si la extensión no está registrada, 486 si no hay par de relé libre o 488 si el proveedor no ofrece PCMU. Si todo está bien, <code>forkInboundTrunkCall()</code> crea una sesión con un Call-ID <strong>nuevo</strong> para la pierna del teléfono (el del proveedor lo maneja <code>SipTrunk</code>), cruza los dos receptores y <code>sendTrunkFork()</code> envía al teléfono un INVITE construido por <code>trunkForkRequest()</code>:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 15189–15214</p>
+<table class="ann">
+<tr><td class="c"><pre>std::shared_ptr&lt;SipMessage&gt; RequestsHandler::trunkForkRequest(const Session&amp; s, const SipClient&amp; handset,
+  std::string_view method, const std::string&amp; sdp)
+{</pre></td><td>Construye una petición (INVITE o CANCEL) de la central hacia el teléfono que recibirá una llamada que viene del proveedor. <code>s</code> es la sesión de esa llamada; <code>sdp</code>, el cuerpo a enviar.</td></tr>
+<tr><td class="c"><pre>  // buildInboundInviteFork()'s shape, at the phone's registered Contact (#797).
+  const std::string srcIpPort = _localIp + ":" + std::to_string(_serverPort);
+  const std::string dn = handset.getNumber();
+  std::ostringstream ss;</pre></td><td>Prepara la dirección propia de la central (IP:puerto) y el número del teléfono destino.</td></tr>
+<tr><td class="c"><pre>  ss &lt;&lt; method &lt;&lt; " " &lt;&lt; memberRequestUri(handset) &lt;&lt; " SIP/2.0\r\n"
+     &lt;&lt; "Via: SIP/2.0/UDP " &lt;&lt; srcIpPort &lt;&lt; ";branch=" &lt;&lt; s.getUacBranch() &lt;&lt; "\r\n"</pre></td><td>Línea de petición dirigida al Contact registrado del teléfono, y Via propio de la central con la rama (<em>branch</em>) de esta pierna.</td></tr>
+<tr><td class="c"><pre>     // central-phone: "[T] " marks a carrier's call on the handset's screen, so a call
+     // from the online PBX is told from a local extension before it is answered.
+     // Display name only: the URI user stays the handset's own DN, matched verbatim.
+     &lt;&lt; "From: \"[T] " &lt;&lt; (s.getSrc() ? s.getSrc()-&gt;getNumber() : std::string("PSTN")) &lt;&lt; "\" &lt;sip:" &lt;&lt; dn
+     &lt;&lt; "@" &lt;&lt; srcIpPort &lt;&lt; "&gt;;tag=" &lt;&lt; s.getLocalTag() &lt;&lt; "\r\n"</pre></td><td>Cambio de Central Phone: el nombre mostrado del From es <code>"[T] "</code> más el número del llamante. Así, en la pantalla del teléfono, una llamada que viene del PBX en línea se distingue de una extensión local antes de contestar. Sólo cambia el nombre mostrado; el usuario de la URI sigue siendo el número del propio teléfono.</td></tr>
+<tr><td class="c"><pre>     &lt;&lt; "To: &lt;sip:" &lt;&lt; dn &lt;&lt; "@" &lt;&lt; _localIp &lt;&lt; "&gt;\r\n"
+     &lt;&lt; "Call-ID: " &lt;&lt; stripHeaderName(s.getCallID()) &lt;&lt; "\r\n"
+     &lt;&lt; "CSeq: 1 " &lt;&lt; method &lt;&lt; "\r\n"
+     &lt;&lt; "Max-Forwards: 70\r\n";</pre></td><td>To, Call-ID propio de esta pierna (no el del proveedor), CSeq 1 y Max-Forwards.</td></tr>
+<tr><td class="c"><pre>  if (method == "INVITE")
+  {
+    ss &lt;&lt; "Contact: &lt;sip:" &lt;&lt; dn &lt;&lt; "@" &lt;&lt; srcIpPort &lt;&lt; ";transport=UDP&gt;\r\n"
+       &lt;&lt; "Content-Type: application/sdp\r\n";
+  }</pre></td><td>Para un INVITE, Contact de la central y tipo de contenido SDP.</td></tr>
+<tr><td class="c"><pre>  ss &lt;&lt; "Content-Length: " &lt;&lt; sdp.size() &lt;&lt; "\r\n\r\n" &lt;&lt; sdp;
+  return getMessageFromPool(ss.str(), handset.getAddress());
+}</pre></td><td>Cuerpo (el SDP que generó <code>buildMediaSdp()</code> con la IP de la placa y el puerto de su receptor de relé) y se obtiene un mensaje del pool.</td></tr>
+</table>
+
+<p>Por ejemplo, si llama el 5512345678, la pantalla del teléfono muestra <code>[T] 5512345678</code>.</p>
+
+<h3>10.5 Estado para el panel: GET <code>/api/trunk</code></h3>
+
+<p><code>RequestsHandler::getTrunkRegistration()</code> (línea 14599) toma <code>_mutex</code> y devuelve <code>_sipTrunk.registration().status()</code>. La estructura <code>Status</code> se diseñó para no contener nada secreto: ni contraseña, ni HA1, ni nonce. El servidor HTTP la añade a la respuesta del GET:</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 8286–8314</p>
+<table class="ann">
+<tr><td class="c"><pre>void HttpServer::sendApiTrunkConfig(int sock)
+{
+  std::string json = trunkConfigJson(TrunkConfigStore::load());</pre></td><td>Manejador de GET <code>/api/trunk</code> (sólo para administrador). Primero serializa la configuración guardada; la contraseña nunca aparece, sólo <code>hasPassword</code>.</td></tr>
+<tr><td class="c"><pre>  // central-phone: where the trunk's registration stands, so the dashboard can say
+  // whether the carrier accepted it. Status holds no credential (see its header).
+  RequestsHandler* handler = _handler.load(std::memory_order_acquire);
+  if (handler &amp;&amp; !json.empty() &amp;&amp; json.back() == '}')
+  {</pre></td><td>Añadido de Central Phone: el estado del registro con el proveedor. Si el motor SIP existe y el JSON termina en <code>}</code>, se le agrega un objeto más.</td></tr>
+<tr><td class="c"><pre>    const SipRegistrationClient::Status st = handler-&gt;getTrunkRegistration();</pre></td><td><code>getTrunkRegistration()</code> toma el candado del motor y devuelve <code>_sipTrunk.registration().status()</code>: una copia del <code>Status</code>, que por diseño no contiene credenciales.</td></tr>
+<tr><td class="c"><pre>    const char* state = "idle";
+    switch (st.state)
+    {
+      case SipRegistrationClient::State::Idle:        state = "idle"; break;
+      case SipRegistrationClient::State::Registering: state = "registering"; break;
+      case SipRegistrationClient::State::Registered:  state = "registered"; break;
+      case SipRegistrationClient::State::Failed:      state = "failed"; break;
+    }</pre></td><td>Traduce el estado a texto: <code>idle</code>, <code>registering</code>, <code>registered</code>, <code>failed</code>.</td></tr>
+<tr><td class="c"><pre>    std::ostringstream reg;
+    reg &lt;&lt; ",\"registration\":{\"state\":\"" &lt;&lt; state &lt;&lt; "\""
+        &lt;&lt; ",\"lastStatusCode\":" &lt;&lt; st.lastStatusCode
+        &lt;&lt; ",\"grantedExpiresSec\":" &lt;&lt; st.grantedExpiresSec
+        &lt;&lt; ",\"consecutiveFailures\":" &lt;&lt; st.consecutiveFailures
+        &lt;&lt; ",\"authenticated\":" &lt;&lt; (st.authenticated ? "true" : "false")
+        &lt;&lt; ",\"lastError\":\"" &lt;&lt; jsonEscape(st.lastError) &lt;&lt; "\"}}";</pre></td><td>Agrega <code>registration</code> con el estado, el último código SIP recibido, la duración concedida, los fallos consecutivos, si se autenticó y el último error.</td></tr>
+<tr><td class="c"><pre>    json.pop_back();
+    json += reg.str();
+  }
+  sendResponse(sock, 200, "OK", "application/json", json);
+}</pre></td><td>Quita la llave de cierre original, concatena y responde 200 con JSON.</td></tr>
+</table>
+
+<p>Una respuesta típica (datos de ejemplo):</p>
+<pre>
+{"host":"sip.proveedor.example","port":5060,"proxyHost":"","proxyPort":5060,
+ "fromUser":"5550001000","callerId":"","authUser":"5550001000",
+ "hasPassword":true,"enabled":true,
+ "registration":{"state":"registered","lastStatusCode":200,
+   "grantedExpiresSec":3600,"consecutiveFailures":0,
+   "authenticated":true,"lastError":""}}
+</pre>
+
+<pre>
+ Placa                                         Proveedor (SBC)
+   | tick() -&gt; TrunkResolver::resolve() = Hit         |
+   | SipTrunk::tickRegistration() -&gt; configure/start  |
+   |-- REGISTER (sin Authorization) -----------------&gt;|   estado: Registering
+   |&lt;------------------- 401 + WWW-Authenticate ------|
+   | onResponse(): cacheChallenge, armSend(ahora)     |
+   |-- REGISTER + Authorization: Digest ... ---------&gt;|   estado: Registering
+   |&lt;------------------- 200 OK (Contact;expires=N) --|
+   | Registered; refresco al 90 % de N                |   estado: Registered
+   |        ...                                       |
+   | (sin respuesta 32 s o error) -&gt; Failed           |
+   | espera 2 s, 4 s, 8 s ... hasta 300 s -&gt; reintento|
+</pre>
+
+<h2 id="d-funciones" data-part="Firmware">11. Funciones de central</h2>
+
+<p>Las funciones de PBX están repartidas en clases pequeñas que reciben referencias a <code>PbxEnv</code> (interfaz con los servicios del motor: registrar en bitácora, encolar mensajes, buscar extensiones o sesiones) y a <code>PbxFeatureConfig</code>. Todas suponen que quien las llama ya tiene el candado <code>_mutex</code> del motor. Hay dos maneras de activar una función:</p>
+<ul>
+<li><strong>Marcando un número</strong>: el número llega como usuario del To de un INVITE y <code>onInvite()</code> lo despacha (sección 9.2).</li>
+<li><strong>Pulsando teclas durante una llamada</strong>: los dígitos llegan como SIP <code>INFO</code> (<code>handle()</code>, línea 1363, llama a <code>DtmfFeatureCodes::onInfo</code>) o como eventos RTP RFC 4733 en las piernas cuyo audio pasa por la placa (<code>drainDtmfInbox()</code>, línea 11453). Ambos caminos terminan en <code>DtmfFeatureCodes::onDigit()</code>. Como en una llamada normal el RTP no pasa por la placa, ahí los códigos sólo llegan si el teléfono envía DTMF por INFO.</li>
+</ul>
+
+<table>
+<tr><th>Archivo</th><th>Función</th><th>Código o forma de uso</th></tr>
+<tr><td><code>RequestsHandler.cpp</code> (<code>onRefer</code>, <code>handleBlindXferOk</code>, <code>handleTransferOk</code>)</td><td>Transferencia ciega (REFER, RFC 3515) y atendida (REFER con Replaces, RFC 3891)</td><td>Botón de transferencia del teléfono</td></tr>
+<tr><td><code>src/SIP/ParkOrbit.cpp</code></td><td>Estacionamiento: marcar una ranura libre estaciona, una ocupada recupera; devolución de llamada si nadie la recoge (<code>startRingback</code>)</td><td><code>700</code>–<code>709</code></td></tr>
+<tr><td><code>src/SIP/HoldMusic.cpp</code></td><td>Música en espera para llamadas estacionadas (clip WAV µ-law)</td><td>Automática al estacionar</td></tr>
+<tr><td><code>src/SIP/CallPickup.cpp</code></td><td>Captura de una llamada que suena en el grupo, o en una extensión dada</td><td><code>*8</code>, <code>**</code>+extensión</td></tr>
+<tr><td><code>src/SIP/CallForker.cpp</code></td><td>Grupos de timbrado (todos a la vez o en cacería), voceo general y por zonas, desvíos, plan de marcación</td><td>Extensión del grupo; <code>999</code>; <code>980</code>–<code>989</code></td></tr>
+<tr><td><code>src/SIP/MulticastPager.cpp</code></td><td>Voceo: reenvía el audio del llamante a un grupo multicast de la LAN</td><td><code>997</code></td></tr>
+<tr><td><code>src/SIP/ConferenceRoom.cpp</code>, <code>MixBus.cpp</code></td><td>Sala de conferencia: cada participante es una pierna; <code>MixBus</code> mezcla el audio</td><td><code>888</code></td></tr>
+<tr><td><code>src/SIP/VoicemailLeg.cpp</code>, <code>VoicemailMenu.cpp</code></td><td>Buzón: grabar el mensaje cuando no contestan (si la extensión tiene buzón) y menú para escucharlos</td><td>Automático al no contestar; <code>796</code> para escuchar</td></tr>
+<tr><td><code>src/SIP/PbxFeatureConfig.cpp</code></td><td>Configuración de DND, desvíos (<code>always</code>, <code>busy</code>, <code>noanswer</code>), tiempo de timbrado, grupos, zonas, buzón, plan de marcación, modo SBC</td><td>Panel web y códigos DTMF</td></tr>
+<tr><td><code>src/SIP/DtmfFeatureCodes.cpp</code> (nombres en <code>DtmfClassCodes.hpp</code>)</td><td>Códigos durante la llamada</td><td><code>*60</code> DND sí, <code>*80</code> DND no, <code>*72</code>+ext desvío incondicional, <code>*73</code> quitar desvío, <code>*69</code> último llamante, <code>*11</code> eco</td></tr>
+<tr><td><code>src/SIP/DtmfFeatureCodes.cpp</code> (<code>runAdminCode</code>)</td><td>Menú de administrador, sólo desde la extensión administradora y con PIN</td><td><code>*</code>PIN<code>#</code>código de 3 dígitos</td></tr>
+</table>
+
+<p>El patrón común se ve bien en los códigos DTMF: cada tecla se acumula por Call-ID y, en cuanto la secuencia coincide con un código, se ejecuta la acción sobre la configuración y se limpia el acumulador.</p>
+
+<p class="src">src/SIP/DtmfFeatureCodes.cpp, líneas 100–266</p>
+<table class="ann">
+<tr><td class="c"><pre>  // --- 3. Timeout: reset accumulator if &gt; TIMEOUT_MS since last digit -----
+#if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO)
+  TickType_t now = static_cast&lt;TickType_t&gt;(nowTick);
+  uint32_t elapsedMs = (now - accum.lastTick) * portTICK_PERIOD_MS;
+#else
+  uint32_t now = nowTick;
+  uint32_t elapsedMs = (accum.lastTick == 0) ? 0 : (now - accum.lastTick);
+#endif
+  if (accum.lastTick != 0 &amp;&amp; elapsedMs &gt; DtmfAccum::TIMEOUT_MS)
+  {
+    accum.digits.clear();
+  }
+  accum.lastTick = now;</pre></td><td>Dentro de <code>DtmfFeatureCodes::onDigit()</code>, que recibe cada tecla con su Call-ID. Si pasó más de <code>TIMEOUT_MS</code> desde la tecla anterior, la secuencia acumulada se descarta y se empieza de nuevo.</td></tr>
+<tr><td class="c"><pre>
+  // --- 4. Append digit ----------------------------------------------------
+  accum.digits += digit;
+  accum.lastDigit        = digit;
+  accum.lastSource       = static_cast&lt;uint8_t&gt;(source);
+  accum.lastAcceptedTick = now;
+  const std::string&amp; seq = accum.digits;</pre></td><td>Agrega la tecla al acumulador de esa llamada y recuerda de qué fuente vino (para no contar dos veces una tecla que llegó por INFO y por RTP).</td></tr>
+<tr><td class="c"><pre>  // The caller's extension. An INFO carries it in From; an RFC 4733 digit
+  // arrives with only a Call-ID, so resolve it off the live session — the same
+  // dialog the accumulator is keyed by.
+  std::string callerExt;
+  if (!actingExt.empty())
+  {
+    callerExt = std::string(actingExt);
+  }
+  else if (data)
+  {
+    callerExt = std::string(data-&gt;getFromNumber());
+  }</pre></td><td>Quién marcó: la extensión indicada, o el From del INFO.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 104 líneas: el resto de la resolución de la extensión y el menú de administrador (<code>*PIN#código</code>), sólo para la extensión administradora)</td></tr>
+<tr><td class="c"><pre>  // *60 — Enable Selective Call Rejection (DND=true) for caller's extension.
+  if (seq == dtmfclass::kDndOn)
+  {
+    // Issue #77: route through the same lock-already-held core setDnd()
+    // uses (we're already inside _mutex here, via handle()) so the
+    // dashboard snapshot refreshes immediately instead of only on the
+    // next unrelated HTTP-side setDnd() call.
+    _cfg.setDndLocked(callerExt, true);
+    accum.digits.clear();
+    return;
+  }</pre></td><td>Códigos de servicio: los nombres viven en <code>DtmfClassCodes.hpp</code>. <code>*60</code> activa No molestar para quien marca, usando la variante «ya tengo el candado» para que el panel se actualice al momento.</td></tr>
+<tr><td class="c"><pre>
+  // *80 — Disable SCR/DND for caller's extension.
+  if (seq == dtmfclass::kDndOff)
+  {
+    _cfg.setDndLocked(callerExt, false);
+    accum.digits.clear();
+    return;
+  }</pre></td><td><code>*80</code> desactiva No molestar.</td></tr>
+<tr><td class="c"><pre>
+  // *73 — Disable CFU for caller's extension.
+  if (seq == dtmfclass::kCfuOff)
+  {
+    // Issue #77: setForwardLocked with an empty target clears the
+    // "always" trigger exactly like the old inline erase did, but also
+    // refreshes the dashboard snapshot and applies the virtual-extension
+    // guard that the old inline path skipped.
+    _cfg.setForwardLocked(callerExt, "always", "");
+    accum.digits.clear();
+    return;
+  }</pre></td><td><code>*73</code> borra el desvío incondicional (disparador <code>"always"</code>). Cada caso limpia el acumulador al terminar.</td></tr>
+</table>
+
+<p>Para añadir un código nuevo: declarar su nombre en <code>src/SIP/DtmfClassCodes.hpp</code> (y en el arreglo <code>kCodes</code>, que <code>dtmfclass::claiming()</code> recorre para que <code>AdminAuth</code> rechace un PIN que empiece con un código), y añadir un bloque <code>if (seq == ...)</code> como los de arriba, usando siempre las variantes <code>...Locked</code> de <code>PbxFeatureConfig</code>, porque <code>onDigit()</code> ya se ejecuta con el candado tomado.</p>

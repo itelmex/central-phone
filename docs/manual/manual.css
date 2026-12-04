@@ -48,3 +48,9 @@ h2.app { color: var(--teal); }
 .two { display: flex; gap: 14px; } .two > * { flex: 1; }
 dl.gl { margin: 0; } dl.gl dt { font-weight: 700; color: #24315f; margin-top: 7px; } dl.gl dd { margin: 0 0 0 14px; }
 a { color: var(--blue); }
+.src { font: 8.6pt "DejaVu Sans Mono", monospace; color: var(--purple); margin: 12px 0 2px; }
+table.ann { font-size: 9pt; page-break-inside: auto; }
+table.ann tr { page-break-inside: avoid; }
+table.ann td { vertical-align: top; }
+table.ann td.c { width: 58%; background: #f6f8fc; padding: 2px 6px; }
+table.ann td.c pre { margin: 0; border: 0; background: none; padding: 0; font-size: 7.9pt; line-height: 1.35; white-space: pre-wrap; word-break: break-all; }

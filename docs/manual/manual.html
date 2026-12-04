@@ -407,10 +407,11 @@ tools/   gen_index_html.py, preview.py y utilidades de CI, banco y OTA
 docs/    documentación; este manual en docs/manual/ (build.py genera los PDF)</pre>
 <h3>Firmware en GitHub Actions</h3>
 <ul>
-  <li>Requiere ESP-IDF v6. El flujo <code>ci.yml</code> se lanza a mano (Actions → CI → Run workflow) sobre la rama; un push a <code>main</code> también lo lanza. <code>release.yml</code> corre con etiquetas <code>v*</code>.</li>
+  <li>Requiere ESP-IDF v6. El flujo corto <code>central-phone.yml</code> corre con cada push a <code>ui-redesign</code> (o a mano: Actions → Central Phone CI → Run workflow). El completo, <code>ci.yml</code>, corre con push a <code>main</code> o a mano. <code>release.yml</code> publica una versión con cada etiqueta <code>v*</code>.</li>
   <li>Al terminar, la corrida ofrece los artefactos <code>firmware-esp32s3-wifi</code> y <code>firmware-esp32s3-eth</code>.</li>
-  <li>El trabajo «Hardware-in-the-loop» necesita un equipo propio de pocket-dial y se queda esperando: se puede ignorar.</li>
+  <li>El trabajo «Hardware-in-the-loop» de <code>ci.yml</code> necesita un equipo propio de pocket-dial y se queda esperando: se puede ignorar.</li>
 </ul>
+<p class="note">Para programar: el <b>Manual del desarrollador</b> (<code>docs/Manual-Desarrollador-Central-Phone.pdf</code>) explica el entorno, los prerrequisitos y la estructura del firmware con el código comentado.</p>
 <h3>Panel web</h3>
 <ul>
   <li><code>tools/gen_index_html.py</code> arma la página desde <code>web/</code> y genera <code>src/Helpers/index_html.h</code>; CI comprueba que esté al día (<code>--check</code>). La copia comprimida con gzip se genera al compilar.</li>

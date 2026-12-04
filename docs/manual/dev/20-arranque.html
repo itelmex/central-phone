@@ -1,0 +1,1355 @@
+<h2 id="d-arranque" data-part="Firmware">4. Arranque de la placa (main/esp_main.cpp)</h2>
+<p>Este capítulo recorre, en orden, todo lo que hace la imagen WiFi del ESP32-S3 desde que se enciende hasta que el
+motor SIP atiende teléfonos. Todo el arranque vive en un solo archivo, <code>main/esp_main.cpp</code> (566 líneas). Es el
+archivo que se compila cuando <code>SIP_TRANSPORT</code> no es <code>eth</code>, <code>lan8720</code> ni <code>display</code>
+(el capítulo 6 explica cómo se elige). Las otras tres variantes (<code>esp_main_eth.cpp</code>,
+<code>esp_main_eth_lan8720.cpp</code> y <code>esp_main_display.cpp</code>) siguen el mismo esquema con otra red física, y
+este manual no las recorre.</p>
+<p>Antes de que corra una sola línea de este archivo ya pasaron dos cosas que conviene tener en mente. El
+<i>bootloader</i> de ESP-IDF eligió qué ranura de aplicación arrancar (<code>ota_0</code> u <code>ota_1</code>, según la
+partición <code>otadata</code>) e inicializó la PSRAM (<code>CONFIG_SPIRAM_BOOT_INIT=y</code> en
+<code>sdkconfig.defaults</code>). Después, el arranque de ESP-IDF levantó FreeRTOS y llamó a <code>app_main()</code> desde
+su tarea <code>main</code>. <code>app_main()</code> no tiene bucle: crea tareas y termina. Cuando regresa, la tarea
+<code>main</code> de IDF desaparece y el sistema sigue vivo en las tareas que creó.</p>
+<h3>Vista general</h3>
+<pre>
+encendido
+  └─ bootloader: elige ota_0/ota_1 (otadata), inicializa PSRAM
+      └─ app_main()                                   main/esp_main.cpp:393
+          1. sonda de fugas (no-op salvo CONFIG_HEAP_TRACING)
+          2. registra causa del reinicio y versión del firmware
+          3. nvs_flash_init()  (borra y reintenta si la NVS está llena o es de otra versión)
+          4. DeviceConfig::ensureSchemaVersion() y applyFlashSeed()
+          5. LogQueue + tarea "log_drain"            (núcleo 0, prio 1)
+          6. esp_netif_init() + bucle de eventos; Syslog::loadFromNvs()
+          7. lee "wifi_mode" de NVS
+               CLIENT (1) → wifi_init_sta()  ── sin IP en 15 s ──┐
+               INFRA  (2) → wifi_init_softap()  ◄────────────────┘
+          8. lee "provisioned" de NVS
+          9. SmtpClient::init()                      (crea "smtp_worker")
+         10. tarea "http_server_task"                 (núcleo 0, prio 4)
+         11. si no está aprovisionada: espera la credencial de administrador (máx. 30 min)
+         12. tarea "sip_server_task"                  (núcleo 1, prio 5)
+          └─ return (la tarea main de IDF termina)
+</pre>
+<p>El reloj de pared (SNTP) no aparece en esta lista porque no lo arranca <code>app_main()</code>: lo arranca el manejador
+de eventos WiFi cuando la placa obtiene IP en modo estación (ver más abajo). La marca de imagen válida para OTA tampoco:
+la pone <code>http_server_task</code> cinco segundos después de arrancar.</p>
+<h3>Detalle que se usa en todo el archivo: fallar en voz alta</h3>
+<p>Cada creación de tarea de <code>app_main()</code> comprueba el resultado y, si falla, llama a
+<code>boot_task_create_failed()</code> (líneas 56–63). Esa función escribe en el registro cuánta RAM interna libre queda y el
+bloque libre más grande (las pilas de tarea salen de ahí), espera un segundo para que el mensaje salga por el puerto serie y
+reinicia con <code>esp_restart()</code>. El comentario original lo resume: un ciclo de reinicios visible es mejor que una
+placa medio arrancada y muda.</p>
+<p>El otro estado global importante es <code>g_sipServer</code> (línea 69), un <code>std::atomic&lt;SipServer*&gt;</code>.
+La tarea SIP (núcleo 1) construye el motor y publica el puntero; la tarea HTTP (núcleo 0) lo lee. Es atómico con
+<i>release/acquire</i> porque un puntero normal compartido entre los dos núcleos del S3 sería una carrera de datos: el
+lector podría ver un objeto a medio construir.</p>
+<h3>4.1 Primeros pasos de app_main: diagnóstico, NVS y registro</h3>
+<p><code>app_main()</code> no recibe parámetros ni devuelve nada. Lo primero que hace es dejar constancia de por qué
+se reinició la placa y qué firmware corre; después prepara la NVS (<i>Non-Volatile Storage</i>, el almacén clave-valor de
+ESP-IDF en la partición <code>nvs</code>, donde vive toda la configuración) y la cola de registro.</p>
+<p class="src">main/esp_main.cpp, líneas 393–451</p>
+<table class="ann">
+<tr><td class="c"><pre>extern "C" void app_main(void)
+{</pre></td><td>Punto de entrada que ESP-IDF llama por nombre desde su tarea <code>main</code>. <code>extern "C"</code> evita que C++ decore el nombre, porque el código de arranque de IDF está en C.</td></tr>
+<tr><td class="c"><pre>    // Issue #273: arms the internal-DRAM leak probe. No-op unless
+    // CONFIG_HEAP_TRACING is set (sdkconfig.defaults.heap_trace only).
+    // MUST be here rather than a global constructor -- constructors run
+    // before the scheduler exists; see HeapLeakProbe.hpp.
+    pdHeapLeakProbeStart();
+</pre></td><td>Arma la sonda de fugas de memoria interna (issue #273). No hace nada salvo que se compile con <code>CONFIG_HEAP_TRACING</code>, que solo pone <code>sdkconfig.defaults.heap_trace</code>. Tiene que ir aquí y no en un constructor global: los constructores globales corren antes de que exista el planificador.</td></tr>
+<tr><td class="c"><pre>    // Issue #185: log the reset cause before anything else can fail and bury
+    // it. ESP_RST_TASK_WDT here means a TWDT-subscribed task (sip_server_task,
+    // below) actually stalled on the PREVIOUS boot -- the only place a headless
+    // unit can report that.
+    ESP_LOGI(TAG, "[boot] reset reason: %s", pdResetReasonString(esp_reset_reason()));</pre></td><td>Escribe la causa del reinicio anterior (<code>esp_reset_reason()</code>, traducida a texto por <code>pdResetReasonString()</code>, líneas 253–273). Va primero para que ningún fallo posterior la entierre. Si dice <code>TASK_WDT</code>, la tarea SIP se trabó en el arranque anterior: en una placa sin pantalla es la única forma de saberlo después.</td></tr>
+<tr><td class="c"><pre>    // #411: which build is running. tests/run.py board-provenance greps the
+    // serial capture for this stamp (TEST_HARNESS.md §5.3); it must match
+    // /api/status and the `git describe` of the built commit.
+    ESP_LOGI(TAG, "[boot] firmware %s (IDF %s, built %s %s)",
+             FirmwareInfo::version(), FirmwareInfo::idfVersion(),
+             FirmwareInfo::buildDate(), FirmwareInfo::buildTime());
+</pre></td><td>Escribe la versión del firmware, la de ESP-IDF y la fecha de compilación. <code>FirmwareInfo::version()</code> lee el descriptor de la aplicación (<code>esp_app_get_description()</code>), que es el sello de versión del capítulo 6. Las pruebas en hardware buscan esta línea en la salida serie para comprobar qué compilación corre.</td></tr>
+<tr><td class="c"><pre>    // ── NVS init (keep ESP_ERROR_CHECK here — unrecoverable without flash) ──
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);</pre></td><td>Inicializa la NVS. Si está llena (<code>ESP_ERR_NVS_NO_FREE_PAGES</code>) o la escribió una versión de IDF con otro formato (<code>ESP_ERR_NVS_NEW_VERSION_FOUND</code>), la borra y reintenta. Cualquier otro error detiene la placa con <code>ESP_ERROR_CHECK</code>: sin flash no hay nada que hacer.</td></tr>
+<tr><td class="c"><pre>
+    // ── NVS schema version (issue #181) ─────────────────────────────────────
+    // Must land BEFORE applyFlashSeed(): the seed writer CREATES the very NVS
+    // namespaces the "is this a pre-versioning device?" probe looks for, so
+    // running it first would make every provisioned board look freshly
+    // installed and skip the migrations it actually needs. Logs its own outcome
+    // — loudly, if this firmware is older than the layout on flash.
+    DeviceConfig::ensureSchemaVersion();
+</pre></td><td>Comprueba la versión del esquema de la NVS y aplica migraciones (issue #181). Debe ir antes de <code>applyFlashSeed()</code>: esa función crea los espacios de nombres que la comprobación usa para distinguir una placa nueva de una antigua sin versión.</td></tr>
+<tr><td class="c"><pre>    // ── Flash-time configuration seed ────────────────────────────────────────
+    // Must run AFTER nvs_flash_init() (it writes NVS) and BEFORE anything reads
+    // wifi_mode / wifi_ssid / the AP security keys below — the whole point is that
+    // a board configured by the browser flasher comes up already configured on its
+    // very first boot. A board with no cfgseed partition (any OTA-updated unit, or
+    // the 4MB constrained layout) returns false here and is unaffected.
+    if (DeviceConfig::applyFlashSeed()) {
+        ESP_LOGI(TAG, "[boot] applied flash-time cfgseed");
+    }
+</pre></td><td>Aplica la semilla de configuración que el instalador web escribe en la partición <code>cfgseed</code> (contraseña del punto de acceso, <code>wifi_mode</code>, credenciales de la red WiFi). Va después de iniciar la NVS (escribe en ella) y antes de leer <code>wifi_mode</code>. Si la placa no tiene esa partición (actualizada por OTA, o la tabla de 4 MB), devuelve <code>false</code> y no pasa nada.</td></tr>
+<tr><td class="c"><pre>    // ── Task 1B: install non-blocking log queue + drain task ────────────────
+    LogQueue::create();
+    // Remote logging (#183): the tee is registered here, before the drain task starts;
+    // send() returns immediately until a host is configured, so an unprovisioned board
+    // pays nothing but the branch. The saved host itself is loaded further down, after
+    // esp_netif_init() -- see there (#508).
+    LogQueue::setTee(log_tee_to_syslog);</pre></td><td>Crea la cola de registro no bloqueante (<code>LogQueue</code>): los <code>ESP_LOG*</code> de cualquier tarea se encolan y otra tarea los escribe, así nadie se bloquea esperando el puerto serie. <code>setTee()</code> registra una copia de cada línea hacia syslog remoto; mientras no haya servidor configurado no envía nada.</td></tr>
+<tr><td class="c"><pre>    // 3072, up from 2048: the tee adds an lwip send() to this task's deepest path.
+    // The high-water mark logged by the task itself is what justifies this number
+    // staying here or moving.
+    if (xTaskCreatePinnedToCore(log_drain_task, "log_drain", 3072, nullptr, 1, nullptr, 0) != pdPASS)
+        boot_task_create_failed("log_drain");
+</pre></td><td>Crea la tarea <code>log_drain</code>: 3072 bytes de pila, prioridad 1 (la más baja útil), fijada al núcleo 0. Subió de 2048 a 3072 porque la copia a syslog añade un <code>send()</code> de lwIP a su camino más profundo. Si no se puede crear, reinicia.</td></tr>
+</table>
+<p>La tarea <code>log_drain</code> (líneas 376–391) es un bucle sencillo: llama a <code>LogQueue::drainToUart()</code>,
+duerme 10 ms y repite. Al vaciar la cola por 500.ª vez escribe una línea con su marca de agua de pila
+(<code>uxTaskGetStackHighWaterMark</code>), que es la medición que justifica los 3072 bytes. Cada línea vaciada pasa por
+<code>log_tee_to_syslog()</code> (líneas 368–374) hacia el servidor syslog, después de haber salido por el puerto serie, que
+es el destino que siempre funciona.</p>
+<h3>4.2 Red: lwIP, eventos y la elección de topología</h3>
+<p>Con la NVS y el registro listos, <code>app_main()</code> levanta la pila de red y decide cómo conectarse. La
+decisión se guarda en NVS, espacio de nombres <code>storage</code>, clave <code>wifi_mode</code> (un <code>u8</code>):
+<code>TOPOLOGY_CLIENT</code> = 1 (estación, la placa se une a la red WiFi de la oficina y pide IP por DHCP) o
+<code>TOPOLOGY_INFRA</code> = 2 (punto de acceso propio con servidor DHCP para los teléfonos). El valor por defecto es
+INFRA. La salida de este bloque es la IP en la que escucharán SIP y HTTP.</p>
+<p class="src">main/esp_main.cpp, líneas 452–505</p>
+<table class="ann">
+<tr><td class="c"><pre>    // ── Networking stack init ────────────────────────────────────────────────
+    // netif + default event loop are non-retryable boot prerequisites: if they fail the
+    // Wi-Fi/lwIP stack cannot come up at all. Aborting here (matching the display build)
+    // is correct — logging and continuing only defers the failure to a murkier crash
+    // inside esp_wifi_init()/esp_netif_create_default_* on an uninitialized stack. The
+    // recoverable, retry-with-backoff layer is the UDP socket in UdpServer, not this.
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());</pre></td><td>Inicializa <code>esp_netif</code> (que arranca lwIP y su hilo <code>tcpip</code>) y el bucle de eventos por defecto, donde WiFi e IP publican sus eventos. Son requisitos sin reintento: si fallan, la placa se detiene aquí en vez de fallar más tarde de forma confusa dentro de <code>esp_wifi_init()</code>.</td></tr>
+<tr><td class="c"><pre>
+    // Remote logging (#183, #508): load the saved syslog host only now. configure()
+    // opens its UDP socket immediately, and before esp_netif_init() has started lwIP's
+    // tcpip thread that socket() asserts ("Invalid mbox" in tcpip_send_msg_wait_sem):
+    // every restart after a host was saved became a boot loop.
+    Syslog::loadFromNvs();
+</pre></td><td>Carga el servidor syslog guardado. Tiene que ir después de <code>esp_netif_init()</code>: <code>configure()</code> abre un socket UDP, y abrirlo antes de que exista el hilo <code>tcpip</code> de lwIP provocaba una aserción y un ciclo de reinicios (issue #508).</td></tr>
+<tr><td class="c"><pre>    // ── Task 1D: read topology from NVS ─────────────────────────────────────
+    uint8_t topology_mode = TOPOLOGY_INFRA;  // default: INFRA (AP + DHCP)
+    {
+        nvs_handle_t nvs_h;
+        if (nvs_open("storage", NVS_READONLY, &amp;nvs_h) == ESP_OK) {
+            uint8_t mode = 0;
+            if (nvs_get_u8(nvs_h, "wifi_mode", &amp;mode) == ESP_OK &amp;&amp; mode != 0) {
+                topology_mode = mode;
+            }
+            nvs_close(nvs_h);
+        }
+    }
+</pre></td><td>Lee <code>wifi_mode</code>. Si la clave no existe o vale 0, queda INFRA. El bloque entre llaves limita la vida del manejador de NVS.</td></tr>
+<tr><td class="c"><pre>    std::string sip_ip;
+    if (topology_mode == TOPOLOGY_CLIENT) {
+        ESP_LOGI(TAG, "[boot] topology = CLIENT (STA)");
+        sip_ip = wifi_init_sta();</pre></td><td>En modo CLIENT llama a <code>wifi_init_sta()</code> (sección 4.4), que devuelve la IP obtenida o una cadena vacía si no la consigue en 15 segundos.</td></tr>
+<tr><td class="c"><pre>        if (sip_ip.empty()) {
+            ESP_LOGE(TAG, "[boot] CLIENT: no IP — falling back to INFRA");
+            // wifi_init_sta() already called esp_wifi_init() (and possibly esp_wifi_start()).
+            // Tear the driver back down before the INFRA path calls esp_wifi_init() again;
+            // a second init without an intervening deinit returns ESP_ERR_WIFI_INIT_STATE
+            // and the ESP_ERROR_CHECK inside wifi_init_softap() would abort → boot loop.
+            esp_wifi_stop();    // returns ESP_ERR_WIFI_NOT_STARTED if STA never started; ignored
+            esp_wifi_deinit();
+            // Free the STA event group created by wifi_init_sta(); after deinit no
+            // more Wi-Fi events fire, so it can't be referenced again (the handler
+            // null-checks it). Prevents a small FreeRTOS-heap leak on this fallback.
+            if (s_sta_event_group) { vEventGroupDelete(s_sta_event_group); s_sta_event_group = nullptr; }
+            topology_mode = TOPOLOGY_INFRA;
+        }
+    }</pre></td><td>Recuperación: sin IP, la placa no se queda sin red, sino que cae a INFRA. Antes desmonta el controlador WiFi (<code>esp_wifi_stop()</code> + <code>esp_wifi_deinit()</code>), porque inicializarlo dos veces devuelve <code>ESP_ERR_WIFI_INIT_STATE</code> y el <code>ESP_ERROR_CHECK</code> de <code>wifi_init_softap()</code> abortaría en un ciclo de reinicios. También libera el grupo de eventos de la estación.</td></tr>
+<tr><td class="c"><pre>
+    if (topology_mode == TOPOLOGY_INFRA) {
+        ESP_LOGI(TAG, "[boot] topology = INFRA (AP + DHCP server)");
+        sip_ip = wifi_init_softap();
+    }</pre></td><td>En modo INFRA (elegido o por recuperación) levanta el punto de acceso con <code>wifi_init_softap()</code> (sección 4.3), que siempre devuelve <code>192.168.4.1</code>.</td></tr>
+<tr><td class="c"><pre>
+    s_sip_ip = sip_ip;</pre></td><td>Guarda la IP en la variable de archivo <code>s_sip_ip</code>, que leen las tareas SIP y HTTP al arrancar.</td></tr>
+</table>
+<div class="note">Una placa en modo CLIENT que pierde la red WiFi de la oficina al arrancar aparece como punto de
+acceso <code>esp32-sipserver</code> en <code>192.168.4.1</code>. Es el comportamiento esperado: así siempre se puede entrar
+al panel para corregir la red.</div>
+<h3>4.3 Modo punto de acceso: wifi_init_softap()</h3>
+<p>Se llama desde <code>app_main()</code> sin argumentos. Crea la interfaz de punto de acceso, configura el SSID
+<code>esp32-sipserver</code> en el canal 1 con hasta 10 clientes (<code>EXAMPLE_MAX_STA_CONN</code>), decide si la red va
+abierta o con WPA2, y arranca el servidor DHCP para que los teléfonos reciban dirección. Devuelve la IP del punto de
+acceso.</p>
+<p class="src">main/esp_main.cpp, líneas 113–189</p>
+<table class="ann">
+<tr><td class="c"><pre>// ── INFRA topology: Wi-Fi SoftAP + DHCP server ────────────────────────────────
+static std::string wifi_init_softap(void)
+{</pre></td><td>Función de archivo (<code>static</code>) que devuelve la IP en la que escuchar.</td></tr>
+<tr><td class="c"><pre>    // Issue #588: esp_random() is only a TRNG while RF or the SAR ADC entropy
+    // source runs (IDF random.rst). getApPsk() generates the passphrase on first
+    // boot, and RF is not up yet, so draw it here with the ADC source on -- and
+    // turn that source OFF before esp_wifi_init(): Wi-Fi uses the ADC itself.
+    const bool ap_secure = DeviceConfig::isApSecure();
+    bootloader_random_enable();
+    const std::string psk = ap_secure ? DeviceConfig::getApPsk() : std::string();
+    bootloader_random_disable();
+</pre></td><td>Obtiene la contraseña WPA2. <code>DeviceConfig::getApPsk()</code> la genera al azar la primera vez y la guarda en NVS. <code>esp_random()</code> solo da números verdaderamente aleatorios si la radio o la fuente de entropía del ADC está encendida, y la radio aún no lo está; por eso enciende la fuente del ADC (<code>bootloader_random_enable()</code>) solo para este sorteo y la apaga antes de <code>esp_wifi_init()</code>, porque el WiFi usa el ADC (issue #588).</td></tr>
+<tr><td class="c"><pre>    esp_netif_t* ap_netif = esp_netif_create_default_wifi_ap();
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&amp;cfg));
+</pre></td><td>Crea la interfaz de red del punto de acceso e inicializa el controlador WiFi con la configuración por defecto.</td></tr>
+<tr><td class="c"><pre>    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
+                                                        ESP_EVENT_ANY_ID,
+                                                        &amp;wifi_event_handler,
+                                                        NULL,
+                                                        NULL));
+</pre></td><td>Registra <code>wifi_event_handler</code> (sección 4.5) para todos los eventos WiFi.</td></tr>
+<tr><td class="c"><pre>    wifi_config_t wifi_config = {};
+    strlcpy((char*)wifi_config.ap.ssid, EXAMPLE_ESP_WIFI_SSID, sizeof(wifi_config.ap.ssid));
+    wifi_config.ap.ssid_len = strlen(EXAMPLE_ESP_WIFI_SSID);
+    wifi_config.ap.channel = EXAMPLE_ESP_WIFI_CHANNEL;
+    wifi_config.ap.max_connection = EXAMPLE_MAX_STA_CONN;
+</pre></td><td>Arma la configuración: SSID (copiado con <code>strlcpy</code>, que nunca desborda), su longitud, canal 1 y máximo 10 estaciones.</td></tr>
+<tr><td class="c"><pre>    // SoftAP security. Previously this copied EXAMPLE_ESP_WIFI_PASS (which is "")
+    // into the config and then forced WIFI_AUTH_OPEN — the passphrase field was
+    // dead code and every byte on this AP, dashboard + SIP signalling + RTP media
+    // alike, went out in the clear. DeviceConfig owns the choice now; it defaults
+    // to open so an already-deployed fleet is not cut off by a firmware update
+    // (see DeviceConfig.hpp), and is flipped from the dashboard or at flash time.
+    if (ap_secure) {
+        strlcpy((char*)wifi_config.ap.password, psk.c_str(), sizeof(wifi_config.ap.password));
+        wifi_config.ap.authmode = WIFI_AUTH_WPA2_PSK;</pre></td><td>Seguridad del punto de acceso. Antes iba siempre abierto. Ahora lo decide <code>DeviceConfig::isApSecure()</code>; por defecto sigue abierto para no dejar fuera a placas ya instaladas al actualizar, y se cambia desde el panel o al grabar. Si es seguro, copia la contraseña y pide <code>WIFI_AUTH_WPA2_PSK</code>.</td></tr>
+<tr><td class="c"><pre>        // Yes, this logs the passphrase in the clear. This is the HEADLESS build:
+        // there is no screen, so the UART console is the operator's only way to
+        // learn a passphrase the device generated for itself. Anyone with a serial
+        // cable is already inside the physical trust boundary (docs/THREAT_MODEL.md).
+        ESP_LOGI(TAG, "INFRA: SoftAP passphrase (WPA2): %s", psk.c_str());
+    } else {
+        wifi_config.ap.password[0] = '\0';
+        wifi_config.ap.authmode = WIFI_AUTH_OPEN;
+    }
+</pre></td><td>Escribe la contraseña en claro por el puerto serie. Es a propósito: la placa no tiene pantalla y el puerto serie es la única forma de conocer una contraseña que la propia placa generó; quien tiene un cable serie ya está dentro del límite físico de confianza. Si no es seguro, contraseña vacía y <code>WIFI_AUTH_OPEN</code>.</td></tr>
+<tr><td class="c"><pre>    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &amp;wifi_config));
+    ESP_ERROR_CHECK(esp_wifi_start());</pre></td><td>Modo punto de acceso, aplica la configuración y arranca la radio.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 16 líneas: comentario que explica por qué no se envía la opción DHCP 66 (URL de aprovisionamiento): el servidor DHCP de lwIP no la admite; ver <code>docs/PROVISIONING.md</code> §1.1)</td></tr>
+<tr><td class="c"><pre>    esp_err_t dhcps_err = esp_netif_dhcps_start(ap_netif);
+    if (dhcps_err != ESP_OK &amp;&amp; dhcps_err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
+        ESP_LOGW(TAG, "dhcps_start returned %d — phones may not get leases", dhcps_err);
+    }</pre></td><td>Arranca el servidor DHCP del punto de acceso para que los teléfonos reciban IP. Si ya estaba arrancado no es error; cualquier otro fallo solo se avisa.</td></tr>
+<tr><td class="c"><pre>
+    ESP_LOGI(TAG, "INFRA: SoftAP SSID:%s channel:%d auth:%s  DHCP server active",
+             EXAMPLE_ESP_WIFI_SSID, EXAMPLE_ESP_WIFI_CHANNEL,
+             ap_secure ? "WPA2-PSK" : "OPEN");
+    return "192.168.4.1";  // Default ESP32 AP gateway / bind address
+}</pre></td><td>Escribe el resumen y devuelve <code>192.168.4.1</code>, la IP por defecto del punto de acceso de ESP-IDF, que será la dirección de SIP y del panel.</td></tr>
+</table>
+<h3>4.4 Modo estación: wifi_init_sta()</h3>
+<p>Se llama solo si <code>wifi_mode</code> es CLIENT. Lee la red WiFi guardada (claves <code>wifi_ssid</code> y
+<code>wifi_pass</code> del espacio <code>storage</code>), se conecta y espera hasta 15 segundos a que el DHCP del router
+le dé IP. Devuelve esa IP como texto, o cadena vacía si falla.</p>
+<p class="src">main/esp_main.cpp, líneas 191–247</p>
+<table class="ann">
+<tr><td class="c"><pre>// ── CLIENT topology: Wi-Fi STA — get DHCP from upstream router ────────────────
+// Returns the obtained IP address string, or empty string on timeout.
+static std::string wifi_init_sta(void)
+{
+    s_sta_event_group = xEventGroupCreate();
+    esp_netif_create_default_wifi_sta();</pre></td><td>Crea el grupo de eventos donde el manejador avisará "ya tengo IP" y la interfaz de estación.</td></tr>
+<tr><td class="c"><pre>
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&amp;cfg));</pre></td><td>Inicializa el controlador WiFi.</td></tr>
+<tr><td class="c"><pre>
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
+                                                        ESP_EVENT_ANY_ID,
+                                                        &amp;wifi_event_handler,
+                                                        NULL, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
+                                                        IP_EVENT_STA_GOT_IP,
+                                                        &amp;wifi_event_handler,
+                                                        NULL, NULL));</pre></td><td>Registra el mismo manejador para los eventos WiFi y para <code>IP_EVENT_STA_GOT_IP</code> (llegó la IP del DHCP).</td></tr>
+<tr><td class="c"><pre>
+    // Read saved SSID/password from NVS.
+    char ssid[64] = {};
+    char pass[64] = {};
+    nvs_handle_t nvs_h;
+    if (nvs_open("storage", NVS_READONLY, &amp;nvs_h) == ESP_OK) {
+        size_t ssid_len = sizeof(ssid);
+        size_t pass_len = sizeof(pass);
+        nvs_get_str(nvs_h, "wifi_ssid", ssid, &amp;ssid_len);
+        nvs_get_str(nvs_h, "wifi_pass", pass, &amp;pass_len);
+        nvs_close(nvs_h);
+    }</pre></td><td>Lee SSID y contraseña de NVS en búferes de 64 bytes inicializados a cero; si una clave no existe, el búfer queda vacío.</td></tr>
+<tr><td class="c"><pre>
+    if (ssid[0] == '\0') {
+        ESP_LOGW(TAG, "CLIENT: no saved SSID — cannot connect in STA mode");
+        return "";
+    }</pre></td><td>Sin SSID guardado no hay a qué conectarse: devuelve vacío y <code>app_main()</code> cae a INFRA.</td></tr>
+<tr><td class="c"><pre>
+    wifi_config_t wifi_config = {};
+    strlcpy((char*)wifi_config.sta.ssid,     ssid, sizeof(wifi_config.sta.ssid));
+    strlcpy((char*)wifi_config.sta.password, pass, sizeof(wifi_config.sta.password));
+    wifi_config.sta.threshold.authmode = WIFI_AUTH_OPEN;</pre></td><td>Arma la configuración de estación. <code>threshold.authmode = WIFI_AUTH_OPEN</code> es el umbral mínimo de seguridad aceptado: con OPEN acepta cualquier red, abierta o cifrada.</td></tr>
+<tr><td class="c"><pre>
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &amp;wifi_config));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    // WIFI_EVENT_STA_START fires wifi_event_handler which calls esp_wifi_connect().</pre></td><td>Modo estación, configuración y arranque. El evento <code>WIFI_EVENT_STA_START</code> hace que el manejador llame a <code>esp_wifi_connect()</code>.</td></tr>
+<tr><td class="c"><pre>
+    ESP_LOGI(TAG, "CLIENT: connecting to SSID \"%s\" (timeout 15 s)...", ssid);
+    EventBits_t bits = xEventGroupWaitBits(s_sta_event_group,
+                                           STA_GOT_IP_BIT,
+                                           pdFALSE, pdTRUE,
+                                           pdMS_TO_TICKS(15000));</pre></td><td>Espera con <code>xEventGroupWaitBits</code> el bit <code>STA_GOT_IP_BIT</code> durante 15 000 ms como máximo. <code>pdFALSE</code>: no borra el bit al salir; <code>pdTRUE</code>: espera todos los bits pedidos (aquí solo uno).</td></tr>
+<tr><td class="c"><pre>    if (!(bits &amp; STA_GOT_IP_BIT)) {
+        ESP_LOGE(TAG, "CLIENT: no IP after 15 s");
+        return "";
+    }
+    return s_sta_ip;
+}</pre></td><td>Sin IP a tiempo devuelve vacío; si llegó, devuelve la IP que el manejador guardó en <code>s_sta_ip</code>.</td></tr>
+</table>
+<h3>4.5 El manejador de eventos WiFi y el reloj (SNTP)</h3>
+<p>ESP-IDF llama a <code>wifi_event_handler</code> desde la tarea del bucle de eventos cada vez que pasa algo en la
+radio o en la IP. Aquí es donde se arranca el reloj de pared: <code>timesync::start()</code>
+(<code>src/Helpers/TimeSync.cpp</code>) configura SNTP contra <code>time.nist.gov</code> (o el servidor NTP que entregue el
+DHCP, si IDF se compiló con <code>CONFIG_LWIP_DHCP_GET_NTP_SRV</code>) y ajusta la hora de golpe en la primera
+sincronización. Sin hora, la central funciona igual, pero el registro de llamadas no puede poner la hora real.</p>
+<p class="src">main/esp_main.cpp, líneas 76–111</p>
+<table class="ann">
+<tr><td class="c"><pre>// ── Wi-Fi event handler ───────────────────────────────────────────────────────
+static void wifi_event_handler(void* arg, esp_event_base_t event_base,
+                               int32_t event_id, void* event_data)
+{</pre></td><td>Firma estándar de un manejador de <code>esp_event</code>: base del evento (<code>WIFI_EVENT</code>, <code>IP_EVENT</code>), identificador y datos.</td></tr>
+<tr><td class="c"><pre>    if (event_base == WIFI_EVENT)
+    {
+        if (event_id == WIFI_EVENT_AP_STACONNECTED) {
+            wifi_event_ap_staconnected_t* event = static_cast&lt;wifi_event_ap_staconnected_t*&gt;(event_data);
+            ESP_LOGI(TAG, "station " MACSTR " join, AID=%d",
+                     MAC2STR(event-&gt;mac), event-&gt;aid);
+        } else if (event_id == WIFI_EVENT_AP_STADISCONNECTED) {
+            wifi_event_ap_stadisconnected_t* event = static_cast&lt;wifi_event_ap_stadisconnected_t*&gt;(event_data);
+            ESP_LOGI(TAG, "station " MACSTR " leave, AID=%d",
+                     MAC2STR(event-&gt;mac), event-&gt;aid);</pre></td><td>Punto de acceso: un teléfono se unió o se fue. Solo se registra su MAC y su número de asociación (AID).</td></tr>
+<tr><td class="c"><pre>        } else if (event_id == WIFI_EVENT_STA_START) {
+            esp_wifi_connect();
+        } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
+            ESP_LOGW(TAG, "STA disconnected — reconnecting...");
+            esp_wifi_connect();
+        }
+    }</pre></td><td>Estación: al arrancar la radio, conectar; si se pierde la conexión, reconectar de inmediato. No hay límite de reintentos: la placa insiste mientras esté en modo estación.</td></tr>
+<tr><td class="c"><pre>    else if (event_base == IP_EVENT &amp;&amp; event_id == IP_EVENT_STA_GOT_IP)
+    {
+        ip_event_got_ip_t* event = static_cast&lt;ip_event_got_ip_t*&gt;(event_data);
+        char buf[16];
+        esp_ip4addr_ntoa(&amp;event-&gt;ip_info.ip, buf, sizeof(buf));
+        s_sta_ip = buf;
+        ESP_LOGI(TAG, "STA got IP: %s", buf);</pre></td><td>Llegó la IP por DHCP: la convierte a texto y la guarda en <code>s_sta_ip</code>.</td></tr>
+<tr><td class="c"><pre>        // central-phone: start the wall clock here too (the eth build already did).
+        // Non-blocking and idempotent, so a reconnect re-entering this costs nothing.
+        timesync::start();
+        if (s_sta_event_group) {
+            xEventGroupSetBits(s_sta_event_group, STA_GOT_IP_BIT);
+        }
+    }
+}</pre></td><td>Arranca SNTP. <code>timesync::start()</code> no bloquea y es idempotente (una bandera atómica evita la segunda llamada), así que una reconexión no cuesta nada. Después levanta el bit que espera <code>wifi_init_sta()</code>.</td></tr>
+</table>
+<div class="warn">En modo punto de acceso (INFRA) <code>esp_main.cpp</code> nunca llama a
+<code>timesync::start()</code>: la única llamada está en el evento <code>IP_EVENT_STA_GOT_IP</code>. Además, en ese modo la
+placa no tiene salida a Internet. Una central en modo INFRA no tiene hora de pared, y el registro de llamadas lo muestra
+sin hora real.</div>
+<h3>4.6 La compuerta de aprovisionamiento y el lanzamiento de las tareas</h3>
+<p>Con la red lista quedan tres pasos: saber si la placa ya tiene administrador, arrancar el panel web y arrancar el
+motor SIP. El orden importa. El panel arranca siempre, porque es la única forma de crear la credencial de administrador.
+El motor SIP espera a que exista esa credencial: una central recién grabada no atiende teléfonos hasta que alguien la
+reclama desde el panel.</p>
+<p class="src">main/esp_main.cpp, líneas 506–566</p>
+<table class="ann">
+<tr><td class="c"><pre>
+    // ── Task 1C: provisioning gate ───────────────────────────────────────────
+    // Read the "provisioned" flag from NVS. If absent or 0, hold the SIP stack
+    // dark until an admin credential is committed via the dashboard.
+    bool is_provisioned = false;
+    {
+        nvs_handle_t nvs_h;
+        if (nvs_open("storage", NVS_READONLY, &amp;nvs_h) == ESP_OK) {
+            uint8_t flag = 0;
+            if (nvs_get_u8(nvs_h, "provisioned", &amp;flag) == ESP_OK &amp;&amp; flag != 0) {
+                is_provisioned = true;
+            }
+            nvs_close(nvs_h);
+        }
+    }
+</pre></td><td>Lee la bandera <code>provisioned</code> (espacio <code>storage</code>). Si falta o es 0, la placa se considera no aprovisionada y el motor SIP queda apagado hasta que se cree la credencial.</td></tr>
+<tr><td class="c"><pre>    // ── Email (issue #159): start the SMTP worker task before the dashboard ────
+    // that can queue sends into it. See the matching comment in esp_main_eth.cpp.
+    SmtpClient::init();
+</pre></td><td>Inicializa el cliente de correo (issue #159), que crea la tarea <code>smtp_worker</code>. Va antes del panel porque el panel puede encolar correos en ella.</td></tr>
+<tr><td class="c"><pre>    // ── Launch HTTP dashboard on Core 0 (always — needed to provision) ─────────
+    // The HTTP dashboard must start even on an unprovisioned device so the admin
+    // can submit credentials via the web interface.
+    if (xTaskCreatePinnedToCore(&amp;http_server_task, "http_server_task", 8192, NULL, 4, NULL, 0) != pdPASS)
+        boot_task_create_failed("http_server_task");
+</pre></td><td>Crea <code>http_server_task</code>: 8192 bytes de pila, prioridad 4, núcleo 0. Siempre, aprovisionada o no.</td></tr>
+<tr><td class="c"><pre>    if (!is_provisioned) {
+        ESP_LOGW(TAG, "[boot] device unprovisioned — SIP stack held dark until credential committed");
+
+        // Bounded wait: poll AdminAuth every 2 s until a credential is set via the
+        // HTTP dashboard. The drain task (priority 1) flushes logs during the delays.
+        // If nothing arrives within the cap — e.g. the HTTP stack failed to come up —
+        // reboot to retry from a clean state rather than hang here forever (no
+        // watchdog covers this provisioning gate, so an unbounded spin is unrecoverable).
+        constexpr int kMaxCredentialWaitSec = 1800;   // 30 minutes
+        int credentialWaitSec = 0;</pre></td><td>Placa no aprovisionada: avisa y prepara una espera acotada de 1800 s (30 minutos). Ningún watchdog cubre esta espera, por eso tiene límite propio.</td></tr>
+<tr><td class="c"><pre>        while (!AdminAuth::credentialIsSet()) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            credentialWaitSec += 2;
+            if (credentialWaitSec &gt;= kMaxCredentialWaitSec) {
+                ESP_LOGE(TAG, "[boot] no admin credential after %d s — rebooting to retry",
+                         kMaxCredentialWaitSec);
+                esp_restart();
+            }
+            ESP_LOGI(TAG, "[boot] waiting for admin credential...");
+        }
+</pre></td><td>Cada 2 s consulta <code>AdminAuth::credentialIsSet()</code>. Si pasan 30 minutos sin credencial (por ejemplo, porque el servidor HTTP no arrancó), reinicia para intentarlo desde cero en lugar de quedarse colgada para siempre. Mientras espera, <code>log_drain</code> sigue vaciando el registro.</td></tr>
+<tr><td class="c"><pre>        // Persist the provisioned flag so we skip this gate on the next boot.
+        nvs_handle_t nvs_h;
+        if (nvs_open("storage", NVS_READWRITE, &amp;nvs_h) == ESP_OK) {
+            nvs_set_u8(nvs_h, "provisioned", 1);
+            nvs_commit(nvs_h);
+            nvs_close(nvs_h);
+        }
+        ESP_LOGI(TAG, "[boot] credential set — unblocking SIP stack");
+    }</pre></td><td>Ya hay credencial: escribe <code>provisioned = 1</code> en NVS para no pasar por esta compuerta en el siguiente arranque.</td></tr>
+<tr><td class="c"><pre>
+    // ── Launch SIP server on Core 1 (gated on provisioning) ─────────────────
+    if (xTaskCreatePinnedToCore(&amp;sip_server_task, "sip_server_task", 8192, NULL, 5, NULL, 1) != pdPASS)
+        boot_task_create_failed("sip_server_task");
+}</pre></td><td>Crea <code>sip_server_task</code>: 8192 bytes, prioridad 5, núcleo 1. Si falla, reinicia. Aquí termina <code>app_main()</code>.</td></tr>
+</table>
+<h3>4.7 La tarea SIP: sip_server_task y el watchdog</h3>
+<p>Esta tarea construye el motor SIP y luego lo hace avanzar una vez por segundo. SIP (<i>Session Initiation
+Protocol</i>) es el protocolo de señalización de las llamadas: los teléfonos envían <code>REGISTER</code> para darse de alta
+en la central e <code>INVITE</code> para llamar. Esos mensajes no se procesan en esta tarea: llegan por UDP al puerto 5060 y
+los atiende la tarea <code>udp_receiver_task</code> que crea el constructor de <code>SipServer</code> (sección 4.9). Esta tarea
+se encarga del trabajo periódico (<code>tick()</code>): vencimiento de registros, retransmisiones, temporizadores de llamada y
+la copia de estado que lee el panel.</p>
+<p class="src">main/esp_main.cpp, líneas 275–314</p>
+<table class="ann">
+<tr><td class="c"><pre>// ── SIP server task ────────────────────────────────────────────────────────────
+static std::string s_sip_ip;  // set before task is spawned
+</pre></td><td>IP donde escuchar, fijada por <code>app_main()</code> antes de crear la tarea.</td></tr>
+<tr><td class="c"><pre>void sip_server_task(void *pvParameters)
+{
+    int port = 5060;
+    ESP_LOGI("SipServerTask", "Starting SipServer on %s:%d", s_sip_ip.c_str(), port);
+
+    // Issue #185: subscribe to the Task Watchdog Timer so a tick() that never
+</pre></td><td>Puerto SIP estándar 5060. Las líneas 283–284 son un resto de comentario duplicado (el comentario completo está en 290–297).</td></tr>
+<tr><td class="c"><pre>    SipServer* srv = new SipServer(s_sip_ip, port);
+    // Publish with release so the HTTP task's acquire-load sees a fully-constructed
+    // object (not a half-initialised one) the moment it observes the non-null pointer.
+    g_sipServer.store(srv, std::memory_order_release);
+</pre></td><td>Construye el motor: <code>SipServer</code> abre el socket UDP, crea el <code>RequestsHandler</code> (con sus pools) y arranca la tarea receptora. Después publica el puntero con <code>memory_order_release</code>: la tarea HTTP, al leerlo con <i>acquire</i>, ve el objeto completo y no uno a medio construir.</td></tr>
+<tr><td class="c"><pre>    // Issue #185: subscribe to the Task Watchdog Timer so a tick() that never
+    // returns (stuck on a lock, a runaway loop) produces a logged, controlled
+    // reset instead of a silently unresponsive board. esp_task_wdt_add(NULL)
+    // subscribes the CALLING (this) task; only this task's own loop below may
+    // feed it via esp_task_wdt_reset() -- the TWDT has no "reset on behalf of
+    // another task" call, by design (see sdkconfig.defaults for the PANIC=y
+    // that makes a timeout actually reset the board). A failed subscription is
+    // logged and non-fatal: better an unmonitored SIP task than no SIP task.
+    esp_err_t wdtErr = esp_task_wdt_add(NULL);
+    if (wdtErr != ESP_OK) {
+        ESP_LOGE("SipServerTask", "esp_task_wdt_add failed (%s) -- this task's stalls will go undetected",
+                 esp_err_to_name(wdtErr));
+    }
+</pre></td><td>Suscribe esta tarea al <i>Task Watchdog Timer</i> (TWDT, issue #185). Si un <code>tick()</code> nunca vuelve (un candado bloqueado, un bucle sin fin), el watchdog reinicia la placa y deja la causa registrada, en vez de dejarla viva pero muda. <code>esp_task_wdt_add(NULL)</code> suscribe a la tarea que llama; solo ella puede alimentarlo. Si la suscripción falla se registra y se sigue: mejor una tarea SIP sin vigilar que ninguna.</td></tr>
+<tr><td class="c"><pre>    while (1) {
+        srv-&gt;getHandler().tick();
+        srv-&gt;pollPnp();   // Issue #826: SIP PnP (no-op while PnP is off)
+        // Fed once per 1 s loop, well inside the 5 s default TWDT timeout
+        // (CONFIG_ESP_TASK_WDT_TIMEOUT_S). Harmless no-op if the add above failed.
+        (void)esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }</pre></td><td>Bucle principal: <code>tick()</code> del manejador, sondeo de SIP PnP (autoaprovisionamiento de teléfonos, no-op si está apagado), alimentar el watchdog y dormir 1 s. El tiempo límite por defecto del TWDT es 5 s (<code>CONFIG_ESP_TASK_WDT_TIMEOUT_S</code>), así que hay margen. <code>CONFIG_ESP_TASK_WDT_PANIC=y</code> en <code>sdkconfig.defaults</code> es lo que hace que un vencimiento reinicie en vez de solo avisar.</td></tr>
+<tr><td class="c"><pre>
+    vTaskDelete(NULL);
+}</pre></td><td>Inalcanzable (el bucle no termina), pero deja la tarea bien formada.</td></tr>
+</table>
+<h3>4.8 La tarea HTTP: el panel, la troncal guardada y la confirmación OTA</h3>
+<p><code>http_server_task</code> arranca el servidor web del panel en el puerto 80 sin esperar al motor SIP y después
+queda en un bucle de 1 s con dos trabajos: conectar el panel al motor cuando aparezca, y confirmar la imagen OTA.</p>
+<p class="src">main/esp_main.cpp, líneas 316–359</p>
+<table class="ann">
+<tr><td class="c"><pre>void http_server_task(void *pvParameters)
+{
+    // Start the dashboard IMMEDIATELY — do not wait for g_sipServer. On an
+    // unprovisioned device the SIP stack is held dark until an admin credential
+    // is committed via this web UI, so waiting here deadlocks onboarding
+    // (HTTP ← SIP ← credential ← HTTP). HttpServer null-checks the handler on
+    // every endpoint; the live registrar is attached in the loop below.
+    ESP_LOGI("HttpTask", "Starting CGA CRT Dashboard on %s:%d", s_sip_ip.c_str(), HTTP_DASHBOARD_PORT);
+</pre></td><td>El panel arranca de inmediato. Esperar al motor SIP aquí sería un bloqueo mutuo en una placa nueva: el SIP espera la credencial, la credencial se crea en el panel y el panel esperaría al SIP. Por eso <code>HttpServer</code> comprueba en cada endpoint si ya tiene manejador.</td></tr>
+<tr><td class="c"><pre>    HttpServer http(s_sip_ip, HTTP_DASHBOARD_PORT, nullptr);
+    http.start();
+    ESP_LOGI("HttpTask", "CGA CRT Dashboard is RUNNING at http://%s:%d/", s_sip_ip.c_str(), HTTP_DASHBOARD_PORT);</pre></td><td>Crea el servidor con manejador nulo y lo arranca. <code>start()</code> lanza el hilo que acepta conexiones (un <code>std::thread</code>, ver capítulo 5) y vuelve.</td></tr>
+<tr><td class="c"><pre>    // OTA rollback confirmation: the dashboard + SIP engine are up. After a few
+    // seconds of healthy operation, mark this firmware image valid so the
+    // bootloader keeps it (rollback is armed by
+    // CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE; a crash/boot-loop before this point
+    // rolls back to the previous slot). No-op unless the image is pending verify.
+    int otaSettleSec = 0;
+    bool otaConfirmed = false;
+    bool handlerAttached = false;</pre></td><td>Confirmación OTA. Con <code>CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE</code>, una imagen recién instalada arranca en estado "pendiente de verificación"; si la placa se reinicia antes de confirmarla, el bootloader vuelve a la imagen anterior. Tres variables de estado del bucle.</td></tr>
+<tr><td class="c"><pre>    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        SipServer* srv = g_sipServer.load(std::memory_order_acquire);</pre></td><td>Cada segundo lee el puntero del motor con <i>acquire</i>.</td></tr>
+<tr><td class="c"><pre>        if (!handlerAttached &amp;&amp; srv != nullptr) {
+            http.attachHandler(&amp;srv-&gt;getHandler());
+            // Issue #164: push the persisted ITSP trunk settings into the
+            // engine now that it exists. Without this the trunk stays at
+            // Config{} (disabled) until someone re-saves the form, so a
+            // configured trunk would silently not survive a reboot.
+            srv-&gt;getHandler().applyStoredTrunkConfig();
+            handlerAttached = true;
+            ESP_LOGI("HttpTask", "Dashboard: live SIP registrar attached");
+        }</pre></td><td>La primera vez que el motor existe: se lo pasa al panel (<code>attachHandler</code>) y aplica la configuración de la troncal SIP guardada (<code>applyStoredTrunkConfig()</code>, issue #164). Sin esto, la troncal configurada se quedaría desactivada tras cada reinicio hasta que alguien volviera a guardar el formulario.</td></tr>
+<tr><td class="c"><pre>        if (!otaConfirmed &amp;&amp; ++otaSettleSec &gt;= 5) {
+            otaConfirmed = true;
+            if (OtaUpdater::isPendingVerify()) {
+                OtaUpdater::markValid();
+                ESP_LOGI("HttpTask", "OTA: new image confirmed valid after healthy boot");
+            }
+        }</pre></td><td>A los 5 s de funcionamiento, una sola vez: si la imagen está pendiente de verificar, la marca válida con <code>OtaUpdater::markValid()</code>, que llama a <code>esp_ota_mark_app_valid_cancel_rollback()</code>. Fuera de ese estado no hace nada.</td></tr>
+<tr><td class="c"><pre>    }
+
+    vTaskDelete(NULL);
+}</pre></td><td>Fin del bucle infinito y del cuerpo de la tarea.</td></tr>
+</table>
+<div class="note">La confirmación OTA depende solo de que el panel lleve 5 segundos arriba, no del motor SIP. En una
+placa no aprovisionada, la imagen se confirma aunque el SIP siga apagado esperando la credencial.</div>
+<h3>4.9 Qué crea el constructor de SipServer</h3>
+<p><code>new SipServer(s_sip_ip, port)</code> en la tarea SIP es el último eslabón del arranque. El tercer parámetro,
+<code>httpPort</code>, toma su valor por defecto 80 (<code>SipServer.hpp</code>, línea 23). Los miembros se construyen en el
+orden en que están declarados en la clase: primero <code>_socket</code> (un <code>UdpServer</code>, que abre el socket UDP en
+su constructor) y después <code>_handler</code> (el <code>RequestsHandler</code>, que llena los pools, carga de NVS la
+configuración de la central y el registro de llamadas, y prepara el proveedor de telefonía). Solo entonces, ya en el cuerpo
+del constructor, arranca la recepción.</p>
+<p class="src">src/SIP/SipServer.cpp, líneas 75–119</p>
+<table class="ann">
+<tr><td class="c"><pre>SipServer::SipServer(std::string ip, int port, int httpPort) :
+  _socket(ip, port, std::bind(&amp;SipServer::onNewMessage, this, std::placeholders::_1, std::placeholders::_2),
+    [this](UdpServer::Discard what, std::string_view bytes, sockaddr_in src, size_t fullLen, int err) {
+      onDiscard(what, bytes, src, fullLen, err);
+    }),</pre></td><td>Construye el socket UDP con dos funciones de retorno: <code>onNewMessage</code> para cada datagrama recibido y una lambda <code>onDiscard</code> para los que se descartan (demasiado largos, errores de socket), que así quedan contados.</td></tr>
+<tr><td class="c"><pre>  _handler(ip, port, std::bind(&amp;SipServer::onHandled, this, std::placeholders::_1, std::placeholders::_2))
+{</pre></td><td>Construye el <code>RequestsHandler</code>, el corazón del motor SIP. <code>onHandled</code> es la función que recibe las respuestas que hay que enviar.</td></tr>
+<tr><td class="c"><pre>  (void)httpPort;
+  _socket.startReceive();
+</pre></td><td><code>startReceive()</code> crea la tarea <code>udp_receiver_task</code> (capítulo 5). Desde aquí los mensajes SIP entrantes ya se procesan.</td></tr>
+<tr><td class="c"><pre>  // Issue #826: PnP mode (Off unless the admin turned it on) and the network
+  // the responder answers on.
+  _handler.pnp().loadMode();
+  in_addr local{};
+  if (inet_pton(AF_INET, ip.c_str(), &amp;local) == 1) _localIp = local.s_addr;
+  _handler.pnp().setNetwork(_localIp, localNetmask(_localIp), static_cast&lt;uint16_t&gt;(port));
+</pre></td><td>SIP PnP (issue #826): carga el modo (apagado salvo que el administrador lo active) y le dice al respondedor cuál es la red local, con la máscara de la interfaz que tiene esa IP, para que solo conteste a su propia subred.</td></tr>
+<tr><td class="c"><pre>  // ── Multicast DNS (mDNS) responder broadcast ─────────────────────
+#if defined(ARDUINO)
+  if (MDNS.begin(POCKETDIAL_HOSTNAME)) {
+    MDNS.addService("sip", "udp", port);
+    MDNS.addService("http", "tcp", httpPort);
+    std::cout &lt;&lt; "[mDNS] Broadcast active: " &lt;&lt; POCKETDIAL_HOSTNAME &lt;&lt; ".local\n";
+  } else {
+    std::cerr &lt;&lt; "[mDNS] Failed to start responder\n";
+  }</pre></td><td>Rama para Arduino: no se compila en ESP-IDF.</td></tr>
+<tr><td class="c"><pre>#elif defined(ESP_PLATFORM)
+  esp_err_t err = mdns_init();
+  if (err == ESP_OK) {
+    mdns_hostname_set(POCKETDIAL_HOSTNAME);
+    mdns_instance_name_set("Pocket Dial SIP Server");
+    mdns_service_add(NULL, "_sip", "_udp", port, NULL, 0);
+    mdns_service_add(NULL, "_http", "_tcp", httpPort, NULL, 0);
+    std::cout &lt;&lt; "[mDNS] Broadcast active: " &lt;&lt; POCKETDIAL_HOSTNAME &lt;&lt; ".local\n";
+  } else {
+    std::cerr &lt;&lt; "[mDNS] Failed to initialize: " &lt;&lt; err &lt;&lt; "\n";
+  }
+#endif
+</pre></td><td>mDNS: anuncia la placa como <code>pocketdial.local</code> (<code>POCKETDIAL_HOSTNAME</code>) con los servicios <code>_sip._udp</code> en el puerto SIP y <code>_http._tcp</code> en el 80. Si falla, solo se registra.</td></tr>
+<tr><td class="c"><pre>  // ── Desktop Background Tick Thread ───────────────────────────────
+#if !defined(ESP_PLATFORM) &amp;&amp; !defined(ARDUINO)
+  _tickRunning = true;
+  _tickThread = std::thread(&amp;SipServer::tickLoop, this);
+#endif
+}</pre></td><td>Solo en la compilación de PC: un hilo que llama a <code>tick()</code> periódicamente, el papel que en la placa cumple <code>sip_server_task</code>.</td></tr>
+</table>
+<h3>4.10 Resumen del arranque</h3>
+<table>
+<tr><th>Paso</th><th>Dónde</th><th>Si falla</th></tr>
+<tr><td>Inicializar NVS</td><td><code>esp_main.cpp</code>:414–419</td><td>Borra y reintenta; si sigue fallando, se detiene (<code>ESP_ERROR_CHECK</code>)</td></tr>
+<tr><td>Esquema NVS y semilla <code>cfgseed</code></td><td>:427, :435</td><td>La semilla ausente es normal; se sigue</td></tr>
+<tr><td>Tarea <code>log_drain</code></td><td>:449</td><td><code>boot_task_create_failed()</code>: registra y reinicia</td></tr>
+<tr><td><code>esp_netif_init</code> y bucle de eventos</td><td>:458–459</td><td>Se detiene (<code>ESP_ERROR_CHECK</code>)</td></tr>
+<tr><td>WiFi estación</td><td>:483</td><td>Sin IP en 15 s: cae a punto de acceso</td></tr>
+<tr><td>WiFi punto de acceso</td><td>:502</td><td>Los <code>ESP_ERROR_CHECK</code> internos detienen la placa; el DHCP solo avisa</td></tr>
+<tr><td>SNTP</td><td>:106 (evento de IP en modo estación)</td><td>Se sigue sin hora</td></tr>
+<tr><td>Tarea <code>http_server_task</code></td><td>:529</td><td>Reinicia</td></tr>
+<tr><td>Espera de credencial</td><td>:532–561</td><td>A los 30 min reinicia</td></tr>
+<tr><td>Tarea <code>sip_server_task</code></td><td>:564</td><td>Reinicia</td></tr>
+<tr><td>Watchdog de la tarea SIP</td><td>:298</td><td>Se sigue sin vigilancia (registrado)</td></tr>
+<tr><td>Confirmar imagen OTA</td><td>:349–355</td><td>Si la placa se cae antes, el bootloader vuelve a la imagen anterior</td></tr>
+</table>
+<h2 id="d-tareas" data-part="Firmware">5. Tareas, núcleos y memoria</h2>
+<p>El ESP32-S3 tiene dos núcleos (0 y 1) y FreeRTOS reparte el tiempo entre tareas por prioridad: un número mayor
+gana. Cada tarea tiene su propia pila de tamaño fijo, que se reserva al crearla y no crece. Este capítulo enumera todas las
+tareas que crea el firmware WiFi, explica dónde vive cada pila (RAM interna o PSRAM) y qué límites fijos tiene el
+sistema.</p>
+<p>El inventario de abajo sale de buscar en <code>main/</code> y <code>src/</code> las llamadas
+<code>xTaskCreate*</code>, <code>pd::createTaskPreferPsram</code> y <code>std::thread</code>. El repositorio mantiene ese
+mismo inventario en <code>tools/ci/task_stacks.json</code> (una entrada por cada lugar que crea una tarea), y
+<code>tools/ci/task_stack_gate.py</code> falla en CI si el número de lugares de un archivo no coincide con sus entradas.
+Ojo: la columna <code>line</code> de ese JSON es solo de referencia y varias están desactualizadas; los números de esta
+tabla son los del código actual.</p>
+<h3>5.1 Tareas del firmware WiFi</h3>
+<p>"Sin fijar" significa sin afinidad de núcleo (<code>tskNO_AFFINITY</code>): el planificador la pone en
+cualquiera de los dos. "PSRAM" indica que la pila se pide en PSRAM con <code>pd::createTaskPreferPsram</code> o en un
+espacio reservado en PSRAM (sección 5.3).</p>
+<table>
+<tr><th>Tarea</th><th>Dónde se crea</th><th>Pila (bytes)</th><th>Núcleo</th><th>Prio.</th><th>Cuándo y para qué</th></tr>
+<tr><td><code>log_drain</code></td><td><code>main/esp_main.cpp</code>:449</td><td>3072</td><td>0</td><td>1</td><td>Arranque. Vacía la cola de registro al puerto serie y a syslog.</td></tr>
+<tr><td><code>http_server_task</code></td><td><code>main/esp_main.cpp</code>:529</td><td>8192</td><td>0</td><td>4</td><td>Arranque. Lanza el servidor web, conecta el motor al panel, confirma OTA.</td></tr>
+<tr><td><code>sip_server_task</code></td><td><code>main/esp_main.cpp</code>:564</td><td>8192</td><td>1</td><td>5</td><td>Arranque (tras la credencial). Construye el motor y llama a <code>tick()</code> cada segundo. Vigilada por el TWDT.</td></tr>
+<tr><td><code>udp_receiver_task</code></td><td><code>src/Helpers/UdpServer.cpp</code>:151</td><td>16384</td><td>1 (<code>POCKETDIAL_UDP_RX_CORE</code>)</td><td>5</td><td>Al construir <code>SipServer</code>. Recibe cada datagrama SIP del puerto 5060 y ejecuta <code>RequestsHandler::handle()</code> en su propia pila.</td></tr>
+<tr><td>hilo de aceptación HTTP (<code>std::thread</code>)</td><td><code>src/Helpers/HttpServer.cpp</code>:423</td><td>8192 (<code>CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT</code>)</td><td>valores de pthread por defecto</td><td>ídem</td><td>Al arrancar el panel. Acepta conexiones TCP en el puerto 80.</td></tr>
+<tr><td><code>http_conn</code> (<code>std::thread</code>)</td><td><code>src/Helpers/HttpServer.cpp</code>:677</td><td>4096 (<code>kHttpConnStackBytes</code>)</td><td>valores de pthread por defecto</td><td>ídem</td><td>Uno por petición HTTP, como máximo 3 a la vez (<code>kMaxConcurrentConnections</code>, <code>HttpServer.hpp</code>:101). El tamaño y el nombre se fijan con <code>esp_pthread_set_cfg()</code> en <code>HttpServer.cpp</code>:532–535.</td></tr>
+<tr><td><code>smtp_worker</code></td><td><code>src/Helpers/SmtpClient.cpp</code>:578</td><td>12288</td><td>sin fijar</td><td>4</td><td>Arranque (<code>SmtpClient::init()</code>). Envía correos por TLS. PSRAM.</td></tr>
+<tr><td><code>flash_writer</code></td><td><code>src/Helpers/FlashWriter.cpp</code>:49</td><td>6144</td><td>0</td><td>1</td><td>La primera vez que hace falta (<code>CdrRing.cpp</code>:212, <code>NvsWriter.cpp</code>:261). La única tarea que escribe en NVS el registro de llamadas y las tablas de dispositivos y desvíos. Pila interna obligatoria (sección 5.3).</td></tr>
+<tr><td><code>pin_verify</code></td><td><code>src/SIP/AdminPinVerify.cpp</code>:130</td><td>4096</td><td>0</td><td>1</td><td>Comprueba el PIN del menú de administración por DTMF fuera de la tarea SIP. PSRAM.</td></tr>
+<tr><td><code>trunk_dns</code></td><td><code>src/SIP/TrunkResolver.cpp</code>:297</td><td>4096</td><td>sin fijar</td><td>4</td><td>Resuelve por DNS el nombre del servidor de la troncal, para no bloquear la señalización. PSRAM.</td></tr>
+<tr><td><code>rtp_media_tx</code></td><td><code>src/SIP/RtpSender.cpp</code>:360</td><td>3072</td><td>0</td><td>6</td><td>Por cada flujo de audio que genera o reenvía la central (no en llamadas directas entre teléfonos). Envía RTP cada 20 ms. Estática, del pool interno de 6 espacios.</td></tr>
+<tr><td><code>rtp_media_rx</code></td><td><code>src/SIP/RtpReceiver.cpp</code>:623</td><td>6144</td><td>0</td><td>6</td><td>Por cada flujo RTP que recibe la central (troncal, buzón, conferencia, ancla, voceo). Estática, en PSRAM.</td></tr>
+<tr><td><code>conf_mix_tick</code></td><td><code>src/SIP/ConferenceRoom.cpp</code>:308</td><td>3072</td><td>0</td><td>6</td><td>Al primer ingreso a la conferencia (888). Reloj maestro de la mezcla. Estática, interna.</td></tr>
+<tr><td><code>moh_tx</code></td><td><code>src/SIP/HoldMusic.cpp</code>:521</td><td>6144 (<code>kTaskStackBytes</code>)</td><td>0</td><td>5</td><td>Al arrancar la música en espera. Un punto por debajo del audio de llamadas: si alguien tiene que fallar, que sea la música.</td></tr>
+<tr><td><code>tel_start</code></td><td><code>src/SIP/RequestsHandler.cpp</code>:733</td><td>12288</td><td>sin fijar</td><td>5</td><td>Solo con un proveedor de telefonía (ancla) real configurado. Arranca su cliente TLS fuera del constructor y termina.</td></tr>
+<tr><td><code>tel_ctl0</code>, <code>tel_ctl1</code>, <code>tel_drop</code>, <code>tel_sos</code></td><td><code>src/SIP/RequestsHandler.cpp</code>:6281</td><td>12288</td><td>sin fijar</td><td>5</td><td>Ídem. Trabajadores de control de llamadas del ancla (peticiones HTTPS). PSRAM.</td></tr>
+<tr><td><code>tel_maint</code></td><td><code>src/SIP/TelephonyAnchorClient.cpp</code>:199</td><td>6144</td><td>sin fijar</td><td>5</td><td>Ídem. Reinicio, recalentamiento y reconciliación del cliente del ancla. Interna.</td></tr>
+<tr><td><code>tel_sweep</code></td><td><code>src/SIP/TelephonyAnchorClient.cpp</code>:215</td><td>13392</td><td>sin fijar</td><td>4</td><td>Ídem. Barrido de llamadas huérfanas (911). Estática, en PSRAM.</td></tr>
+<tr><td><code>tel_prewarm</code></td><td><code>src/SIP/TelephonyAnchorClient.cpp</code>:264</td><td>6144</td><td>sin fijar</td><td>4</td><td>Ídem. Abre de antemano sesiones TLS. PSRAM.</td></tr>
+<tr><td><code>tel_wsw</code></td><td><code>src/SIP/TelephonyAnchorClient.cpp</code>:3267</td><td>12288</td><td>sin fijar</td><td>4</td><td>Ídem. Trabajadores de eventos WebSocket. PSRAM.</td></tr>
+<tr><td><code>tel_media_rx</code></td><td><code>src/SIP/TelephonyAnchorClient.cpp</code>:4153</td><td>6144</td><td>1</td><td>6</td><td>Ídem, por llamada. Recibe el audio del ancla. Estática, en PSRAM.</td></tr>
+<tr><td>hilos de simulación (<code>std::thread</code>)</td><td><code>src/SIP/LoopbackAnchorClient.cpp</code>:178 y 265</td><td>8192 (pthread por defecto)</td><td>pthread</td><td>pthread</td><td>Con el ancla de prueba (<i>loopback</i>, la que hay sin proveedor real): simulan contestar y colgar.</td></tr>
+<tr><td><code>restart_task</code></td><td><code>src/Helpers/HttpServer.cpp</code>:5299, 5325</td><td>2048</td><td>sin fijar</td><td>5</td><td>Tras cambiar la red WiFi o pasar a punto de acceso desde el panel: espera 1 s y reinicia.</td></tr>
+<tr><td><code>restart_task</code></td><td><code>src/Helpers/HttpServer.cpp</code>:5619</td><td>4096</td><td>sin fijar</td><td>5</td><td>Restablecimiento de fábrica: borra NVS y reinicia.</td></tr>
+<tr><td><code>ota_reboot</code></td><td><code>src/Helpers/HttpServer.cpp</code>:8922</td><td>4096</td><td>sin fijar</td><td>5</td><td>Tras una OTA: espera 1 s y reinicia, salvo que haya una llamada de emergencia en curso.</td></tr>
+<tr><td><code>heap_probe</code></td><td><code>main/HeapLeakProbe.cpp</code>:843</td><td>8192</td><td>sin fijar</td><td>1</td><td>Solo con <code>CONFIG_HEAP_TRACING</code> (imagen de diagnóstico).</td></tr>
+</table>
+<p>No se crean en la imagen WiFi: <code>cdr_archive</code> y <code>vm_archive</code> (solo existen con
+<code>PD_ETH_HAS_SD</code>, la placa Ethernet con microSD), <code>dns_task</code>, <code>lvgl_task</code>,
+<code>decay_task</code> y <code>status_task</code> (solo la variante con pantalla). A esta lista hay que sumar las tareas
+propias de ESP-IDF (lwIP <code>tcpip</code>, WiFi, temporizadores, mDNS, inactividad), que el repositorio no crea.</p>
+<h3>5.2 Reparto entre núcleos</h3>
+<pre>
+            núcleo 0                                núcleo 1
+  ┌─────────────────────────────┐        ┌─────────────────────────────┐
+  │ http_server_task  (4)       │        │ sip_server_task    (5)      │
+  │ log_drain         (1)       │        │ udp_receiver_task  (5)      │
+  │ flash_writer      (1)       │        │ tel_media_rx       (6)      │
+  │ pin_verify        (1)       │        │                             │
+  │ rtp_media_tx/rx   (6)       │        │                             │
+  │ conf_mix_tick     (6)       │        │                             │
+  │ moh_tx            (5)       │        │                             │
+  └─────────────────────────────┘        └─────────────────────────────┘
+       sin fijar (cualquier núcleo): hilos HTTP, smtp_worker, trunk_dns,
+       tel_*, restart_task, ota_reboot
+</pre>
+<p>La idea del reparto (ver <code>docs/ARCHITECTURE.md</code> §2): en las imágenes sin pantalla, la señalización SIP
+(la tarea que recibe y la que hace <code>tick()</code>) vive en el núcleo 1, y el audio, el panel y el trabajo de fondo en el
+núcleo 0. Así una ráfaga de peticiones al panel no retrasa los paquetes SIP. En la variante con pantalla es al revés:
+el núcleo 1 es para LVGL y por eso <code>main/CMakeLists.txt</code> define <code>POCKETDIAL_UDP_RX_CORE=0</code> solo para
+<code>display</code>.</p>
+<h3>5.3 RAM interna, PSRAM y la regla de la flash</h3>
+<p>El S3 de Central Phone tiene dos memorias de trabajo:</p>
+<ul>
+<li><b>RAM interna (DRAM)</b>: unos cientos de KB, rápida, accesible por DMA. Es escasa y la comparten las pilas de tareas,
+lwIP, el WiFi y los búferes DMA.</li>
+<li><b>PSRAM</b>: 8 MB de RAM externa octal (<code>CONFIG_SPIRAM_MODE_OCT</code>). Abundante, algo más lenta, y con una
+limitación crítica: mientras se escribe en la flash, la caché se desactiva y la PSRAM deja de ser accesible.</li>
+</ul>
+<p>Con <code>CONFIG_SPIRAM_USE_MALLOC=y</code>, <code>malloc</code> puede devolver PSRAM;
+<code>CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768</code> aparta 32 KB internos para lo que exige memoria interna. Las
+pilas de tarea son el caso delicado: varias tareas de 6 a 12 KB por llamada agotaban la RAM interna, así que las que solo
+hacen red y TLS piden la pila en PSRAM. La regla, escrita en <code>src/SIP/PsramTask.hpp</code>, es que <b>una tarea con
+pila en PSRAM nunca debe hacer una operación de flash</b> (<code>nvs_*</code>, <code>esp_partition_*</code>,
+<code>esp_flash_*</code>, <code>esp_ota_*</code>), ni directamente ni a través de nada que llame. Por eso
+<code>flash_writer</code> existe y tiene pila interna: las tareas en PSRAM le encolan sus escrituras de NVS. La macro
+<code>PD_ASSERT_NOT_PSRAM_STACK()</code> del mismo archivo, llamada antes de escribir en la flash, convierte un error de este
+tipo en una aserción con un mensaje claro.</p>
+<p>Todas las tareas con pila en PSRAM se crean con esta función:</p>
+<p class="src">src/SIP/PsramTask.hpp, líneas 83–129</p>
+<table class="ann">
+<tr><td class="c"><pre>  // Issue #466: create a task with its stack + TCB in PSRAM where the board has
+  // PSRAM, and an ordinary internal-stack task otherwise. Every PSRAM-stack
+  // task goes through here, because a bare xTaskCreate*WithCaps(PD_TASK_STACK_CAPS)
+  // simply FAILS on a board without PSRAM (esp32_constrained: CONFIG_SPIRAM=n)
+  // -- every such task silently never started there.
+  //   * No PSRAM configured: plain create, by design (not counted).
+  //   * PSRAM configured but the WithCaps create fails (PSRAM exhausted): falls
+  //     back to a plain create, COUNTED in psram::internalFallbacks() (/api/status
+  //     memory.psramFallbacks) and logged at WARN -- never silent.
+  // The same #273/#277 rule applies to anything created here: the task must
+  // never perform a flash operation itself, even transitively.
+  // Delete with pd::deleteTask(), which picks the matching delete call from
+  // where the stack actually is.</pre></td><td>Contrato: crear la tarea con pila y TCB (el bloque de control de FreeRTOS) en PSRAM si la placa la tiene, y con pila interna si no. Antes se llamaba directamente a <code>xTaskCreate*WithCaps</code>, que en una placa sin PSRAM simplemente falla, y esas tareas nunca arrancaban.</td></tr>
+<tr><td class="c"><pre>  inline BaseType_t createTaskPreferPsram(TaskFunction_t fn, const char* name, uint32_t stackBytes,
+                                          void* arg, UBaseType_t prio, TaskHandle_t* out,
+                                          BaseType_t core = tskNO_AFFINITY)
+  {</pre></td><td>Misma firma que <code>xTaskCreatePinnedToCore</code>, con el núcleo opcional: por defecto <code>tskNO_AFFINITY</code> (sin fijar).</td></tr>
+<tr><td class="c"><pre>#if defined(CONFIG_SPIRAM) &amp;&amp; CONFIG_SPIRAM
+    if (xTaskCreatePinnedToCoreWithCaps(fn, name, stackBytes, arg, prio, out, core,
+                                        PD_TASK_STACK_CAPS) == pdPASS)
+    {
+      psram::dynamicTaskCreates().fetch_add(1, std::memory_order_relaxed);   // #479
+      return pdPASS;
+    }</pre></td><td>Si la compilación tiene PSRAM, intenta crearla con <code>PD_TASK_STACK_CAPS</code> (<code>MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT</code>, definida en la línea 52). Si funciona, cuenta la creación y termina.</td></tr>
+<tr><td class="c"><pre>    psram::internalFallbacks().fetch_add(1, std::memory_order_relaxed);
+    ESP_LOGW("PsramTask", "%s: no PSRAM for a %u B stack -- falling back to INTERNAL (#466)",
+             name, static_cast&lt;unsigned&gt;(stackBytes));
+#endif</pre></td><td>Si la PSRAM está agotada, no falla en silencio: incrementa <code>psram::internalFallbacks()</code> (visible en <code>/api/status</code> como <code>memory.psramFallbacks</code>) y escribe un aviso.</td></tr>
+<tr><td class="c"><pre>    const BaseType_t rc = xTaskCreatePinnedToCore(fn, name, stackBytes, arg, prio, out, core);
+    if (rc == pdPASS) psram::dynamicTaskCreates().fetch_add(1, std::memory_order_relaxed);   // #479
+    return rc;
+  }</pre></td><td>Creación normal con pila interna: es el camino sin PSRAM o el respaldo cuando la PSRAM no alcanza.</td></tr>
+<tr><td class="c"><pre>
+  // Delete `task` (nullptr: the calling task) with the call that matches where
+  // its stack really lives: vTaskDeleteWithCaps for a PSRAM stack (reclaims the
+  // PSRAM stack + TCB), vTaskDelete for an internal one. Deciding from the
+  // stack's address rather than from how the task was meant to be created is
+  // what makes createTaskPreferPsram()'s fallback safe to delete -- the wrong
+  // call either asserts or leaks.
+  inline void deleteTask(TaskHandle_t task)
+  {
+    TaskHandle_t t = (task != nullptr) ? task : xTaskGetCurrentTaskHandle();
+    if (esp_ptr_external_ram(xTaskGetStackStart(t)))
+      vTaskDeleteWithCaps(task);
+    else
+      vTaskDelete(task);
+  }</pre></td><td><code>deleteTask()</code>: borra una tarea con la llamada que corresponde a dónde está realmente su pila (<code>vTaskDeleteWithCaps</code> si está en PSRAM, <code>vTaskDelete</code> si es interna). Lo decide por la dirección de la pila y no por cómo se pidió, porque con el respaldo una tarea "de PSRAM" puede haber quedado en RAM interna; la llamada equivocada provoca una aserción o pierde memoria.</td></tr>
+</table>
+<h3>5.4 La tarea receptora UDP</h3>
+<p><code>UdpServer::startReceive()</code> la llama el constructor de <code>SipServer</code>. Crea la tarea que se bloquea en
+<code>recvfrom()</code> sobre el puerto 5060 y entrega cada datagrama al motor. Es la tarea con la pila más grande del
+sistema, porque todo el procesamiento de un mensaje SIP ocurre en ella.</p>
+<p class="src">src/Helpers/UdpServer.cpp, líneas 143–177</p>
+<table class="ann">
+<tr><td class="c"><pre>void UdpServer::startReceive()
+{
+  _keepRunning = true;</pre></td><td>Marca el servidor como activo.</td></tr>
+<tr><td class="c"><pre>#if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO)
+  if (_receiverExited == nullptr)
+  {
+    _receiverExited = xSemaphoreCreateBinary();
+  }</pre></td><td>En la placa: crea un semáforo binario con el que la tarea avisará que terminó, para que <code>closeServer()</code> no destruya el objeto mientras la tarea aún lo usa.</td></tr>
+<tr><td class="c"><pre>  xTaskCreatePinnedToCore([](void* arg)
+    {
+      auto* self = static_cast&lt;UdpServer*&gt;(arg);
+      self-&gt;receiveLoop();
+      // Signal closeServer() that the loop has fully exited and no longer
+      // touches any UdpServer members before the object is destroyed.
+      if (self-&gt;_receiverExited != nullptr)
+      {
+        xSemaphoreGive(self-&gt;_receiverExited);
+      }
+      vTaskDelete(NULL);
+    },</pre></td><td>La tarea es una lambda sin capturas (convertible a puntero de función) que recibe <code>this</code> como argumento, ejecuta <code>receiveLoop()</code> y, al salir, da el semáforo y se borra a sí misma.</td></tr>
+<tr><td class="c"><pre>    "udp_receiver_task",
+    // RequestsHandler::handle() runs inline on this task, so its stack must cover the
+    // deepest SIP call chain. The C++ string-heavy message building, the register-beep
+    // UAC (INVITE + ACK/BYE construction), and the media (440) SDP path together blew
+    // the old 8KB (stack-overflow panic in udp_receiver_task). 16KB gives real headroom
+    // (internal RAM is plentiful; ~250KB free heap at boot).
+    16384,</pre></td><td>Nombre y pila: 16 KB. <code>RequestsHandler::handle()</code> corre dentro de esta tarea, así que la pila debe cubrir la cadena de llamadas SIP más profunda. Con 8 KB se desbordaba al armar mensajes, al hacer el pitido de registro y en la ruta SDP de la extensión 440.</td></tr>
+<tr><td class="c"><pre>    this,
+    5,    // Priority
+    &amp;_receiverTaskHandle,</pre></td><td>Argumento <code>this</code>, prioridad 5 y el manejador de la tarea, que se guarda en el miembro <code>_receiverTaskHandle</code>.</td></tr>
+<tr><td class="c"><pre>    POCKETDIAL_UDP_RX_CORE   // Issue #49: co-locate with the SIP engine (Core 1 by default)
+  );</pre></td><td>Núcleo: <code>POCKETDIAL_UDP_RX_CORE</code>, que vale 1 por defecto (<code>UdpServer.cpp</code>:23), junto al motor SIP; la variante con pantalla lo cambia a 0.</td></tr>
+<tr><td class="c"><pre>#else
+  _receiverThread = std::thread([=]() { receiveLoop(); });
+#endif</pre></td><td>En la PC: un <code>std::thread</code> normal.</td></tr>
+</table>
+<h3>5.5 Pools estáticos: todo se reserva al arrancar</h3>
+<p>El principio del motor está escrito en <code>src/SIP/PoolConfig.hpp</code>: todos los <code>SipClient</code> (teléfono
+registrado), <code>Session</code> (llamada) y <code>SipMessage</code> se crean al arrancar, de modo que en régimen normal el
+camino de cada paquete no pide memoria al montón. Así el costo por paquete está acotado y el montón no se fragmenta con el
+tiempo (el ESP32 no tiene MMU y su montón no se compacta). El precio es que la memoria se paga entera al arrancar, y por eso
+estos tamaños <b>son</b> los límites de concurrencia de la central. Cuando un pool se agota, la central se degrada sin
+caerse: <code>REGISTER</code> o <code>INVITE</code> reciben <code>503 Service Unavailable</code>, o el mensaje se descarta y
+el teléfono lo retransmite (SIP sobre UDP retransmite solo).</p>
+<p>Los pools de clientes y sesiones se llenan en el constructor de <code>RequestsHandler</code>
+(<code>src/SIP/RequestsHandler.cpp</code>, líneas 357–374): un bucle de <code>std::make_shared</code> por cada uno, más
+<code>sipmsgpool::ensureInitialized()</code> para los mensajes y el pool de pares virtuales. El pool de mensajes es global
+(lo usa también <code>SipMessageFactory</code>, que no tiene un <code>RequestsHandler</code>) y es el más interesante:</p>
+<p class="src">src/SIP/SipMessagePool.cpp, líneas 47–111</p>
+<table class="ann">
+<tr><td class="c"><pre>    std::shared_ptr&lt;SipMessage&gt; acquirePooledMessage()
+    {
+      std::lock_guard&lt;std::mutex&gt; poolLock(s_msgPoolMutex);
+</pre></td><td>Saca un mensaje libre del pool. Toma <code>s_msgPoolMutex</code>, un candado <i>hoja</i>: dentro de él no se toma ningún otro candado, así que es seguro tomarlo tenga o no el llamador el <code>_mutex</code> del motor.</td></tr>
+<tr><td class="c"><pre>      for (auto&amp; msg : s_messagePool)
+      {
+        if (msg.use_count() == 1)
+        {</pre></td><td>Recorre el pool. Un mensaje está libre si <code>use_count() == 1</code>: solo el propio pool tiene el <code>shared_ptr</code>.</td></tr>
+<tr><td class="c"><pre>          // The mutex serializes TAKERS, but the previous owner released this
+          // slot outside it — typically on the send path once the drained outbox
+          // goes out of scope. use_count() is only an atomic load, so on its own
+          // it establishes no happens-before with that releasing thread, and the
+          // reset() we are about to authorize reads the message's existing string
+          // and vector internals before overwriting them. This fence pairs with
+          // the release the refcount decrement performs, so those writes are
+          // visible before we hand the slot on.
+          std::atomic_thread_fence(std::memory_order_acquire);</pre></td><td>Barrera <i>acquire</i>: el dueño anterior soltó el mensaje fuera del candado; la barrera se empareja con el <i>release</i> del decremento del contador para que sus escrituras sean visibles antes de reutilizarlo.</td></tr>
+<tr><td class="c"><pre>          // Copy INSIDE the lock: the copy is what publishes use_count()==2 and
+          // so what makes this slot invisible to the other task's scan. Callers
+          // initialize it (reset() / operator=) after we return, by which point
+          // they own it exclusively — keeping the critical section to a scan.
+          return msg;
+        }</pre></td><td>Devuelve una copia del <code>shared_ptr</code> dentro del candado. Esa copia sube el contador a 2 y hace el espacio invisible para la otra tarea que pudiera estar buscando. El llamador lo rellena después, ya como dueño exclusivo.</td></tr>
+<tr><td class="c"><pre>      }
+
+      // Pool drawn down: refuse (Issue #409). There is no heap fallback -- desmo's
+      // rule is no dynamic allocation on the hot path, and a drained pool is exactly
+      // when the internal DRAM a fallback would take is scarcest (#328). The caller
+      // drops; SIP over UDP retransmits. Counted, and logged 1-in-100.
+      static std::atomic&lt;std::size_t&gt; msgWarnCount{0};
+      s_msgRefusals.fetch_add(1, std::memory_order_relaxed);
+      logPoolExhausted("SIP Message", msgWarnCount);
+      return nullptr;
+    }</pre></td><td>Pool agotado: se rechaza, sin pedir memoria al montón (issue #409). Un pool agotado es justo cuando menos RAM interna queda. Se cuenta el rechazo (<code>msgPoolRefusals</code> en <code>/api/status</code>) y se registra uno de cada 100. El llamador descarta el paquete.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 20 líneas: cierre del espacio de nombres anónimo, <code>refusedCount()</code> y <code>logPoolExhausted()</code>, que registra 1 de cada 100 agotamientos con el total acumulado)</td></tr>
+<tr><td class="c"><pre>  void ensureInitialized()
+  {
+    if (s_messagePool.empty())
+    {
+      s_messagePool.reserve(POCKETDIAL_MSG_POOL);
+      for (int i = 0; i &lt; POCKETDIAL_MSG_POOL; ++i)
+      {
+        s_messagePool.push_back(std::make_shared&lt;SipSdpMessage&gt;("", sockaddr_in{}));
+      }
+    }
+  }</pre></td><td>Llenado inicial, una sola vez (<code>if (empty())</code>): reserva y crea <code>POCKETDIAL_MSG_POOL</code> objetos <code>SipSdpMessage</code> vacíos. La construcción es de un solo hilo, así que no necesita candado.</td></tr>
+</table>
+<div class="note">Los comentarios de las líneas 30 y 33 de <code>SipMessagePool.cpp</code> citan
+<code>UdpServer.cpp:134</code> y <code>esp_main.cpp:192</code>; esos números ya no corresponden al código actual (la tarea
+receptora se crea en <code>UdpServer.cpp</code>:151 y la tarea SIP en <code>esp_main.cpp</code>:564). La explicación sigue
+siendo válida: el pool se usa desde la tarea receptora UDP, sin candado, y desde <code>tick()</code>, con
+<code>_mutex</code>.</div>
+<h3>5.6 Pilas de audio reservadas al arrancar</h3>
+<p>Las tareas de audio (RTP, <i>Real-time Transport Protocol</i>: los paquetes de voz, uno cada 20 ms) se crean y
+destruyen con cada llamada. Para no pedir memoria en ese momento, cada objeto <code>RtpSender</code> y
+<code>RtpReceiver</code> reserva su pila y su TCB al construirse y crea la tarea con
+<code>xTaskCreateStaticPinnedToCore</code> sobre esa memoria. Las pilas de envío forman un pool compartido gestionado con
+<code>pd::SlotPool</code> (<code>src/SIP/SlotPool.hpp</code>): un mapa de bits de 32 bits donde <code>claim()</code> toma el
+índice libre más bajo con una sola operación atómica <i>compare-and-swap</i> (o devuelve −1 y cuenta el rechazo), y
+<code>release()</code> lo devuelve. Los tamaños están en <code>src/SIP/RtpTaskSlots.hpp</code>:</p>
+<p class="src">src/SIP/RtpTaskSlots.hpp, líneas 23–58</p>
+<table class="ann">
+<tr><td class="c"><pre>namespace pd
+{
+  namespace rtpslots
+  {</pre></td><td>Constantes en <code>pd::rtpslots</code>.</td></tr>
+<tr><td class="c"><pre>    // Measured on .244 (#598, BigDog2): rtp_media_tx min free 4212 of 6144, so
+    // ~1.9 KB used; 3072 keeps &gt;= 1 KB margin. Trunk legs relay through
+    // RtpReceiver::sendRaw (rx objects), so no trunk path runs on this stack.
+    // rtp_media_rx min free 1464 of 6144 (~4.7 KB used): stays 6144.
+    constexpr uint32_t kTxStackBytes = 3072;
+    constexpr uint32_t kRxStackBytes = 6144;</pre></td><td>Pilas medidas en una placa real: <code>rtp_media_tx</code> usaba unos 1,9 KB de 6144, así que se dejó en 3072 con al menos 1 KB de margen; <code>rtp_media_rx</code> usaba unos 4,7 KB y se queda en 6144.</td></tr>
+<tr><td class="c"><pre>    constexpr uint32_t kConfSlots  = POCKETDIAL_CONFERENCE ? POCKETDIAL_CONF_LEGS : 0;
+    // #800: the multicast pager's one receiver (RequestsHandler::_mcastRx).
+    constexpr uint32_t kMcastPageSlots = POCKETDIAL_MULTICAST_PAGING ? 1 : 0;
+</pre></td><td>Espacios de conferencia (uno por participante si la conferencia está compilada) y uno para el receptor de voceo multicast.</td></tr>
+<tr><td class="c"><pre>    // Option D (desmo): tx stacks are one shared pool sized to the concurrent
+    // media streams, not one per RtpSender object; a full pool refuses (counted).
+    constexpr uint32_t kTxSlots = POCKETDIAL_RTP_TX_POOL;</pre></td><td>Las pilas de envío son un único pool compartido de <code>POCKETDIAL_RTP_TX_POOL</code> espacios (6 por defecto). Si está lleno, el flujo se rechaza y se cuenta.</td></tr>
+<tr><td class="c"><pre>    // Receivers keep one slot each (PSRAM): _anchorRtpReceivers + _vmRtpReceivers
+    // + _trunkRx + _handsetRx + conference legs + the multicast pager.
+    constexpr uint32_t kRxSlots = POCKETDIAL_MAX_ANCHOR_CALLS
+      + POCKETDIAL_MAX_VOICEMAIL_LEGS + 2 * POCKETDIAL_MAX_TRUNK_CALLS + kConfSlots
+      + kMcastPageSlots;
+</pre></td><td>Receptores: uno por cada uso posible (llamadas del ancla, buzones, dos por llamada de troncal, conferencia, voceo). En el S3 con los valores por defecto: 4 + 2 + 2×2 + 4 + 1 = 15 espacios.</td></tr>
+<tr><td class="c"><pre>    constexpr uint32_t kTxInternalBytes = kTxSlots * kTxStackBytes;
+    constexpr uint32_t kRxPsramBytes    = kRxSlots * kRxStackBytes;</pre></td><td>Bytes totales: envío en RAM interna apta para DMA (6 × 3 KB = 18 KB), recepción en PSRAM (15 × 6 KB = 90 KB).</td></tr>
+<tr><td class="c"><pre>    // #479 A (#661): each anchor CallSlot's tel_media_rx stack is boot-allocated too.
+    constexpr uint32_t kAnchorRxStackBytes = 6144;
+    constexpr uint32_t kAnchorRxBytes      = POCKETDIAL_MAX_ANCHOR_CALLS * kAnchorRxStackBytes;</pre></td><td>La pila de <code>tel_media_rx</code> de cada llamada del ancla también se reserva al arrancar (4 × 6 KB).</td></tr>
+<tr><td class="c"><pre>    // #479: the conference room's one mix-tick task (conf_mix_tick) is a boot
+    // allocation too: 3 KB internal (+ its TCB), only when a room is built.
+    // Not in the no-PSRAM 72 KB budget above, which builds no room.
+    constexpr uint32_t kConfMixStackBytes  = 3072;</pre></td><td>La del reloj de la conferencia, 3 KB internos, solo si se construye la sala.</td></tr>
+<tr><td class="c"><pre>    // #977, #1116: tel_sweep's boot-allocated stack. PSRAM first; internal where the build has none, so the
+    // no-PSRAM budget below counts it. One constant: TelephonyAnchorClient::kSweepStackBytes is this.
+    constexpr uint32_t kSweepStackBytes    = 13392;   // 12880 + 512, rounded up to 16 B: see TelephonyAnchorClient.hpp
+  }</pre></td><td>La de <code>tel_sweep</code>, 13 392 bytes, PSRAM si la hay.</td></tr>
+</table>
+<h3>5.7 Límites del sistema</h3>
+<p>Todos son macros con <code>#ifndef</code>, así que se pueden cambiar con <code>-D</code> al compilar. Los valores son los
+de la imagen S3 normal; la columna de la derecha muestra el perfil reducido <code>SIP_CONSTRAINED</code> (ESP32 clásico sin
+PSRAM, <code>main/CMakeLists.txt</code>:282–320), que no aplica a la placa de Central Phone.</p>
+<table>
+<tr><th>Macro</th><th>Archivo:línea</th><th>S3</th><th>Qué limita</th><th>Reducido</th></tr>
+<tr><td><code>POCKETDIAL_MAX_CLIENTS</code></td><td><code>PoolConfig.hpp</code>:35</td><td>32</td><td>Teléfonos registrados a la vez. Si no hay espacio ni registros vencidos: <code>503</code>.</td><td>8</td></tr>
+<tr><td><code>POCKETDIAL_MAX_SESSIONS</code></td><td>:43</td><td>8</td><td>Llamadas (diálogos SIP) simultáneas. Un <code>INVITE</code> sin espacio: <code>503</code>.</td><td>4</td></tr>
+<tr><td><code>POCKETDIAL_MAX_SUBSCRIPTIONS</code></td><td>:55</td><td>16</td><td>Suscripciones BLF (luces de ocupado, <code>SUBSCRIBE</code>/<code>NOTIFY</code>).</td><td>16</td></tr>
+<tr><td><code>POCKETDIAL_MSG_POOL</code></td><td>:81</td><td>32 + 16 + 4 = 52</td><td>Mensajes SIP en vuelo. Sin respaldo en el montón.</td><td>8</td></tr>
+<tr><td><code>POCKETDIAL_KEPT_LINE_BYTES</code></td><td>:96</td><td>8192</td><td>Búfer de cabeceras que conserva cada mensaje del pool.</td><td>4096</td></tr>
+<tr><td><code>POCKETDIAL_MAX_TRANSACTIONS</code></td><td>:441</td><td>8×2 + 16 + 8 = 40</td><td>Transacciones cliente (retransmisiones de lo que envía la central).</td><td>derivado</td></tr>
+<tr><td><code>POCKETDIAL_MAX_SERVER_TRANSACTIONS</code></td><td>:470</td><td>8 + 8 = 16</td><td>Respuestas propias que se guardan para contestar igual a una retransmisión.</td><td>derivado</td></tr>
+<tr><td><code>POCKETDIAL_VIRTUAL_PEERS</code></td><td>:136</td><td>8 + 10 = 18</td><td>Pares virtuales (extensiones de servicio, estacionamiento).</td><td>derivado</td></tr>
+<tr><td><code>POCKETDIAL_PARK_SLOTS</code></td><td>:126</td><td>10</td><td>Posiciones de estacionamiento de llamadas.</td><td>10</td></tr>
+<tr><td><code>POCKETDIAL_CONF_LEGS</code> / <code>POCKETDIAL_CONFERENCE</code></td><td>:204 / :211</td><td>4 / 1</td><td>Participantes de la conferencia 888 / si se compila.</td><td>— / 0</td></tr>
+<tr><td><code>POCKETDIAL_RTP_TX_POOL</code></td><td>:246</td><td>6</td><td>Flujos de audio salientes simultáneos de la central.</td><td>3</td></tr>
+<tr><td><code>POCKETDIAL_MAX_ANCHOR_CALLS</code></td><td>:293</td><td>4</td><td>Llamadas simultáneas por el proveedor de telefonía (ancla).</td><td>1</td></tr>
+<tr><td><code>POCKETDIAL_MAX_TRUNK_CALLS</code></td><td>:311</td><td>2</td><td>Llamadas salientes simultáneas por la troncal SIP.</td><td>1 (0 sin troncal)</td></tr>
+<tr><td><code>POCKETDIAL_MAX_VOICEMAIL_LEGS</code></td><td>:357</td><td>2</td><td>Grabaciones o reproducciones de buzón simultáneas.</td><td>1</td></tr>
+<tr><td><code>POCKETDIAL_MAX_DID_MAPPINGS</code></td><td>:419</td><td>8</td><td>Asignaciones número entrante → extensión.</td><td>8</td></tr>
+<tr><td><code>POCKETDIAL_MAX_DIAL_RULES</code></td><td>:192</td><td>16</td><td>Reglas de marcación.</td><td>16</td></tr>
+<tr><td><code>POCKETDIAL_CDR_RECORDS</code></td><td><code>CallDetailRecord.hpp</code>:19</td><td>32</td><td>Registros de llamada que guarda el anillo del registro de llamadas (en NVS).</td><td>32</td></tr>
+<tr><td><code>kMaxConcurrentConnections</code></td><td><code>HttpServer.hpp</code>:101</td><td>3</td><td>Peticiones HTTP atendidas a la vez; las demás reciben "busy".</td><td>3</td></tr>
+<tr><td><code>EXAMPLE_MAX_STA_CONN</code></td><td><code>esp_main.cpp</code>:40</td><td>10</td><td>Equipos conectados al punto de acceso WiFi.</td><td>—</td></tr>
+<tr><td><code>CONFIG_LWIP_MAX_SOCKETS</code></td><td><code>sdkconfig.defaults</code>:216</td><td>48</td><td>Sockets de lwIP en total.</td><td>—</td></tr>
+</table>
+<h2 id="d-build" data-part="Firmware">6. Cómo se compila: CMake, componentes, particiones y sdkconfig</h2>
+<p>El mismo árbol se compila de dos maneras. Con ESP-IDF (<code>idf.py build</code>) sale la imagen de la placa; sin
+ESP-IDF (<code>cmake</code> normal) sale un programa de PC con el mismo motor SIP y las pruebas. El
+<code>CMakeLists.txt</code> raíz decide cuál según exista la variable de entorno <code>IDF_PATH</code>. En el caso de
+ESP-IDF, el proyecto tiene un único componente propio, <code>main/</code>, cuyo <code>CMakeLists.txt</code> enumera a mano
+los archivos de <code>src/</code> que entran.</p>
+<pre>
+CMakeLists.txt (raíz)
+ ├─ include cmake/FirmwareVersion.cmake → decide el sello de versión
+ ├─ ¿IDF_PATH definido?
+ │    sí → PROJECT_VER, escribe build/pocketdial_fw_version.txt, project.cmake de IDF
+ │         └─ main/CMakeLists.txt  → elige esp_main*.cpp por SIP_TRANSPORT,
+ │                                    lista de src/, REQUIRES, defines,
+ │                                    página del panel comprimida (IndexHtmlGz.cmake)
+ │         main/idf_component.yml   → componentes descargados (mdns, cjson, ...)
+ │         sdkconfig.defaults       → opciones de ESP-IDF
+ │         partitions.csv           → mapa de la flash
+ │    no → programa de PC: GLOB de src/Helpers y src/SIP + main.cpp, pruebas
+</pre>
+<p>La orden que usa la CI de Central Phone (<code>.github/workflows/central-phone.yml</code>) para la placa WiFi es:</p>
+<pre>
+idf.py set-target esp32s3
+idf.py -D SIP_TRANSPORT=wifi build
+</pre>
+<h3>6.1 main/CMakeLists.txt: elegir el transporte</h3>
+<p>Lo primero que hace el componente es decidir qué <code>esp_main*.cpp</code> compilar. Esto se controla con la variable
+de CMake <code>SIP_TRANSPORT</code>.</p>
+<p class="src">main/CMakeLists.txt, líneas 1–28</p>
+<table class="ann">
+<tr><td class="c"><pre># Select transport: "wifi" for SoftAP mode, "eth" for W5500 Ethernet (PoE),
+#   "lan8720" for internal-EMAC LAN8720 Ethernet (LilyGO T-Internet-COM, classic ESP32),
+#   "display" for Guition AXS15231B Display
+# Override at build time:  idf.py -D SIP_TRANSPORT=display build
+# NOTE: lan8720 requires the classic ESP32 (has the internal EMAC):  idf.py set-target esp32</pre></td><td>Documenta los cuatro transportes: <code>wifi</code> (punto de acceso o estación WiFi), <code>eth</code> (W5500 por SPI), <code>lan8720</code> (Ethernet interno del ESP32 clásico) y <code>display</code> (pantalla táctil con LVGL). Se elige con <code>idf.py -D SIP_TRANSPORT=...</code>.</td></tr>
+<tr><td class="c"><pre>if(NOT DEFINED SIP_TRANSPORT)
+    set(SIP_TRANSPORT "eth")      # default to W5500 Ethernet (LilyGO T-ETH-ELITE pins; see PD_ETH_BOARD)
+endif()</pre></td><td><b>Ojo:</b> si no se indica, el valor por defecto es <code>eth</code>, no <code>wifi</code>. Para la placa de Central Phone hay que pasar <code>-D SIP_TRANSPORT=wifi</code>.</td></tr>
+<tr><td class="c"><pre>
+set(ADDITIONAL_SRCS "")</pre></td><td>Lista de fuentes extra que cada rama puede añadir.</td></tr>
+<tr><td class="c"><pre>
+# ESP-IDF v6.0 is the supported floor. Fail here, at configure time, rather than
+# ~1400 objects into a build with "component esp_driver_ledc could not be found"
+# — LEDC (and gpio/spi/i2c) were split out of the monolithic `driver` component
+# in v5.3+, main/CMakeLists.txt requires them by their split names, and two
+# managed components in idf_component.yml carry `idf_version &gt;= 6.0.0` rules.
+# That missing-component error is exactly what silently broke the
+# v1.3.0-pre-alpha release run, which was still pinned to v5.2.1.
+if(IDF_VERSION_MAJOR LESS 6)
+    message(FATAL_ERROR
+        "pocket-dial requires ESP-IDF v6.0 or later; this is v${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}. "
+        "Both .github/workflows/ci.yml and release.yml build on v6.0.1. "
+        "Install a v6.x toolchain (see docs/FLASHING.md) and re-run idf.py.")
+endif()</pre></td><td>Exige ESP-IDF 6.0 o posterior y falla en la configuración, no a mitad de compilar. En la versión 5.3 los controladores (GPIO, SPI, I²C, LEDC) se separaron en componentes propios con otro nombre, y con un IDF viejo el error aparecería tarde y confuso.</td></tr>
+<tr><td class="c"><pre>
+# The v6 split-driver components. Kept as one variable because four transport
+# branches below need the same set.
+set(IDF_V6_DRIVERS esp_driver_gpio esp_driver_spi esp_driver_i2c)</pre></td><td>Los componentes de controladores separados de IDF 6, en una variable porque varias ramas los necesitan.</td></tr>
+</table>
+<p>Siguen las ramas <code>eth</code> (líneas 30–60: W5500, elección de placa con <code>PD_ETH_BOARD</code> y microSD solo
+en la placa Elite) y <code>lan8720</code> (líneas 61–84, que exige <code>IDF_TARGET=esp32</code>). La parte que importa para
+Central Phone es la rama final:</p>
+<p class="src">main/CMakeLists.txt, líneas 85–249</p>
+<table class="ann">
+<tr><td class="c"><pre>elseif(SIP_TRANSPORT STREQUAL "display")
+    set(MAIN_SRC "esp_main_display.cpp")
+    set(EXTRA_REQUIRES esp_lcd espressif__esp_lcd_touch lvgl__lvgl esp_driver_ledc
+        ${IDF_V6_DRIVERS})
+    set(ADDITIONAL_SRCS "drivers/esp_lcd_axs15231b.c" "ui/ui.cpp" "ui/qrcode.c" "wifi/DnsServer.cpp")
+    message(STATUS "SipServer transport: Guition AXS15231B Touch Display (LVGL)")</pre></td><td>Rama <code>display</code>: <code>esp_main_display.cpp</code>, LVGL, controlador de pantalla, QR y el DNS del portal cautivo.</td></tr>
+<tr><td class="c"><pre>else()
+    set(MAIN_SRC "esp_main.cpp")
+    set(EXTRA_REQUIRES ${IDF_V6_DRIVERS})
+    message(STATUS "SipServer transport: WiFi SoftAP")
+endif()
+</pre></td><td>Rama final, la de Central Phone: cualquier valor de <code>SIP_TRANSPORT</code> que no sea <code>eth</code>, <code>lan8720</code> ni <code>display</code> (en la práctica, <code>wifi</code>) compila <code>esp_main.cpp</code> y solo necesita los controladores básicos.</td></tr>
+<tr><td class="c"><pre>idf_component_register(SRCS ${MAIN_SRC}
+                            ${ADDITIONAL_SRCS}</pre></td><td>Registra el componente con ESP-IDF: <code>SRCS</code> empieza por el <code>esp_main</code> elegido y las fuentes extra de la rama.</td></tr>
+<tr><td class="c"><pre>                            # Issue #273 leak probe. The file compiles to NOTHING unless
+                            # CONFIG_HEAP_TRACING is set, which only
+                            # sdkconfig.defaults.heap_trace does -- so this costs the
+                            # shipping build a preprocessor pass and no bytes.
+                            # Issue #496 / #509 review: the LWIP_HOOK_IP4_INPUT body (see the
+                            # top-level CMakeLists.txt for how lwIP is pointed at it).
+                            "pd_lwip_hooks.c"
+                            "HeapLeakProbe.cpp"</pre></td><td>Fuentes de <code>main/</code> que entran siempre: el gancho de lwIP para filtrar IPv4 entrante (<code>pd_lwip_hooks.c</code>) y la sonda de fugas, que compila a nada sin <code>CONFIG_HEAP_TRACING</code>.</td></tr>
+<tr><td class="c"><pre>                            "../src/Helpers/UdpServer.cpp"
+                            "../src/Helpers/HttpServer.cpp"
+                            "../src/Helpers/FirmwareInfo.cpp"
+                            "../src/Helpers/AdminAuth.cpp"</pre></td><td>A partir de aquí, los archivos de <code>src/</code> por ruta relativa: UDP, servidor HTTP, información del firmware, autenticación de administrador...</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 117 líneas: el resto de la lista: unos cien archivos de <code>src/Helpers</code> y <code>src/SIP</code>, cada grupo con un comentario que dice qué issue lo añadió. Un archivo nuevo de <code>src/</code> que no se añada aquí <b>no se compila en la placa</b> aunque la compilación de PC (que usa GLOB) lo incluya)</td></tr>
+<tr><td class="c"><pre>                    INCLUDE_DIRS "../src/Helpers" "../src/SIP" "drivers" "ui" "wifi"</pre></td><td>Directorios de cabeceras: <code>src/Helpers</code> y <code>src/SIP</code> (por eso los <code>#include</code> no llevan ruta), más los de pantalla y WiFi.</td></tr>
+<tr><td class="c"><pre>                    REQUIRES nvs_flash lwip esp_netif esp_event freertos mdns app_update esp_app_format esp_driver_ledc console esp_timer esp_websocket_client esp_http_client cjson mbedtls esp-tls ${EXTRA_REQUIRES}</pre></td><td>Componentes de ESP-IDF de los que depende: NVS, lwIP, red, eventos, FreeRTOS, mDNS, OTA (<code>app_update</code>), consola, temporizadores, cliente WebSocket y HTTP, cJSON, mbedTLS y esp-tls, más los de la rama.</td></tr>
+<tr><td class="c"><pre>                    # Issue #366: HttpServer.cpp calls esp_pthread_set_cfg() to size the
+                    # per-connection thread stack. PRIV_ because it is an implementation
+                    # detail of one .cpp, not part of anything main exposes -- but it does
+                    # have to be declared, or esp_pthread.h is simply not on the include
+                    # path and the ESP build fails where the host build cannot.
+                    # Issue #382: CoreDumpStore.cpp reads the coredump partition
+                    # (esp_core_dump.h, esp_flash.h). Same reasoning as pthread above.
+                    # Issue #420: bootloader_support for bootloader_random.h (the eth
+                    # app_mains leave the SAR ADC entropy source on).
+                    PRIV_REQUIRES esp_wifi pthread espcoredump spi_flash bootloader_support)</pre></td><td>Dependencias privadas (solo las usa algún <code>.cpp</code>): WiFi, pthread (para <code>esp_pthread_set_cfg</code>), lectura del volcado de fallos (<code>espcoredump</code>), flash y <code>bootloader_support</code> (para <code>bootloader_random.h</code>).</td></tr>
+<tr><td class="c"><pre>
+# Issue #49: the display transport reserves Core 1 for the LVGL graphics task and
+# runs the SIP engine on Core 0, so the UDP receiver (which carries SIP signaling)
+# must stay on Core 0. The SoftAP/Ethernet transports run SIP on Core 1 and use the
+# UdpServer default (Core 1).
+# Pure-Ethernet transports (W5500 "eth" and LAN8720 "lan8720") have no WiFi at all,
+# so they must NOT define POCKETDIAL_HAS_WIFI.
+if(NOT SIP_TRANSPORT STREQUAL "eth" AND NOT SIP_TRANSPORT STREQUAL "lan8720")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE POCKETDIAL_HAS_WIFI)
+endif()</pre></td><td>Define <code>POCKETDIAL_HAS_WIFI</code> en todas las variantes menos las Ethernet puras. Con él se compilan, por ejemplo, los endpoints del panel que cambian la red WiFi y la ruta de SNTP que espera <code>IP_EVENT_STA_GOT_IP</code>.</td></tr>
+</table>
+<p>El resto de <code>main/CMakeLists.txt</code> no cambia nada en una compilación normal de Central Phone, pero conviene
+saber qué hay:</p>
+<table>
+<tr><th>Líneas</th><th>Qué hace</th></tr>
+<tr><td>253–260</td><td>Solo <code>eth</code>: define de la placa W5500 y <code>PD_ETH_HAS_SD</code>.</td></tr>
+<tr><td>262–272</td><td>Solo <code>display</code>: <code>POCKETDIAL_UDP_RX_CORE=0</code> y relajación de avisos en archivos de terceros.</td></tr>
+<tr><td>282–330</td><td><code>SIP_CONSTRAINED</code>: el perfil reducido (límites más bajos, sin conferencia, sin MWI...).</td></tr>
+<tr><td>341–360</td><td>Define <code>POCKETDIAL_HAS_ANCHOR</code> y <code>POCKETDIAL_HAS_TRUNK</code> (ambos 1 salvo en el perfil reducido).</td></tr>
+<tr><td>368–372</td><td>Opción <code>POCKETDIAL_PROFILE_SBC</code>: el panel sin las páginas de enrutamiento.</td></tr>
+<tr><td>388–434</td><td>Imágenes de banco de pruebas (<code>POCKETDIAL_OTA_ROLLBACK_PROBE</code>, <code>..._RESET_INTERRUPT_PROBE</code>, <code>..._ANCHOR_BENCH_PROBE</code>, <code>..._HTTP_DRAM_ACCOUNT</code>). Nunca para producción.</td></tr>
+<tr><td>436–451</td><td>Traslada a defines los tamaños de la captura pcap si se pasan con <code>-D</code>.</td></tr>
+<tr><td>455</td><td>Obliga al enlazador a conservar <code>pd_ip4_input_hook</code>.</td></tr>
+<tr><td>459–460</td><td>Genera la página del panel comprimida (sección 6.3).</td></tr>
+</table>
+<h3>6.2 Componentes administrados: main/idf_component.yml</h3>
+<p>El gestor de componentes de ESP-IDF descarga estas dependencias en <code>managed_components/</code> la primera vez que se
+configura:</p>
+<table>
+<tr><th>Componente</th><th>Versión</th><th>Para qué</th></tr>
+<tr><td><code>lvgl/lvgl</code></td><td><code>^8.3.11</code></td><td>Interfaz gráfica de la variante con pantalla.</td></tr>
+<tr><td><code>espressif/mdns</code></td><td><code>^1.3.0</code></td><td>Anunciar <code>pocketdial.local</code> (lo usan todas las variantes).</td></tr>
+<tr><td><code>espressif/esp_lcd_touch</code></td><td><code>^1.0.4</code></td><td>Pantalla táctil.</td></tr>
+<tr><td><code>espressif/cjson</code></td><td><code>^1.7.19</code></td><td>JSON del cliente del proveedor de telefonía.</td></tr>
+<tr><td><code>espressif/esp_websocket_client</code></td><td><code>^1.6.0</code></td><td>WebSocket de control del proveedor de telefonía.</td></tr>
+<tr><td><code>espressif/w5500</code></td><td><code>^1.0.1</code></td><td>Controlador Ethernet W5500.</td></tr>
+<tr><td><code>espressif/lan87xx</code></td><td><code>^1.0.0</code>, solo si <code>target == esp32</code></td><td>PHY LAN8720 del ESP32 clásico.</td></tr>
+</table>
+<p>Se descargan todas aunque la variante WiFi no use las de pantalla ni Ethernet; solo se enlazan los componentes que pide
+<code>REQUIRES</code>.</p>
+<h3>6.3 La página del panel comprimida: cmake/IndexHtmlGz.cmake</h3>
+<p>El panel web es una sola página que se genera desde <code>web/</code> y se sirve comprimida con gzip desde la
+flash. Esta función de CMake, añadida por Central Phone, la genera en cada compilación con
+<code>tools/gen_index_html.py</code>. La llaman <code>main/CMakeLists.txt</code>:460 (con <code>ESP</code>) y el
+<code>CMakeLists.txt</code> raíz:163 (para el programa de PC).</p>
+<p class="src">cmake/IndexHtmlGz.cmake, líneas 1–38</p>
+<table class="ann">
+<tr><td class="c"><pre># central-phone: the dashboard page, gzip-compressed at build time.
+#
+# pocketdial_index_html_gz(&lt;target&gt; [ESP])
+#   Generates index_html_gz.h for &lt;target&gt; (HttpServer.cpp includes it) with
+#   tools/gen_index_html.py --gz-out, from web/ and &lt;target&gt;'s own
+#   COMPILE_DEFINITIONS, so the page carries exactly the guarded parts that
+#   index_html.h would give that target. Each target gets its own copy in its
+#   own directory, placed first on its include path. The header #errors if
+#   the defines it was made for disagree with the ones it is compiled with.
+#   ESP marks a device (ESP_PLATFORM) build.</pre></td><td>Documentación: genera <code>index_html_gz.h</code>, que incluye <code>HttpServer.cpp</code>, a partir de <code>web/</code> y de los defines del propio objetivo, para que la página lleve exactamente las partes condicionadas que corresponden a esa compilación (por ejemplo, las que se quitan con <code>POCKETDIAL_PROFILE_SBC</code>). La cabecera generada da <code>#error</code> si se compila con defines distintos de aquellos con los que se generó.</td></tr>
+<tr><td class="c"><pre>function(pocketdial_index_html_gz target)
+    cmake_parse_arguments(PD_GZ "ESP" "" "" ${ARGN})
+    get_filename_component(repo "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)</pre></td><td>Parámetros: el objetivo y la opción <code>ESP</code>. <code>repo</code> es la raíz del repositorio.</td></tr>
+<tr><td class="c"><pre>    if(DEFINED PYTHON)
+        set(py "${PYTHON}")                    # ESP-IDF's interpreter
+    else()
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        set(py "${Python3_EXECUTABLE}")
+    endif()</pre></td><td>Usa el Python de ESP-IDF si existe la variable <code>PYTHON</code>; si no, busca un Python 3 del sistema.</td></tr>
+<tr><td class="c"><pre>    set(out_dir "${CMAKE_CURRENT_BINARY_DIR}/pd_index_gz_${target}")
+    set(out "${out_dir}/index_html_gz.h")
+    file(GLOB_RECURSE web_src CONFIGURE_DEPENDS "${repo}/web/*")</pre></td><td>Cada objetivo tiene su propio directorio de salida. <code>GLOB_RECURSE ... CONFIGURE_DEPENDS</code> recoge todos los archivos de <code>web/</code> como dependencias, así que tocar cualquiera regenera la página.</td></tr>
+<tr><td class="c"><pre>    set(esp_flag "")
+    if(PD_GZ_ESP)
+        set(esp_flag "--esp")
+    endif()</pre></td><td>Con <code>ESP</code>, se pasa <code>--esp</code> al generador.</td></tr>
+<tr><td class="c"><pre>    add_custom_command(
+        OUTPUT "${out}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${out_dir}"
+        COMMAND "${py}" "${repo}/tools/gen_index_html.py" --web "${repo}/web" --gz-out "${out}" ${esp_flag}
+                "--defines=$&lt;TARGET_PROPERTY:${target},COMPILE_DEFINITIONS&gt;"
+        DEPENDS "${repo}/tools/gen_index_html.py" ${web_src}
+        COMMENT "Compressing the dashboard page for ${target}"
+        VERBATIM)</pre></td><td>La orden: crea el directorio y ejecuta el generador con <code>--web</code>, <code>--gz-out</code> y los defines del objetivo, que se obtienen con la expresión generadora <code>$&lt;TARGET_PROPERTY:...,COMPILE_DEFINITIONS&gt;</code> en el momento de compilar. Depende del script y de todo <code>web/</code>.</td></tr>
+<tr><td class="c"><pre>    add_custom_target(${target}_index_html_gz DEPENDS "${out}")
+    add_dependencies(${target} ${target}_index_html_gz)
+    target_include_directories(${target} BEFORE PRIVATE "${out_dir}")
+endfunction()</pre></td><td>Crea un objetivo auxiliar, hace que el objetivo principal dependa de él y pone el directorio de salida <b>primero</b> (<code>BEFORE</code>) en la ruta de cabeceras.</td></tr>
+</table>
+<h3>6.4 El CMakeLists.txt raíz</h3>
+<p>La primera parte es común a las dos compilaciones: decide el sello de versión (sección 6.7). Después se separa según
+haya ESP-IDF o no.</p>
+<p class="src">CMakeLists.txt, líneas 1–24</p>
+<table class="ann">
+<tr><td class="c"><pre>cmake_minimum_required (VERSION 3.16)
+
+# Issue #411: decide the firmware version once, for every build flavour. See
+# cmake/FirmwareVersion.cmake for why ESP-IDF's own fallback always said "1".
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/FirmwareVersion.cmake)</pre></td><td>Versión mínima de CMake e inclusión de <code>cmake/FirmwareVersion.cmake</code>, el único lugar donde se decide la versión.</td></tr>
+<tr><td class="c"><pre># Issue #384 (H1): the bench probe image (main/CMakeLists.txt) stamps -probe, so
+# no check that wants this checkout's release stamp can ever accept it.
+if(POCKETDIAL_ANCHOR_BENCH_PROBE)
+    pocketdial_firmware_version(POCKETDIAL_RESOLVED_FW_VERSION "-probe")
+else()
+    pocketdial_firmware_version(POCKETDIAL_RESOLVED_FW_VERSION)
+endif()
+</pre></td><td>Calcula la versión en <code>POCKETDIAL_RESOLVED_FW_VERSION</code>. La imagen de banco de pruebas del ancla añade el sufijo <code>-probe</code> para que nunca pase por una imagen de producción.</td></tr>
+<tr><td class="c"><pre>if(DEFINED ENV{IDF_PATH})
+    # Must be set BEFORE project(): that is where ESP-IDF reads PROJECT_VER into
+    # the app descriptor. Set it after and IDF runs its own `git describe`,
+    # which is the call that fails in CI's container.
+    set(PROJECT_VER "${POCKETDIAL_RESOLVED_FW_VERSION}")</pre></td><td>Rama ESP-IDF. <code>PROJECT_VER</code> tiene que fijarse antes de <code>project()</code>: ahí IDF lo copia al descriptor de la aplicación. Si no, IDF ejecuta su propio <code>git describe</code>, que en el contenedor de CI fallaba.</td></tr>
+<tr><td class="c"><pre>    # Also written next to the build, so tools/ci/check_app_version.py can
+    # compare the binary against what CMake actually chose.
+    file(WRITE "${CMAKE_BINARY_DIR}/pocketdial_fw_version.txt" "${POCKETDIAL_RESOLVED_FW_VERSION}")</pre></td><td>Escribe la versión elegida en <code>build/pocketdial_fw_version.txt</code> para que <code>check_app_version.py</code> la compare con el binario.</td></tr>
+<tr><td class="c"><pre>    include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+    project("SipServer")
+    idf_build_set_property(COMPILE_DEFINITIONS "LV_TICK_CUSTOM_SYS_TIME_EXPR=((esp_timer_get_time()/1000LL))" APPEND)</pre></td><td>Carga el sistema de compilación de IDF, declara el proyecto <code>SipServer</code> (de ahí <code>build/SipServer.bin</code>) y añade un define global para el reloj de LVGL.</td></tr>
+</table>
+<p>Las líneas 26–117 de la rama ESP-IDF ajustan componentes de IDF desde fuera: le indican a lwIP dónde está el gancho
+de IPv4 (<code>main/lwip_hooks</code>) y verifican después de enlazar que realmente se usa; suben la tabla ARP de lwIP a 40
+entradas (por defecto 10, menos que los 32 teléfonos); bajan el límite de anidamiento de cJSON a 16; y, solo en las variantes
+Ethernet, verifican que la imagen no enlaza controladores de ADC o radio. La rama de PC es más sencilla:</p>
+<p class="src">CMakeLists.txt, líneas 118–163</p>
+<table class="ann">
+<tr><td class="c"><pre>else()
+    project ("SipServer")</pre></td><td>Sin ESP-IDF: proyecto CMake normal.</td></tr>
+<tr><td class="c"><pre>
+    # Issue #411: the host binary reports the same version string the firmware
+    # would (FirmwareInfo.cpp reads it), so /api/status has one shape everywhere.
+    # One generated header, read only by FirmwareInfo.cpp (#461 review): a
+    # per-commit compile definition here rebuilt every TU on every commit.
+    pocketdial_write_fw_version_header("${POCKETDIAL_RESOLVED_FW_VERSION}")
+    include_directories(${CMAKE_BINARY_DIR}/generated)</pre></td><td>La versión llega al programa de PC por una cabecera generada que solo lee <code>FirmwareInfo.cpp</code>. Si fuera un define global, cada commit recompilaría todo el árbol.</td></tr>
+<tr><td class="c"><pre>
+    set(CMAKE_CXX_STANDARD 17)
+    set(CMAKE_CXX_STANDARD_REQUIRED ON)
+</pre></td><td>C++17 obligatorio.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 12 líneas: ajustes para Windows y MSVC (<code>NOMINMAX</code>, <code>/Zc:lambda</code>))</td></tr>
+<tr><td class="c"><pre>    set(SRC_DIR "${PROJECT_SOURCE_DIR}/src")
+
+    set(HELPERS_SRC_FILES "${SRC_DIR}/Helpers")
+    file(GLOB_RECURSE HELPERS_SRC
+        "${HELPERS_SRC_FILES}/*.cpp"
+        "${HELPERS_SRC_FILES}/*.h"
+        "${HELPERS_SRC_FILES}/*.hpp"
+    )</pre></td><td>A diferencia de la placa, aquí <b>no</b> hay lista manual: <code>GLOB_RECURSE</code> recoge todos los <code>.cpp</code>, <code>.h</code> y <code>.hpp</code> de <code>src/Helpers</code>...</td></tr>
+<tr><td class="c"><pre>
+    set(SIP_SRC_FILES "${SRC_DIR}/SIP")
+    file(GLOB_RECURSE SIP_SRC
+        "${SIP_SRC_FILES}/*.cpp"
+        "${SIP_SRC_FILES}/*.h"
+        "${SIP_SRC_FILES}/*.hpp"
+    )</pre></td><td>...y de <code>src/SIP</code>.</td></tr>
+<tr><td class="c"><pre>
+    include_directories(${HELPERS_SRC_FILES} ${SIP_SRC_FILES})
+    add_executable (SipServer "main.cpp" ${SIP_SRC} ${HELPERS_SRC} )</pre></td><td>Rutas de cabeceras y el ejecutable <code>SipServer</code>, con <code>main.cpp</code> de la raíz como punto de entrada en lugar de <code>app_main()</code>.</td></tr>
+<tr><td class="c"><pre>    # central-phone: the gzip dashboard page HttpServer.cpp serves.
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/IndexHtmlGz.cmake)
+    pocketdial_index_html_gz(SipServer)</pre></td><td>Misma página comprimida del panel, sin la opción <code>ESP</code>.</td></tr>
+</table>
+<p>El resto (líneas 165–225) enlaza OpenSSL si existe (para firmar JWT en PC; es opcional), las bibliotecas de sockets y
+<code>pthread</code>/<code>atomic</code>, activa avisos (<code>-Wall -Wextra -Wpedantic</code>) y añade
+<code>tests/</code> salvo que se pase <code>-DBUILD_TESTING=OFF</code>. El directorio <code>cmake/</code> contiene además
+<code>armv7-linux-musleabihf.cmake</code> (cadena cruzada para compilar el programa de PC para ARMv7),
+<code>FirmwareVersionMaxLen.txt</code> (el número 31, sección 6.7) y <code>patch_wolfssl.py</code> (parche para la variante
+con pantalla).</p>
+<h3>6.5 La tabla de particiones: partitions.csv</h3>
+<p>La flash de 16 MB se divide en particiones. <code>sdkconfig.defaults</code> le dice a IDF que use esta tabla propia
+(<code>CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"</code>). Los primeros 0x9000 bytes (36 KB) no aparecen: ahí
+están el bootloader y la propia tabla de particiones. El archivo empieza con un comentario largo que justifica cada
+decisión; las filas reales son las últimas nueve líneas.</p>
+<p class="src">partitions.csv, líneas 1–101</p>
+<table class="ann">
+<tr><td class="c"><pre># ESP32-S3 16MB flash — dual-OTA layout for over-the-air firmware updates.
+#</pre></td><td>Disposición de doble OTA para ESP32-S3 de 16 MB.</td></tr>
+<tr><td class="c"><pre># Rationale (see docs/OTA.md for the full write-up):
+#   * nvs is kept BYTE-IDENTICAL to the previous single-`factory` layout
+#     (offset 0x9000, size 0x6000) so existing WiFi creds + the admin PIN are
+#     layout-compatible across the migration. Do NOT move or resize it.</pre></td><td>La partición <code>nvs</code> se mantiene byte a byte igual que en la tabla anterior (con una sola ranura <code>factory</code>), para que las credenciales WiFi y el PIN de administrador sobrevivan a la migración. No se debe mover ni cambiar de tamaño.</td></tr>
+<tr><td class="c"><pre>#   * otadata (0x2000 = two 4KB sectors, the required size) records which OTA
+#     slot is active and the rollback/validation state.</pre></td><td><code>otadata</code> guarda qué ranura está activa y el estado de validación para la vuelta atrás.</td></tr>
+<tr><td class="c"><pre>#   * Two equal app slots (ota_0 / ota_1) enable A/B updates with rollback.
+#     6MB each is 4x the current ~1.5MB display image — generous headroom for
+#     UI growth. ota_1 ends at 0xC20000; everything above it is now allocated
+#     (coredump + prompts + cfgseed, below), so the top of flash has NO free
+#     space left.</pre></td><td>Dos ranuras iguales de 6 MB permiten actualizaciones A/B con vuelta atrás; la imagen ocupa una fracción de eso. Por encima de <code>ota_1</code> ya no queda flash libre.</td></tr>
+<tr><td class="c"><pre>#   * App slots are 64KB-aligned (a hard requirement for app partitions on the
+#     ESP32-S3 because of the MMU flash-mapping granularity); otadata/phy are
+#     4KB-aligned (the flash sector size).</pre></td><td>Las ranuras de aplicación deben estar alineadas a 64 KB (granularidad de la MMU del S3); las de datos, a 4 KB (tamaño de sector).</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 76 líneas: explicación de <code>prompts</code> (audio sin sistema de archivos: hay que borrar antes de escribir y repartir el desgaste), <code>cfgseed</code> (solo la escribe el instalador web; el firmware solo la lee), <code>coredump</code> (dimensionada a partir de un volcado medido de 45 184 bytes) y el último sector de <code>prompts</code>, reservado para el diario del restablecimiento de fábrica)</td></tr>
+<tr><td class="c"><pre># Name,     Type, SubType,  Offset,    Size</pre></td><td>Encabezado de columnas: nombre, tipo, subtipo, dirección de inicio y tamaño.</td></tr>
+<tr><td class="c"><pre>nvs,        data, nvs,      0x9000,    0x6000</pre></td><td><code>nvs</code>: 24 KB (0x6000) en 0x9000. Almacén clave-valor de toda la configuración: red WiFi, extensiones y contraseñas SIP, troncal, registro de llamadas, credencial de administrador.</td></tr>
+<tr><td class="c"><pre>otadata,    data, ota,      0xf000,    0x2000</pre></td><td><code>otadata</code>: 8 KB (dos sectores de 4 KB, el tamaño requerido) en 0xF000. Dice al bootloader qué ranura arrancar y si la imagen nueva está pendiente de verificar.</td></tr>
+<tr><td class="c"><pre>phy_init,   data, phy,      0x11000,   0x1000</pre></td><td><code>phy_init</code>: 4 KB en 0x11000. Datos de calibración de la radio.</td></tr>
+<tr><td class="c"><pre>ota_0,      app,  ota_0,    0x20000,   0x600000</pre></td><td><code>ota_0</code>: primera ranura de aplicación, 6 MB (0x600000) desde 0x20000.</td></tr>
+<tr><td class="c"><pre>ota_1,      app,  ota_1,    0x620000,  0x600000</pre></td><td><code>ota_1</code>: segunda ranura, 6 MB desde 0x620000 (termina en 0xC20000). Una actualización OTA se escribe en la ranura que no está corriendo.</td></tr>
+<tr><td class="c"><pre>coredump,   data, coredump, 0xC20000,  0x20000</pre></td><td><code>coredump</code>: 128 KB en 0xC20000. Aquí escribe el manejador de pánico el volcado ELF de un fallo (<code>CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH</code>). Un volcado más grande que la partición no se trunca: se pierde entero.</td></tr>
+<tr><td class="c"><pre>prompts,    data, 0x40,     0xC40000,  0x3BF000</pre></td><td><code>prompts</code>: 0x3BF000 bytes (unos 3,75 MB) desde 0xC40000, subtipo 0x40 (datos sin formato). Reservada para audio grabado; su último sector de 4 KB es el diario del restablecimiento de fábrica (<code>ResetJournal</code>).</td></tr>
+<tr><td class="c"><pre>cfgseed,    data, 0x41,     0xFFF000,  0x1000</pre></td><td><code>cfgseed</code>: el último sector de 4 KB (0xFFF000), subtipo 0x41. Registro de 256 bytes que escribe el instalador web con la configuración inicial; <code>DeviceConfig::applyFlashSeed()</code> lo lee una vez al arrancar.</td></tr>
+</table>
+<pre>
+0x000000 ┌──────────────────┐ bootloader + tabla de particiones
+0x009000 ├──────────────────┤ nvs        24 KB
+0x00F000 ├──────────────────┤ otadata     8 KB
+0x011000 ├──────────────────┤ phy_init    4 KB
+0x012000 │  (sin usar)      │
+0x020000 ├──────────────────┤ ota_0       6 MB
+0x620000 ├──────────────────┤ ota_1       6 MB
+0xC20000 ├──────────────────┤ coredump  128 KB
+0xC40000 ├──────────────────┤ prompts  ~3,75 MB (último sector: diario de reset)
+0xFFF000 ├──────────────────┤ cfgseed     4 KB
+0x1000000└──────────────────┘
+</pre>
+<div class="warn">Una OTA cambia solo la aplicación, nunca la tabla de particiones. Cambiar <code>partitions.csv</code>
+obliga a grabar por cable, y mover <code>nvs</code> borra la configuración. Existe también <code>partitions_4mb.csv</code>
+para el ESP32 clásico de 4 MB (ranuras de 0x1E0000, sin <code>prompts</code> ni <code>cfgseed</code>), que no usa la placa de
+Central Phone.</div>
+<h3>6.6 sdkconfig.defaults: las opciones importantes</h3>
+<p><code>sdkconfig.defaults</code> contiene los valores iniciales con los que <code>idf.py</code> genera
+<code>sdkconfig</code>. Solo se aplica cuando <code>sdkconfig</code> no existe: si se cambia una opción aquí, hay que borrar
+<code>sdkconfig</code> (o el directorio <code>build</code>) para que tome efecto. El archivo tiene 317 líneas, casi todas
+comentarios que explican el porqué de cada opción. Estas son las que afectan a la placa WiFi:</p>
+<p class="src">sdkconfig.defaults, líneas 1–317</p>
+<table class="ann">
+<tr><td class="c"><pre># Target SoC. Pinned so a stray sdkconfig regeneration can't silently fall back
+# to IDF's default 'esp32' target (which breaks the esp32s3 build: PSRAM, the
+# AXS15231B display, and the 16MB layout all assume esp32s3). Without this, an
+# `idf.py build` that has to regenerate sdkconfig produces an esp32 config that
+# mismatches the CMake cache and aborts.
+CONFIG_IDF_TARGET="esp32s3"</pre></td><td>Fija el chip a <code>esp32s3</code>. Sin esto, una regeneración de <code>sdkconfig</code> podría volver al <code>esp32</code> por defecto y romper la compilación.</td></tr>
+<tr><td class="c"><pre>
+# ESP32-S3 CPU &amp; Frequency settings
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_MHZ=240</pre></td><td>CPU a 240 MHz.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 42 líneas: comentario: la imagen <b>exige</b> PSRAM octal (módulos S3 con sufijo R, como N16R8). Sin ella la placa entra en pánico antes de ejecutar la aplicación, sin ningún mensaje. <code>CONFIG_SPIRAM_IGNORE_NOTFOUND</code> se deja apagada a propósito)</td></tr>
+<tr><td class="c"><pre>CONFIG_SPIRAM=y
+CONFIG_SPIRAM_TYPE_AUTO=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_BOOT_INIT=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+CONFIG_SPIRAM_MEMTEST=n</pre></td><td>PSRAM octal a 80 MHz, inicializada en el bootloader y usable por <code>malloc</code>, con 32 KB de RAM interna reservados para lo que no puede ir a PSRAM. Sin prueba de memoria al arrancar.</td></tr>
+<tr><td class="c"><pre>
+# Flash Settings (16MB QIO)
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"</pre></td><td>Flash de 16 MB en modo QIO a 80 MHz.</td></tr>
+<tr><td class="c"><pre>
+# Common ESP system settings
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000</pre></td><td><code>CONFIG_FREERTOS_HZ=1000</code>: el tick del sistema es de 1 ms, así que <code>pdMS_TO_TICKS(n)</code> equivale a n ticks.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 15 líneas: opciones de LVGL (solo variante con pantalla))</td></tr>
+<tr><td class="c"><pre>CONFIG_COMPILER_CXX_EXCEPTIONS=y</pre></td><td>Excepciones de C++ activadas. El código depende de ellas: por ejemplo, <code>HttpServer</code> captura el <code>std::system_error</code> que lanza <code>std::thread</code> cuando no puede crear un hilo.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 9 líneas: controlador W5500 y su mutex de transmisión (variante Ethernet))</td></tr>
+<tr><td class="c"><pre>CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"</pre></td><td>Usar la tabla de particiones propia <code>partitions.csv</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 8 líneas: comentario sobre OTA)</td></tr>
+<tr><td class="c"><pre>CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y</pre></td><td>Activa la vuelta atrás de OTA: una imagen nueva arranca pendiente de verificar y, si no se marca válida (lo hace <code>http_server_task</code>), el siguiente reinicio vuelve a la anterior.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 8 líneas: comentario: la pila de pthread por defecto (3 KB) desbordaba al generar el JSON de <code>/api/status</code>)</td></tr>
+<tr><td class="c"><pre>CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192</pre></td><td>Pila por defecto de los <code>std::thread</code>: 8192 bytes. Los hilos de conexión HTTP lo bajan a 4096 con <code>esp_pthread_set_cfg()</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 18 líneas: supresión de un aviso de wolfSSL (variante con pantalla) y comentario del buzón UDP)</td></tr>
+<tr><td class="c"><pre>CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=32</pre></td><td>Buzones de recepción de lwIP de 32 (por defecto 6). Con 6, una ráfaga de <code>REGISTER</code> simultáneos se perdía dentro de lwIP antes de llegar a la tarea SIP.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 23 líneas: comentario sobre el reensamblado IPv4 y cómo se acota la memoria)</td></tr>
+<tr><td class="c"><pre>CONFIG_LWIP_IP4_REASSEMBLY=y
+CONFIG_LWIP_SO_RCVBUF=y</pre></td><td>Reensamblado de fragmentos IPv4 activado (IDF lo trae apagado): un <code>INVITE</code> grande, de más de 1472 bytes, llega fragmentado y sin esto se perdía en silencio. <code>SO_RCVBUF</code> permite limitar los bytes encolados por socket.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 16 líneas: comentario sobre desbordamientos de pila)</td></tr>
+<tr><td class="c"><pre>CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y</pre></td><td>Punto de vigilancia por hardware en los últimos 32 bytes de cada pila: la primera escritura fuera de la pila provoca un pánico inmediato, antes de corromper la tarea vecina.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 4 líneas: comentario)</td></tr>
+<tr><td class="c"><pre>CONFIG_COMPILER_STACK_CHECK_MODE_STRONG=y</pre></td><td>Protector de pila del compilador (<code>-fstack-protector-strong</code>): canario en cada función con arreglos locales.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 18 líneas: comentario sobre el volcado de fallos)</td></tr>
+<tr><td class="c"><pre>CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y</pre></td><td>Guardar un volcado ELF en la partición <code>coredump</code> en cada pánico (ver <code>docs/COREDUMP.md</code>).</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 14 líneas: comentario sobre los sockets del proveedor de telefonía)</td></tr>
+<tr><td class="c"><pre>CONFIG_LWIP_MAX_SOCKETS=48</pre></td><td>Hasta 48 sockets de lwIP (por defecto 10).</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 8 líneas: comentario)</td></tr>
+<tr><td class="c"><pre>CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
+CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS=y
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y</pre></td><td>Reanudación de sesiones TLS, búferes dinámicos de mbedTLS y memoria de mbedTLS en PSRAM: abaratan las conexiones TLS (correo, proveedor de telefonía) y evitan agotar la RAM interna.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 44 líneas: comentario largo: por qué se habilita la opción insegura y la auditoría de todos los clientes TLS)</td></tr>
+<tr><td class="c"><pre>CONFIG_ESP_TLS_INSECURE=y
+CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y</pre></td><td>Permite conexiones TLS sin verificar el certificado. Solo el cliente de correo llega a usarlo, y solo si el administrador activa esa opción para un relé SMTP local. <b>Efecto global:</b> un cliente TLS nuevo que olvide configurar la verificación se conectará sin verificar en lugar de fallar; el comentario pide reauditar cada cliente nuevo.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 24 líneas: comentario)</td></tr>
+<tr><td class="c"><pre>CONFIG_HEAP_POISONING_LIGHT=y</pre></td><td>Envenenamiento ligero del montón: un canario por bloque, comprobado al liberar. Detecta desbordamientos y dobles <code>free</code> en el siguiente <code>free</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 17 líneas: comentario sobre el watchdog)</td></tr>
+<tr><td class="c"><pre>CONFIG_ESP_TASK_WDT_PANIC=y</pre></td><td>Un vencimiento del TWDT provoca pánico y reinicio (por defecto solo avisa). Esto es lo que da efecto a la suscripción de <code>sip_server_task</code> del capítulo 4.</td></tr>
+</table>
+<p>Los otros archivos <code>sdkconfig.defaults.*</code> son capas que se añaden encima con
+<code>-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.X"</code>: <code>esp32_constrained</code> (ESP32 clásico sin
+PSRAM), <code>heap_debug</code> (envenenamiento completo del montón), <code>heap_trace</code> (sonda de fugas) y
+<code>accounting</code> (estadísticas de lwIP). Ninguna se usa en la imagen normal.</p>
+<h3>6.7 El sello de versión</h3>
+<p>Cada imagen lleva grabada la versión exacta del código con que se compiló, en el campo <code>version</code> del
+descriptor de aplicación de ESP-IDF (<code>esp_app_desc_t</code>, un <code>char[32]</code>). La placa la imprime al arrancar
+(sección 4.1) y la devuelve <code>/api/status</code>. El proceso tiene tres piezas:</p>
+<ol>
+<li><b><code>cmake/FirmwareVersion.cmake</code></b>, función <code>pocketdial_firmware_version()</code>, decide la cadena:
+<ul>
+<li>Si se pasa <code>-DPOCKETDIAL_FW_VERSION=...</code>, usa esa cadena (solo para esa configuración; después se borra de la
+caché).</li>
+<li>Si no, ejecuta <code>git describe --tags --always --dirty --abbrev=12</code> (con <code>safe.directory</code> solo para
+esa orden, porque en el contenedor de CI git rechazaba el repositorio). Si el resultado no cabe en el límite, usa el hash
+corto de 7 caracteres más <code>-dirty</code>, para no perder nunca el commit ni la marca de cambios sin confirmar.</li>
+<li>El límite es 31 caracteres y sale de <code>cmake/FirmwareVersionMaxLen.txt</code>, el mismo archivo que lee el
+verificador. Solo se admiten los caracteres <code>[A-Za-z0-9._+-]</code>, porque <code>/api/status</code> mete la versión en
+JSON sin escapar; si no se cumple, la configuración falla.</li>
+<li>Registra <code>HEAD</code>, el índice y la rama de git como dependencias de configuración, para que un commit nuevo vuelva
+a calcular el sello en la siguiente compilación incremental.</li>
+</ul></li>
+<li><b><code>CMakeLists.txt</code> raíz</b> (líneas 14–21) pone el resultado en <code>PROJECT_VER</code> antes de
+<code>project()</code> y lo escribe en <code>build/pocketdial_fw_version.txt</code>.</li>
+<li><b><code>tools/ci/check_app_version.py</code></b> se ejecuta en CI después de compilar:
+<pre>
+python3 tools/ci/check_app_version.py \
+  --bin build/SipServer.bin \
+  --chosen build/pocketdial_fw_version.txt \
+  --repo "$GITHUB_WORKSPACE"
+</pre>
+Lee el descriptor directamente del binario (en el desplazamiento 32, con número mágico <code>0xABCD5432</code>) y falla si la
+versión es un valor de respaldo (<code>""</code>, <code>"1"</code>, <code>"unknown"</code>), si no coincide con
+<code>pocketdial_fw_version.txt</code>, si no es exactamente el sello que produce el commit actual (por ejemplo, un
+<code>build/</code> viejo restaurado de la caché) o si una compilación hecha sobre una etiqueta de versión lleva
+<code>-dirty</code>.</li>
+</ol>
+<div class="note">Si en la placa aparece <code>-dirty</code> en la versión, la imagen se compiló con cambios sin confirmar en
+archivos del repositorio. Para una versión de producción, compila desde un árbol limpio.</div>

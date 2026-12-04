@@ -1,0 +1,375 @@
+<h2 id="d-mapa" data-part="Referencia">A. Mapa del código, archivo por archivo</h2>
+
+<p>Este apéndice es un mapa: para cada archivo fuente de <code>main/</code>, <code>src/SIP/</code> y <code>src/Helpers/</code> dice cuántas líneas tiene (salida de <code>wc -l</code> en la rama <code>ui-redesign</code>) y qué contiene. La descripción sale del comentario de cabecera de cada archivo y de sus declaraciones (<code>class</code>, <code>struct</code>, <code>namespace</code>, funciones). Cuando un <code>.hpp</code> y un <code>.cpp</code> comparten nombre van en una sola fila y la columna de líneas muestra <code>.cpp + .hpp</code>.</p>
+
+<p>Dos ideas ayudan a leer la tabla:</p>
+<ul>
+  <li><strong>El mismo código compila en dos sitios.</strong> En el ESP32 lo arma ESP-IDF (<code>main/CMakeLists.txt</code>); en una PC, el <code>CMakeLists.txt</code> de la raíz junta todo <code>src/SIP/</code> y <code>src/Helpers/</code> con <code>main.cpp</code> (raíz del repositorio, 74 líneas) en el ejecutable <code>SipServer</code>, que es el que usan las pruebas. Por eso muchos archivos traen ramas <code>#if defined(ESP_PLATFORM)</code> y versiones de mentira (<em>stubs</em>) para el host.</li>
+  <li><strong>Muchos módulos se dividen en «lógica pura» + «envoltura».</strong> Los archivos <code>*Logic.hpp</code> y varios <code>.h</code> contienen sólo decisiones, sin sockets ni FreeRTOS, para poder probarlos en la PC; el <code>.cpp</code> hermano los conecta con el hardware.</li>
+</ul>
+
+<div class="note">Quedan fuera de las tablas, a propósito: <code>src/Helpers/index_html.h</code> (5971 líneas), que es <strong>generado</strong> por <code>tools/gen_index_html.py</code> a partir de la carpeta <code>web/</code> y no se edita a mano; y <code>src/Helpers/cxxopts.hpp</code> (2599 líneas), una librería externa de análisis de opciones de línea de comandos. Tampoco son C/C++ el archivo <code>src/SIP/Sdp.re</code> (391 líneas, fuente de re2c de la que se genera <code>Sdp.cpp</code>) ni <code>src/SIP/pie/mix_sum4_s16.S</code> (ensamblador Xtensa LX7 del ESP32-S3 que suma cuatro tramas de audio int16 con saturación; es la versión vectorial opcional del mezclador, ver <code>mix_kernels.h</code>).</div>
+
+<h3>main/ — arranque en el ESP32 y código ligado a la placa</h3>
+
+<p><code>main/CMakeLists.txt</code> elige un único archivo de entrada según la variable <code>SIP_TRANSPORT</code>: <code>eth</code> (W5500, valor por omisión) → <code>esp_main_eth.cpp</code>; <code>lan8720</code> → <code>esp_main_eth_lan8720.cpp</code>; <code>display</code> → <code>esp_main_display.cpp</code> más <code>drivers/</code>, <code>ui/</code> y <code>wifi/</code>; cualquier otro valor (por ejemplo <code>wifi</code>) → <code>esp_main.cpp</code>. <code>pd_lwip_hooks.c</code> y <code>HeapLeakProbe.cpp</code> se compilan siempre; <code>pd_eth_ingress.c</code> sólo en los dos transportes Ethernet.</p>
+
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>main/esp_main.cpp</code></td><td>566</td><td>Entrada (<code>app_main</code>) del transporte WiFi, el que usa la placa ESP32-S3 de Central Phone. Levanta WiFi como punto de acceso (<code>wifi_init_softap</code>, topología INFRA, contraseña generada por equipo y guardada en NVS) o como cliente de un router (<code>wifi_init_sta</code>, topología CLIENT), y crea las tareas <code>sip_server_task</code>, <code>http_server_task</code> y <code>log_drain_task</code> (registro de UART no bloqueante, copiado a syslog).</td></tr>
+<tr><td><code>main/esp_main_eth.cpp</code></td><td>860</td><td>Entrada para Ethernet W5500 por SPI (LilyGO T-ETH-ELITE S3 por omisión, o Waveshare ESP32-S3-ETH con <code>PD_ETH_BOARD</code>): instala el driver <code>esp_eth</code>, espera DHCP o aplica IP fija y arranca el registrador/proxy SIP. Es el archivo que monta la tarjeta microSD (<code>pd_sd_mounted()</code>) en la Elite.</td></tr>
+<tr><td><code>main/esp_main_eth_lan8720.cpp</code></td><td>620</td><td>Entrada para el ESP32 clásico con el MAC Ethernet interno y PHY LAN8720 por RMII (LilyGO T-Internet-COM). Mismo papel que la versión W5500.</td></tr>
+<tr><td><code>main/esp_main_display.cpp</code></td><td>1018</td><td>Entrada para la placa con pantalla táctil Guition (AXS15231B): inicializa panel y táctil (<code>hardware_display_init</code>, <code>hardware_touch_init</code>), la tarea de LVGL, WiFi AP/STA, el servidor DNS cautivo y las tareas SIP, HTTP y de estado (<code>system_status_task</code>) que alimentan la pantalla.</td></tr>
+<tr><td><code>main/HeapLeakProbe.cpp</code> / <code>.hpp</code></td><td>850 + 35</td><td>Sonda de fugas de la RAM interna (issue #273). Compila a nada salvo con <code>CONFIG_HEAP_TRACING</code> (perfil <code>sdkconfig.defaults.heap_trace</code>); entonces <code>pdHeapLeakProbeStart()</code>, llamada desde <code>app_main</code>, arranca <code>heapProbeTask</code>, que vuelca el estado del heap y quién retiene memoria.</td></tr>
+<tr><td><code>main/host_compat.h</code></td><td>13</td><td>Define <code>MACSTR</code>/<code>MAC2STR</code> (formato de direcciones MAC) cuando no existen las macros de ESP-IDF, para el build de host y el análisis estático.</td></tr>
+<tr><td><code>main/pd_lwip_hooks.c</code></td><td>92</td><td>Implementa el gancho <code>LWIP_HOOK_IP4_INPUT</code> de lwIP: aplica a cada paquete IPv4 entrante la decisión de <code>pd_ip4_input_verdict()</code> (<code>src/Helpers/Ip4InputGuard.h</code>) y lleva contadores (<code>pd_ip4_guard_counts</code>).</td></tr>
+<tr><td><code>main/lwip_hooks/pd_lwip_hooks.h</code></td><td>25</td><td>Cabecera que lwIP incluye en sus propios fuentes (vía <code>ESP_IDF_LWIP_HOOK_FILENAME</code>): sólo declara <code>pd_ip4_input_hook</code> y la macro <code>LWIP_HOOK_IP4_INPUT</code>.</td></tr>
+<tr><td><code>main/pd_eth_ingress.c</code> / <code>.h</code></td><td>125 + 42</td><td>Gancho en la entrada de tramas de <code>esp_eth</code> (issue #1145) que sólo <em>cuenta</em>: clasifica cada trama con <code>pd_l2_eth_classify()</code> (<code>L2GwPin.h</code>) y la entrega intacta a la pila de red. Los índices de contadores (<code>PD_ETH_INGRESS_*</code>) están en el <code>.h</code>.</td></tr>
+<tr><td><code>main/drivers/esp_lcd_axs15231b.c</code> / <code>.h</code></td><td>563 + 196</td><td>Driver de Espressif (licencia Apache-2.0) para el controlador AXS15231B: panel LCD (<code>esp_lcd_new_panel_axs15231b</code>) y táctil por I2C (<code>esp_lcd_touch_new_i2c_axs15231b</code>).</td></tr>
+<tr><td><code>main/ui/ui.cpp</code> / <code>ui.h</code></td><td>1005 + 128</td><td>Interfaz LVGL v8 de la pantalla: un «tablero» pasivo con llamadas activas, extensiones, uptime/heap y bitácora (<code>ui_init</code>, <code>ui_update_board</code>, <code>ui_update_status</code>, <code>ui_add_log</code>). Tocar cambia el tema (latón/fósforo); en modo de alta muestra un QR para unirse al WiFi (<code>ui_set_onboarding_mode</code>, <code>ui_show_ap_credentials</code>).</td></tr>
+<tr><td><code>main/ui/qrcode.c</code> / <code>.h</code></td><td>876 + 100</td><td>Librería externa de códigos QR (Richard Moore / Project Nayuki, licencia MIT) que usa <code>ui.cpp</code>.</td></tr>
+<tr><td><code>main/wifi/DnsServer.cpp</code> / <code>.hpp</code></td><td>260 + 35</td><td>Clase <code>DnsServer</code>: tarea en UDP 53 que responde toda consulta con una IP fija (por omisión 192.168.4.1), es decir, un DNS de portal cautivo. Sólo lo usa <code>esp_main_display.cpp</code>.</td></tr>
+</table>
+
+<h3>src/SIP/ — el motor de la central</h3>
+
+<p>En SIP, un teléfono se <strong>registra</strong> con <code>REGISTER</code> (dice «la extensión 1001 está en tal IP»), inicia llamadas con <code>INVITE</code> y las cuelga con <code>BYE</code>. Una <strong>transacción</strong> es una petición más sus respuestas; un <strong>diálogo</strong> es la relación que dura toda la llamada. El cuerpo <strong>SDP</strong> dice a qué IP/puerto y con qué códec mandar el audio, y el audio viaja en paquetes <strong>RTP</strong>. Casi todo el estado vive en <code>RequestsHandler</code> y se protege con un único candado, <code>RequestsHandler::_mutex</code>; las «máquinas» extraídas (Registrar, ParkOrbit, ...) asumen que quien las llama ya lo tiene.</p>
+
+<h4>Núcleo SIP y mensajes</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>SipServer.cpp</code> / <code>.hpp</code></td><td>283 + 90</td><td>Clase <code>SipServer</code>: dueña del socket UDP SIP (<code>UdpServer _socket</code>), del motor (<code>RequestsHandler _handler</code>) y de la fábrica de mensajes; arranca mDNS y el socket de Plug-and-Play, y un hilo de <em>tick</em> periódico.</td></tr>
+<tr><td><code>RequestsHandler.cpp</code> / <code>.hpp</code></td><td>15761 + 3616</td><td>El motor de la central (el archivo más grande). Clase <code>RequestsHandler</code>: tablas de clientes y sesiones, despacho por método y respuesta (<code>onRegister</code>, <code>onInvite</code>, <code>onBye</code>, <code>onCancel</code>, <code>onRefer</code>, <code>onSubscribe</code>, <code>onOk</code>, ...), extensiones virtuales (eco, conferencia, voceo), unión con troncal y anclas, y la API que consulta el panel web. Implementa en privado <code>PbxEnv</code> y <code>SipTrunk::Listener</code>.</td></tr>
+<tr><td><code>SipMessage.cpp</code> / <code>.hpp</code></td><td>1646 + 479</td><td>Clase <code>SipMessage</code>: parte un datagrama en línea inicial, cabeceras y cuerpo, y da acceso a los campos. Define los límites estructurales <code>SdpLimits</code> y <code>SipLimits</code> que <code>checkSdp()</code> y la validación aplican antes de procesar (defensa contra entradas hostiles).</td></tr>
+<tr><td><code>SipSdpMessage.cpp</code> / <code>.hpp</code></td><td>315 + 139</td><td>Clase <code>SipSdpMessage</code> (hereda de <code>SipMessage</code>): mensaje con cuerpo SDP, con un caché del SDP ya analizado que se invalida por generación del cuerpo.</td></tr>
+<tr><td><code>SipMessageFactory.cpp</code> / <code>.hpp</code></td><td>17 + 26</td><td><code>SipMessageFactory::createMessage()</code>: convierte la vista de un datagrama en un <code>SipMessage</code> del pool (delegando en <code>RequestsHandler::getMessageFromWire</code>), sin copiar.</td></tr>
+<tr><td><code>SipMessagePool.cpp</code> / <code>.hpp</code></td><td>136 + 76</td><td>Espacio <code>sipmsgpool</code>: el pool global y fijo de objetos <code>SipMessage</code>; su mutex es «hoja» (nada dentro toma otro candado).</td></tr>
+<tr><td><code>SipMessageTypes.h</code></td><td>52</td><td>Clase <code>SipMessageTypes</code>: constantes de texto de métodos y líneas de estado (<code>REGISTER</code>, <code>INVITE</code>, <code>CANCEL</code>, <code>"SIP/2.0 487 Request Terminated"</code>, ...).</td></tr>
+<tr><td><code>SipMessageBuilder.cpp</code> / <code>.hpp</code></td><td>224 + 87</td><td>Espacio <code>sipb</code>: arma peticiones salientes en un búfer fijo <code>WireBuf&lt;N&gt;</code> (por ejemplo <code>OptionsParams</code>, <code>ByeParams</code>), sin memoria dinámica.</td></tr>
+<tr><td><code>SipHeaderUtil.hpp</code></td><td>230</td><td>Espacio <code>siphdr</code>: utilidades de texto puras para cabeceras (por ejemplo <code>tagOf()</code>, el <code>;tag=</code> de From/To).</td></tr>
+<tr><td><code>SipWireUtil.hpp</code></td><td>271</td><td>Espacio <code>sipwire</code>: piezas comunes para las máquinas que arman peticiones a mano: la autoridad <code>"ip:puerto"</code> y la oferta SDP mínima «en espera».</td></tr>
+<tr><td><code>SipStatus.cpp</code> / <code>.hpp</code></td><td>103 + 28</td><td>Espacio <code>PocketDial</code>: <code>parseSipStatusLine()</code> lee una línea de estado (<code>SIP/2.0 200 OK</code>) y devuelve código y clase (<code>SipStatusClass</code>: provisional, éxito, redirección, error...).</td></tr>
+<tr><td><code>TransactionLayer.cpp</code> / <code>.hpp</code></td><td>723 + 249</td><td>Capa de transacciones de RFC 3261 §17: cuatro tipos de transacción (cliente/servidor, INVITE/no-INVITE) en dos pools, con retransmisiones y temporizadores A, B, D, M, etc.</td></tr>
+<tr><td><code>PbxEnv.hpp</code></td><td>141</td><td>Struct <code>PbxEnv</code>: la interfaz estrecha con la que las máquinas extraídas alcanzan la infraestructura del motor (cola diferida de salida, pool de mensajes, cola de log).</td></tr>
+<tr><td><code>ServiceExtensions.hpp</code></td><td>159</td><td>Tabla fija de «extensiones de servicio»: nombres que posee el motor y no un teléfono (<code>pbx</code>, <code>moh</code>, <code>server</code>), con su <code>ServiceEndpoint</code>.</td></tr>
+</table>
+
+<h4>Registro, seguridad y aprovisionamiento de teléfonos</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>Registrar.cpp</code> / <code>.hpp</code></td><td>1143 + 414</td><td>Clase <code>Registrar</code>: admisión de <code>REGISTER</code> según el modo (Learn o Secure; el modo abierto se retiró), reto y verificación digest (el teléfono responde a un <code>401</code> con su contraseña cifrada) y la adopción en modo Learn (confiar en el primer uso y fijar la MAC), con su tabla de dispositivos adoptados persistida en NVS.</td></tr>
+<tr><td><code>SipClient.cpp</code> / <code>.hpp</code></td><td>96 + 76</td><td>Clase <code>SipClient</code>: un teléfono registrado (número, dirección <code>sockaddr_in</code>, vencimiento del registro).</td></tr>
+<tr><td><code>AdminPinVerify.cpp</code> / <code>.hpp</code></td><td>185 + 35</td><td>Espacio <code>adminpin</code>: la instancia y (en la placa) la tarea trabajadora que verifica el PIN de administrador marcado por DTMF, fuera del hilo SIP.</td></tr>
+<tr><td><code>AdminPinVerifyLogic.hpp</code></td><td>170</td><td>La política de esa entrega: <code>Job</code> y <code>Handoff</code>. Existe porque el hash del PIN (50000 rondas SHA-256, ~2,9 s en el S3) bloqueaba <code>_mutex</code> y con él cualquier llamada al 911.</td></tr>
+<tr><td><code>RegisterBeeper.cpp</code> / <code>.hpp</code></td><td>397 + 168</td><td>Clase <code>RegisterBeeper</code>: al registrarse un teléfono nuevo le manda un <code>INVITE</code> de autorrespuesta para que suene su tono de intercomunicador y cuelga enseguida (sin RTP). Un anillo pequeño de diálogos lleva ACK→BYE y los tiempos.</td></tr>
+<tr><td><code>PnpProfile.cpp</code> / <code>.hpp</code></td><td>313 + 86</td><td>Espacio <code>pnp</code>: formato SIP Plug-and-Play (issue #826): interpreta el <code>SUBSCRIBE</code> <code>ua-profile</code> que un teléfono de fábrica manda a 224.0.1.75. Puro.</td></tr>
+<tr><td><code>PnpResponder.cpp</code> / <code>.hpp</code></td><td>276 + 147</td><td>Clase <code>PnpResponder</code>: decide si se contesta ese SUBSCRIBE y arma la respuesta; <code>SipServer</code> le pasa los datagramas y envía lo que devuelve.</td></tr>
+<tr><td><code>ProvisioningConfig.hpp</code></td><td>465</td><td>Espacio <code>provisioning</code>: generadores puros de archivos de configuración para autoaprovisionar teléfonos (formato de texto de Yealink, sólo PCMU/PCMA), servidos en <code>GET /config/&lt;mac&gt;.cfg</code>.</td></tr>
+</table>
+<p>El resto de la seguridad (contraseña del panel, digest, secretos SIP por extensión) vive en <code>src/Helpers/</code>: <code>AdminAuth</code>, <code>SipDigest</code>, <code>SipSecretStore</code>, <code>IDGen</code>.</p>
+
+<h4>Sesiones y llamadas</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>Session.cpp</code> / <code>.hpp</code></td><td>208 + 566</td><td>Clase <code>Session</code>: una llamada en curso (Call-ID, origen, destino), con su estado (<code>Invited</code>, <code>Connected</code>, <code>Held</code>, <code>Busy</code>, <code>Cancel</code>, <code>Bye</code>, ...) y, aparte, cómo terminó.</td></tr>
+<tr><td><code>SessionTimer.hpp</code></td><td>106</td><td>Espacio <code>pbx</code>: temporizadores de sesión de RFC 4028 (el piso que impone un <code>422</code> y la cabecera <code>Session-Expires</code> en los 2xx que arma la central).</td></tr>
+<tr><td><code>CallForker.cpp</code> / <code>.hpp</code></td><td>518 + 117</td><td>Clase <code>CallForker</code>: convierte una decisión de ruta en tráfico INVITE: bifurcar a varios teléfonos (grupos «sonar todos» y el 999), recorrer grupos de búsqueda secuencial, desviar por transferencia ciega o desvío de llamada, y cancelar las ramas perdedoras.</td></tr>
+<tr><td><code>CallPickup.cpp</code> / <code>.hpp</code></td><td>146 + 49</td><td>Clase <code>CallPickup</code>: completa la captura de llamada (dirigida o de grupo) una vez que el motor encontró la sesión que está sonando.</td></tr>
+<tr><td><code>DialPlan.hpp</code></td><td>281</td><td>Espacio <code>pbx</code>: plan de marcación de tabla (<code>DialRule</code>, <code>DialPlan</code>): un número que <em>coincide con un patrón</em> se envía a una acción que ya existe (extensión, grupo, zona de voceo...).</td></tr>
+</table>
+
+<h4>Media, RTP y SDP</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>Sdp.cpp</code> / <code>Sdp.hpp</code></td><td>841 + 274</td><td>Espacio <code>sdp</code>: modelo plano, de capacidad fija y sólo con desplazamientos, de un cuerpo SDP (RFC 8866; <code>Span</code>, <code>Attribute</code>, <code>Media</code>). <code>Sdp.cpp</code> es <strong>generado</strong> por re2c desde <code>Sdp.re</code> y sólo contiene <code>parse()</code>; CI lo regenera y compara.</td></tr>
+<tr><td><code>SdpModel.cpp</code></td><td>141</td><td>La mitad escrita a mano del modelo SDP (consultas sobre el resultado de <code>parse()</code>), separada a propósito del archivo generado.</td></tr>
+<tr><td><code>RtpSender.cpp</code> / <code>.hpp</code></td><td>804 + 211</td><td>Clase <code>RtpSender</code>: emisor RTP del lado del servidor (G.711 µ-law, paquetes cada 20 ms). Nació para la extensión de prueba 440 (tono); también lo usan <code>MediaBridge</code>, <code>ConferenceRoom</code> y <code>VoicemailLeg</code>.</td></tr>
+<tr><td><code>RtpReceiver.cpp</code> / <code>.hpp</code></td><td>931 + 468</td><td>Clase <code>RtpReceiver</code>: el espejo del emisor: abre un socket UDP, recibe RTP, valida la cabecera (RFC 3550) y el tipo de carga (sólo PCMU), detecta eventos DTMF y entrega el audio a un «sumidero».</td></tr>
+<tr><td><code>RtpTaskSlots.hpp</code></td><td>79</td><td>Espacio <code>pd::rtpslots</code>: tamaño y ubicación (RAM interna DMA o PSRAM) de las pilas reservadas al arranque para las tareas de RTP.</td></tr>
+<tr><td><code>SlotPool.hpp</code></td><td>82</td><td>Plantilla <code>pd::SlotPool&lt;N&gt;</code>: N ranuras repartidas por índice con un CAS sobre un mapa de bits; si se acaban, <code>claim()</code> devuelve -1 (sin recurrir al heap).</td></tr>
+<tr><td><code>MediaBridge.cpp</code> / <code>.hpp</code></td><td>514 + 356</td><td>Clase <code>MediaBridge</code>: ancla el RTP de una llamada a un <code>AnchorClient</code> (operador externo) <em>o</em> a un <code>MixBus</code> compartido, moviendo audio PCM16 entre su par <code>RtpReceiver</code>/<code>RtpSender</code> y ese otro lado.</td></tr>
+<tr><td><code>MixBus.cpp</code> / <code>.hpp</code></td><td>124 + 94</td><td>Clase <code>MixBus</code>: el sumador de la conferencia: cada puerto oye la suma de los <em>demás</em>, acumulada en int32 y recortada una sola vez al final; máquina de estados por puerto sin candados.</td></tr>
+<tr><td><code>mix_kernels.h</code></td><td>34</td><td>Firmas de los dos núcleos de mezcla (<code>mix_accumulate</code>, ...) con <code>MIX_FRAME</code> = 160 muestras; <code>POCKETDIAL_MIXBUS_PIE</code> cambia a la versión vectorial en ensamblador.</td></tr>
+<tr><td><code>mix_kernels_scalar.cpp</code></td><td>42</td><td>Versión escalar (C++ simple) de esos núcleos: la que se usa por omisión.</td></tr>
+<tr><td><code>VadGate.hpp</code></td><td>51</td><td>Espacio <code>pd::vad</code>: compuerta de detección de voz por energía que decide, trama por trama, si un puerto entra a la mezcla.</td></tr>
+<tr><td><code>PlayoutBuffer.cpp</code> / <code>.hpp</code></td><td>129 + 74</td><td>Clase <code>PlayoutBuffer</code>: búfer de reproducción (anti-jitter) de muestras PCM16 con tope de 1600 muestras (200 ms a 8 kHz); si se llena, descarta lo más viejo.</td></tr>
+<tr><td><code>MediaTxStats.hpp</code></td><td>331</td><td>Espacio <code>pd</code>, clase <code>MediaTx</code>: contadores e histogramas (en memoria estática) de cuánto espera el audio saliente; se reportan en <code>/api/status</code> (bloque <code>mediaTx</code>).</td></tr>
+</table>
+
+<h4>Funciones de central</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>ParkOrbit.cpp</code> / <code>.hpp</code></td><td>477 + 127</td><td>Clase <code>ParkOrbit</code>: estacionamiento de llamadas en las órbitas virtuales 700..70(N-1): un INVITE a una órbita libre estaciona, a una ocupada recupera (re-INVITE para renegociar el audio); <code>sweep()</code> devuelve o cuelga las que vencen.</td></tr>
+<tr><td><code>BlfSubscriptions.cpp</code> / <code>.hpp</code></td><td>483 + 132</td><td>Clase <code>BlfSubscriptions</code>: presencia BLF (las luces de «ocupado» de los teléfonos): atiende <code>SUBSCRIBE</code> al paquete <code>dialog</code> (y <code>message-summary</code> para buzón) en ranuras fijas y manda <code>NOTIFY</code> cuando cambia el estado.</td></tr>
+<tr><td><code>ConferenceRoom.cpp</code> / <code>.hpp</code></td><td>359 + 199</td><td>Clase <code>ConferenceRoom</code>: la sala de conferencia marcable: posee un <code>MixBus</code>, los tramos de cada participante (<code>Leg</code>: receptor, emisor, puente) y la única tarea periódica que llama a <code>MixBus::tick()</code>.</td></tr>
+<tr><td><code>HoldMusic.cpp</code> / <code>.hpp</code></td><td>736 + 323</td><td>Clase <code>HoldMusic</code>: música en espera «tipo estación de radio»: un solo cursor de reproducción y la misma trama de 160 bytes enviada a todos los que esperan cada 20 ms.</td></tr>
+<tr><td><code>MulticastPager.cpp</code> / <code>.hpp</code></td><td>151 + 126</td><td>Clases <code>MulticastPager</code>, <code>McastTx</code>, <code>UdpMcastTx</code>: voceo multicast (marcar 997): reenvía cada trama PCMU del que llama a un grupo IPv4 multicast con TTL 1.</td></tr>
+<tr><td><code>DtmfFeatureCodes.cpp</code> / <code>.hpp</code></td><td>588 + 165</td><td>Clase <code>DtmfFeatureCodes</code>: máquina que acumula dígitos DTMF por llamada y ejecuta los códigos de función con asterisco y el menú de administrador (<code>*PIN#código</code>).</td></tr>
+<tr><td><code>DtmfClassCodes.hpp</code></td><td>50</td><td>Espacio <code>dtmfclass</code>: la lista única de códigos de asterisco «CLASS»; la leen <code>onDigit()</code> y <code>AdminAuth::setDtmfPin()</code> (que rechaza un PIN que empiece como uno de ellos).</td></tr>
+<tr><td><code>IvrMenu.hpp</code></td><td>106</td><td>Clase <code>IvrMenu</code>: máquina pura de operadora automática (dígitos y tiempos → destino). Según su propio comentario, ningún archivo la incluye todavía; sólo la usan las pruebas.</td></tr>
+<tr><td><code>VoicemailLeg.cpp</code> / <code>.hpp</code></td><td>177 + 192</td><td>Clase <code>VoicemailLeg</code>: una llamada de buzón (dejar o escuchar mensajes) que termina en la placa, con su par receptor/emisor RTP.</td></tr>
+<tr><td><code>VoicemailMenu.cpp</code> / <code>.hpp</code></td><td>74 + 102</td><td>Clase <code>VoicemailMenu</code>: máquina pura del menú de recuperación del buzón (dígitos y «terminó la reproducción» → un comando).</td></tr>
+<tr><td><code>VoicemailArchive.cpp</code> / <code>.hpp</code></td><td>436 + 262</td><td>Espacio <code>vmarchive</code>: cola y tarea escritora que guardan las grabaciones del buzón en la tarjeta SD (nunca desde el hilo SIP), y lectura de los mensajes guardados.</td></tr>
+</table>
+
+<h4>Troncal y operadores / anclas</h4>
+<p>Hay dos caminos hacia la red telefónica: la <strong>troncal SIP</strong> (la placa habla SIP con el SBC del operador) y los <strong>anclas</strong> (<em>anchors</em>): un cliente de una API de control de llamadas en la nube (3CX) que recibe y entrega el audio. <code>AnchorClient</code> es la interfaz común.</p>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>SipTrunk.cpp</code> / <code>.hpp</code></td><td>1704 + 787</td><td>Clase <code>SipTrunk</code>: troncal SIP genérica hacia un proveedor (ITSP) en UDP: INVITE de salida, ACK, BYE, llamadas entrantes y eventos al motor vía <code>SipTrunk::Listener</code> (<code>onTrunkRinging</code>, <code>onTrunkAnswered</code>, ...).</td></tr>
+<tr><td><code>SipRegistrationClient.cpp</code> / <code>.hpp</code></td><td>716 + 315</td><td>Clase <code>SipRegistrationClient</code>: la placa como <em>cliente</em> que se registra (<code>REGISTER</code> saliente, RFC 3261 §10.2) en el registrador del operador; base de la troncal.</td></tr>
+<tr><td><code>TrunkResolver.cpp</code> / <code>.hpp</code></td><td>326 + 162</td><td>Clase <code>TrunkResolver</code>: resuelve por DNS el nombre del SBC del operador fuera del hilo SIP, porque <code>SipTrunk::placeCall()</code> necesita una dirección ya resuelta.</td></tr>
+<tr><td><code>AnchorClient.hpp</code></td><td>144</td><td>Clase abstracta <code>AnchorClient</code>: interfaz para entregar un tramo de llamada a un sistema de audio externo (iniciar, contestar, colgar, audio G.711/PCM16, eventos <code>CallEvent</code>).</td></tr>
+<tr><td><code>LoopbackAnchorClient.cpp</code> / <code>.hpp</code></td><td>311 + 172</td><td>Clase <code>LoopbackAnchorClient</code>: implementación de referencia de <code>AnchorClient</code> que devuelve el audio recibido (eco); sirve de ejemplo y de prueba sin sistema externo.</td></tr>
+<tr><td><code>TelephonyAnchorClient.cpp</code> / <code>.hpp</code></td><td>4822 + 604</td><td>Clase <code>TelephonyAnchorClient</code>: el ancla real contra la API Call Control de 3CX: token OAuth, eventos por WebSocket, órdenes HTTPS y flujos de audio HTTPS por llamada (<code>CallSlot</code>). En el host sólo hay stubs.</td></tr>
+<tr><td><code>TelephonyAnchorLogic.hpp</code></td><td>1610</td><td>Espacio <code>telephony</code>: la lógica pura del ancla (vida del JWT, tokenizador de eventos, URLs de control, <code>OwnLegs</code>), separada para probarla en la PC.</td></tr>
+<tr><td><code>TelephonyApiConfig.cpp</code> / <code>.hpp</code></td><td>735 + 254</td><td>Clase <code>TelephonyApiConfig</code>: tabla de credenciales por proveedor (tipo, URL, client id/secret, DN de ruta) con una ranura activa; los secretos son de sólo escritura para la UI/API. NVS <code>"tapicfg"</code>.</td></tr>
+<tr><td><code>TelephonyProvider.cpp</code> / <code>.hpp</code></td><td>49 + 132</td><td>Registro/fábrica de proveedores: <code>TelephonyProviderType</code> (<code>Loopback</code>, <code>Telephony</code>), <code>TelephonyProviderRegistry</code> y <code>StubTelephonyProvider</code>.</td></tr>
+<tr><td><code>ApidazeAnchorClient.hpp</code></td><td>162</td><td>Clase <code>ApidazeAnchorClient</code> (Apidaze/VoIP Innovations): control por REST y audio por AudioSocket. No está en <code>TelephonyProviderType</code>; hoy sólo la incluye su prueba.</td></tr>
+<tr><td><code>AudioSocketFrame.hpp</code></td><td>233</td><td>Espacio <code>pd::audiosocket</code>: el entramado AudioSocket (cabecera de 3 bytes: tipo y longitud) con <code>FrameView</code> y <code>StreamParser</code>.</td></tr>
+<tr><td><code>AnchorWedge.hpp</code></td><td>33</td><td>Decide cuándo un intento de llamada saliente por el ancla está «atascado» (aceptado pero el tramo nunca aparece) y hay que reconciliar.</td></tr>
+<tr><td><code>RecentIdRing.hpp</code></td><td>45</td><td>Clase <code>RecentIdRing</code>: anillo fijo de IDs de participantes ya colgados, para que una actualización tardía no reclame una ranura nueva.</td></tr>
+<tr><td><code>RxRestart.hpp</code></td><td>88</td><td>Decisiones puras de <code>TelephonyAnchorClient::startRxIfNeeded()</code> sobre la tarea receptora de cada ranura (<code>RxStart</code>).</td></tr>
+<tr><td><code>DidMapping.cpp</code> / <code>.hpp</code></td><td>455 + 223</td><td>Clase <code>DidMapping</code>: tabla acotada DID → extensión para enrutar llamadas entrantes del ancla (el DID es el número que marcó quien llama desde fuera).</td></tr>
+<tr><td><code>E164.cpp</code> / <code>.hpp</code></td><td>158 + 142</td><td>Espacio <code>pbx</code>: normaliza y compara números en formato E.164 (<code>+15551234567</code>, <code>(555) 123-4567</code>, ... son la misma línea).</td></tr>
+</table>
+
+<h4>Emergencias</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>EmergencyCall.hpp</code></td><td>344</td><td>Espacio <code>pbx</code>: reconocimiento de marcación de emergencia (<code>EmergencyDial</code>) y explicación de por qué no puede ser una regla del plan de marcación; <code>EmergencyCallbacks</code> (devoluciones de llamada del centro de emergencias, PSAP) y <code>UnknownEmergencyAlerts</code>.</td></tr>
+<tr><td><code>EmergencyNotifier.cpp</code> / <code>.hpp</code></td><td>337 + 228</td><td>Clase <code>EmergencyNotifier</code> y <code>E911Config</code>: aviso en sitio cuando se marca 911 (Ley de Kari, EE. UU.): quién llamó, número de devolución y ubicación.</td></tr>
+<tr><td><code>SosStatusGet.hpp</code></td><td>835</td><td>Espacio <code>telephony</code>: contrato de memoria y tiempo acotado de la consulta de estado del carril 911/933 en el ancla (<code>SosBodyArena</code>, <code>SosStatusClaim</code>, <code>SosWitness</code>): un fallo es error, nunca datos a medias.</td></tr>
+</table>
+
+<h4>Historial de llamadas (CDR)</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>CallDetailRecord.hpp</code></td><td>79</td><td>Struct <code>CallDetailRecord</code>: un registro de llamada de tamaño fijo, escrito una sola vez al terminar la llamada (desde <code>RequestsHandler::endCall()</code>); <code>POCKETDIAL_CDR_RECORDS</code> fija cuántos se guardan.</td></tr>
+<tr><td><code>CdrRing.cpp</code> / <code>.hpp</code></td><td>650 + 157</td><td>Clase <code>CdrRing</code>: anillo de CDR que alimenta el registro de llamadas del panel, persistido en NVS como un blob (<code>CdrRingBlob</code>) que escribe la tarea <code>flash_writer</code>.</td></tr>
+<tr><td><code>CdrArchive.cpp</code> / <code>.hpp</code></td><td>460 + 252</td><td>Espacio <code>cdrarchive</code>: archivo aparte, sólo de añadir, en la SD (<code>/sdcard/cdr/AAAA-MM-DD.csv</code>), con su cola y tarea escritora; no reemplaza al anillo.</td></tr>
+</table>
+
+<h4>Configuración y persistencia</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>PbxConfig.hpp</code></td><td>381</td><td>Espacio <code>pbx</code>: tipos de configuración por extensión: <code>ForwardConfig</code> (desvíos), <code>RingGroup</code> (grupos de timbrado/búsqueda), <code>PageZone</code>, <code>MulticastPagingConfig</code>.</td></tr>
+<tr><td><code>PbxFeatureConfig.cpp</code> / <code>.hpp</code></td><td>1120 + 269</td><td>Clase <code>PbxFeatureConfig</code>: dueña de las cinco tablas persistidas en NVS: No Molestar, desvíos, grupos, zonas de voceo y plan de marcación.</td></tr>
+<tr><td><code>PbxPersist.hpp</code></td><td>46</td><td>Espacio <code>pbxpersist</code>: convención común de esas tablas: cada una es un blob (un registro por línea, campos separados por tabulador) bajo una clave del espacio NVS de la central.</td></tr>
+<tr><td><code>PoolConfig.hpp</code></td><td>548</td><td>Tamaños en tiempo de compilación de todos los pools preasignados (<code>SipClient</code>, <code>Session</code>, <code>SipMessage</code>, llamadas de ancla, ...): la central reserva todo al arrancar para no usar el heap en operación.</td></tr>
+</table>
+
+<h4>Utilidades, concurrencia y diagnóstico</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>TimedMutex.hpp</code></td><td>235</td><td>Espacio <code>pd</code>: <code>BasicTimedMutex</code> envuelve <code>std::mutex</code> y mide cuánto dura cada retención y desde dónde (para <code>RequestsHandler::_mutex</code>). No cambia el comportamiento.</td></tr>
+<tr><td><code>Log2Us.hpp</code></td><td>48</td><td>Espacio <code>pd::log2us</code>: aritmética de histogramas en cubetas log2 de microsegundos, compartida por <code>TimedMutex</code> y <code>MediaTxStats</code>.</td></tr>
+<tr><td><code>FunctionRef.hpp</code></td><td>50</td><td><code>FunctionRef&lt;R(Args...)&gt;</code>: referencia a un invocable que nunca reserva memoria (alternativa a pasar <code>std::function</code>).</td></tr>
+<tr><td><code>RefillVector.hpp</code></td><td>41</td><td><code>Refill&lt;T&gt;</code>: reconstruye un <code>std::vector</code> en su lugar, reutilizando elementos, para que la instantánea del panel no reserve memoria cada segundo.</td></tr>
+<tr><td><code>PsramTask.hpp</code></td><td>200</td><td>Espacio <code>pd</code>: crear tareas con pila en PSRAM (<code>StaticTaskSlot</code>), sólo para tareas que nunca escriben flash/NVS.</td></tr>
+<tr><td><code>BootTaskSlots.hpp</code></td><td>111</td><td>Clase <code>pd::BootTaskSlots</code>: registra qué tareas reservadas al arranque no obtuvieron pila y si falta algún trabajador del camino de emergencia.</td></tr>
+<tr><td><code>ParkedTaskReap.hpp</code></td><td>33</td><td>Cuándo puede el dueño borrar una tarea de media que se «estaciona» en vez de borrarse sola: sólo si bajó su bandera y el planificador la reporta suspendida.</td></tr>
+<tr><td><code>Witness.hpp</code></td><td>98</td><td>Espacio <code>pdwitness</code>: «testigos» de una línea que marcan por dónde pasó el código; en la placa son líneas de log y en el host van a un anillo fijo que leen las pruebas.</td></tr>
+<tr><td><code>DropProbe.hpp</code></td><td>146</td><td>Clase <code>DropProbe</code>: por qué <code>RequestsHandler::handle()</code> rechazó un datagrama: contador por razón y los últimos rechazos (cuándo, de dónde, primeros bytes).</td></tr>
+<tr><td><code>PcapCapture.hpp</code></td><td>358</td><td>Clase <code>PcapCapture</code>: anillo de los últimos paquetes de señalización SIP y serializador al formato pcap para abrirlos en Wireshark (sin RTP).</td></tr>
+<tr><td><code>BenchProbe.cpp</code> / <code>.hpp</code></td><td>251 + 70</td><td>Espacio <code>pd::benchprobe</code>: imagen de banco de pruebas que inyecta fallas en el ancla y ocupa RAM a voluntad; compila a nada fuera de esa imagen (<code>POCKETDIAL_ANCHOR_BENCH_PROBE</code>).</td></tr>
+<tr><td><code>BenchProbeLogic.hpp</code></td><td>513</td><td>Las decisiones puras de esa sonda (<code>Faults</code>, <code>LegClaim</code>, ...), probadas en <code>tests/BenchProbeLogic_test.cpp</code>.</td></tr>
+</table>
+
+<h3>src/Helpers/ — servicios de apoyo</h3>
+
+<h4>Panel web y administración</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>HttpServer.cpp</code> / <code>.hpp</code></td><td>8950 + 688</td><td>Clase <code>HttpServer</code>: el servidor HTTP del panel. Atiende cada conexión en un hilo con pila de 4096 bytes, sirve la página (de <code>index_html.h</code>) y todas las rutas <code>/api/...</code>, y protege las que cambian algo con sesión de administrador (<code>requireAdmin()</code>) y CSRF.</td></tr>
+<tr><td><code>HttpDramAccount.hpp</code></td><td>328</td><td>Espacio <code>httpdram</code>: contabilidad de RAM interna por consumidor del camino HTTP. Sólo para banco (<code>POCKETDIAL_HTTP_DRAM_ACCOUNT</code>, 0 por omisión).</td></tr>
+<tr><td><code>AdminAuth.cpp</code> / <code>.hpp</code></td><td>2203 + 398</td><td>Espacio <code>AdminAuth</code>: credenciales y sesiones del panel (contraseñas con hash SHA-256 salado e iterado, roles, PIN DTMF de administrador, sesiones con token).</td></tr>
+<tr><td><code>OtaUpdater.cpp</code> / <code>.hpp</code></td><td>277 + 138</td><td>Clase <code>OtaUpdater</code>: envoltura de la API <code>esp_ota_*</code> para escribir un firmware nuevo en la ranura OTA inactiva y activarlo; en el host es un stub determinista.</td></tr>
+<tr><td><code>FirmwareInfo.cpp</code> / <code>.hpp</code></td><td>39 + 40</td><td>Espacio <code>FirmwareInfo</code>: la versión del firmware (una sola fuente para <code>/api/status</code> y el mensaje de arranque), fijada por <code>cmake/FirmwareVersion.cmake</code>.</td></tr>
+<tr><td><code>CoreDumpStore.cpp</code> / <code>.hpp</code></td><td>306 + 85</td><td>Espacio <code>CoreDumpStore</code>: lee, resume y borra el volcado de memoria (coredump) que deja un pánico en flash, para descargarlo por <code>/api/coredump*</code>.</td></tr>
+<tr><td><code>FactoryReset.cpp</code> / <code>.hpp</code></td><td>38 + 45</td><td>Espacio <code>FactoryReset</code>: borra los secretos guardados que la ruta de restablecimiento de fábrica no alcanzaba por sí sola.</td></tr>
+<tr><td><code>ResetGuard.hpp</code></td><td>149</td><td>Espacio <code>resetguard</code>: mientras hay un restablecimiento de fábrica en curso, los escritores de NVS rechazan datos nuevos (<code>WriteScope</code>).</td></tr>
+<tr><td><code>ResetJournal.cpp</code> / <code>.hpp</code></td><td>473 + 103</td><td>Espacio <code>resetjournal</code>: bitácora de un registro que, en el siguiente arranque, avisa si el último restablecimiento de fábrica no terminó.</td></tr>
+</table>
+
+<h4>Seguridad SIP e identificadores</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>SipDigest.cpp</code> / <code>.hpp</code></td><td>1290 + 392</td><td>Espacio <code>SipDigest</code>: autenticación digest de SIP/HTTP (RFC 2617, sólo MD5 y <code>qop=auth</code>): analizar <code>Authorization</code> (<code>DigestAuth</code>), armar retos <code>WWW-Authenticate</code> (<code>DigestChallenge</code>) y verificar contra un HA1 guardado.</td></tr>
+<tr><td><code>SipSecretStore.cpp</code> / <code>.hpp</code></td><td>436 + 103</td><td>Espacio <code>SipSecretStore</code>: guarda por extensión HA1 = MD5(ext:realm:secreto), lo que necesita el servidor para verificar el digest (la contraseña SIP por extensión de Central Phone).</td></tr>
+<tr><td><code>IDGen.hpp</code></td><td>125</td><td>Clase <code>IDGen</code>: genera Call-ID, tags y branch impredecibles (en la placa con <code>esp_fill_random()</code>, el generador aleatorio de hardware), porque a menudo son lo único que distingue un mensaje real de uno falsificado.</td></tr>
+<tr><td><code>ArpLookup.cpp</code> / <code>.hpp</code></td><td>241 + 81</td><td>Espacio <code>ArpLookup</code>: obtiene la MAC de un teléfono a partir de su IP en la caché ARP de lwIP, para fijar la MAC en el modo Learn.</td></tr>
+</table>
+
+<h4>Configuración persistente (NVS)</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>DeviceConfig.cpp</code> / <code>.hpp</code></td><td>1318 + 455</td><td>Espacio <code>DeviceConfig</code>: seguridad del punto de acceso WiFi (<code>ap_secure</code>, <code>ap_psk</code>) y la «semilla» de configuración grabada al flashear; incluye la migración de esquema (<code>SchemaProbe</code>, <code>SchemaMigration</code>).</td></tr>
+<tr><td><code>TrunkConfigStore.cpp</code> / <code>.hpp</code></td><td>132 + 86</td><td>Espacio <code>TrunkConfigStore</code>: ajustes guardados de la troncal SIP (servidor, proxy, identidad From, identificador de llamada, usuario...) en el espacio NVS <code>"pbxcfg"</code>.</td></tr>
+<tr><td><code>TimezoneConfig.cpp</code> / <code>.hpp</code></td><td>120 + 46</td><td>Espacio <code>TimezoneConfig</code> (de Central Phone): guarda sólo el nombre IANA de la zona horaria (clave <code>tz_name</code>); el navegador hace la conversión con <code>Intl.DateTimeFormat</code>.</td></tr>
+<tr><td><code>EmailConfigStore.cpp</code> / <code>.hpp</code></td><td>182 + 85</td><td>Espacio <code>EmailConfigStore</code>: configuración SMTP guardada (servidor, puerto, modo, usuario, cuenta de servicio de Google...) en <code>"pbxcfg"</code>.</td></tr>
+<tr><td><code>NvsWriter.cpp</code> / <code>.hpp</code></td><td>350 + 89</td><td>Espacio <code>nvswriter</code>: el escritor de NVS de todo el proceso: los llamadores sólo dejan su tabla serializada y la tarea <code>flash_writer</code> la escribe después.</td></tr>
+<tr><td><code>NvsWriterLogic.hpp</code></td><td>367</td><td>La política de ese escritor (<code>Slot</code>, <code>BlobWriter</code>, <code>Stager</code>): por qué no se escribe flash con <code>_mutex</code> tomado (decenas de ms que retrasarían al 911).</td></tr>
+<tr><td><code>FlashWriter.cpp</code> / <code>.hpp</code></td><td>64 + 59</td><td>Espacio <code>flashwriter</code>: la única tarea que hace las escrituras NVS del anillo CDR y del escritor NVS, tomando una unidad de cada cola por pasada.</td></tr>
+</table>
+
+<h4>Red, Ethernet y memoria</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>UdpServer.cpp</code> / <code>.hpp</code></td><td>312 + 104</td><td>Clase <code>UdpServer</code>: socket UDP con bucle de recepción (búfer de 2048 bytes en la pila) que entrega cada datagrama a los manejadores registrados y cuenta los descartados (demasiado grande, vacío, error).</td></tr>
+<tr><td><code>UdpRecv.hpp</code></td><td>92</td><td>Espacio <code>udprecv</code>: recibe un datagrama y dice si llegó recortado; lo usan <code>UdpServer</code> y <code>RtpReceiver</code>.</td></tr>
+<tr><td><code>UdpRcvBuf.hpp</code></td><td>76</td><td>Espacio <code>udprcvbuf</code>: topes <code>SO_RCVBUF</code> por socket para que un lector lento no acumule cientos de KB de datagramas reensamblados.</td></tr>
+<tr><td><code>IPHelper.hpp</code></td><td>116</td><td><code>getPrimaryLocalIP()</code> y su versión sin memoria dinámica <code>getPrimaryLocalIPInto()</code>: la IP local principal.</td></tr>
+<tr><td><code>Ip4InputGuard.h</code></td><td>92</td><td>La decisión pura <code>pd_ip4_input_verdict()</code> que aplica el gancho IPv4 de <code>main/pd_lwip_hooks.c</code> (paquetes con relleno excesivo y fragmentos diminutos).</td></tr>
+<tr><td><code>L2FrameFacts.h</code></td><td>78</td><td>Lee de una trama Ethernet cruda lo que necesita el veredicto L2 (sólo Ethernet II con cabecera IPv4 completa).</td></tr>
+<tr><td><code>L2GwPin.h</code></td><td>131</td><td>Fija la MAC de la puerta de enlace y clasifica cada trama (<code>pd_l2_eth_classify</code>) para el gancho de <code>main/pd_eth_ingress.c</code>. Sólo cuenta.</td></tr>
+<tr><td><code>L2IngressParse.h</code></td><td>90</td><td>Convierte los bytes que ve el gancho IPv4 en un <code>pd_l2_frame_t</code> y lo clasifica; no confía en nada que no pueda leer.</td></tr>
+<tr><td><code>L2IngressVerdict.h</code></td><td>139</td><td>Reglas ordenadas del veredicto de entrada L2 (para contar; nada se descarta).</td></tr>
+<tr><td><code>L2RtpFrame.cpp</code> / <code>.hpp</code></td><td>241 + 213</td><td>Espacio <code>l2rtp</code>: plantilla fija de trama Ethernet+IPv4+UDP+RTP por flujo, parchada en cada envío, para mandar RTP sin pasar por los sockets de lwIP.</td></tr>
+<tr><td><code>DmaFramePool.cpp</code> / <code>.hpp</code></td><td>196 + 131</td><td>Clase <code>DmaFramePool</code>: pool preasignado de búferes con capacidad DMA para esas tramas RTP en capa 2 (placas W5500).</td></tr>
+<tr><td><code>EthAccess.cpp</code> / <code>.hpp</code></td><td>168 + 62</td><td>Espacio <code>EthAccess</code>: transmisión Ethernet L2 y datos de red (MAC/IP/puerta de enlace) sin exponer cabeceras de ESP-IDF; en el host devuelve <code>false</code>.</td></tr>
+<tr><td><code>PsramAllocator.hpp</code></td><td>191</td><td><code>PsramAllocator</code> y espacio <code>psram</code>: asignador de contenedores que pone su almacenamiento en PSRAM cuando la placa la tiene.</td></tr>
+</table>
+
+<h4>Tiempo, registro y correo</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>TimeSync.cpp</code> / <code>.hpp</code></td><td>156 + 106</td><td>Espacio <code>timesync</code>: el reloj de pared (cliente SNTP). Antes todo usaba <code>steady_clock</code> desde el arranque; con esto los CDR tienen hora real.</td></tr>
+<tr><td><code>Syslog.cpp</code> / <code>.hpp</code></td><td>501 + 259</td><td>Espacio <code>Syslog</code>: envía eventos de llamadas y registros a un servidor syslog (RFC 5424 por UDP); no hace nada hasta que se configura un destino.</td></tr>
+<tr><td><code>LogQueue.hpp</code></td><td>147</td><td>Espacio <code>LogQueue</code>: cola de log no bloqueante (vía <code>esp_log_set_vprintf</code>) y tarea que la vacía, para que las tareas de tiempo real no esperen al UART.</td></tr>
+<tr><td><code>SmtpDialogue.cpp</code> / <code>.hpp</code></td><td>795 + 212</td><td>Espacio <code>SmtpDialogue</code>: el protocolo SMTP puro (RFC 5321, AUTH, adjuntos en base64), sin sockets ni TLS.</td></tr>
+<tr><td><code>SmtpClient.cpp</code> / <code>.hpp</code></td><td>681 + 142</td><td>Espacio <code>SmtpClient</code> y clase <code>SmtpTransport</code>: el transporte real (TCP y, en la placa, TLS/STARTTLS) y la cola de envío de un solo trabajador, fuera de los hilos SIP.</td></tr>
+<tr><td><code>GoogleServiceAuth.cpp</code> / <code>.hpp</code></td><td>315 + 78</td><td>Espacio <code>GoogleServiceAuth</code>: arma y firma (RS256) el JWT de una cuenta de servicio de Google y lo cambia por un token Bearer para el SMTP.</td></tr>
+</table>
+
+<h4>Texto y JSON</h4>
+<table>
+<tr><th>Archivo</th><th>Líneas</th><th>Qué contiene</th></tr>
+<tr><td><code>JsonEscape.hpp</code></td><td>55</td><td><code>jsonEscapeString()</code>: escapa el contenido de una cadena JSON (RFC 8259).</td></tr>
+<tr><td><code>JsonReader.hpp</code></td><td>402</td><td>Espacio <code>JsonReader</code>: lector JSON pequeño, estricto y sin dependencias (lo usa la importación de configuración), igual en host y placa.</td></tr>
+<tr><td><code>UrlEncode.hpp</code></td><td>118</td><td><code>urlEncode()</code>/<code>urlEncodeInto()</code>: codificación por porcentaje de RFC 3986.</td></tr>
+</table>
+
+<h2 id="d-mapa-otros" data-part="Referencia">B. Herramientas, pruebas y documentos</h2>
+
+<h3>tools/ — scripts del repositorio</h3>
+<table>
+<tr><th>Archivo</th><th>Para qué sirve</th></tr>
+<tr><td><code>tools/gen_index_html.py</code></td><td>Genera <code>src/Helpers/index_html.h</code> a partir de <code>web/</code>. Con <code>--check</code> sale con error si el archivo escrito difiere (lo usa CI). <strong>Después de editar <code>web/</code> hay que correrlo.</strong></td></tr>
+<tr><td><code>tools/preview.py</code></td><td>Sirve la página armada desde <code>web/</code> en la PC y reenvía todo lo demás (<code>/api/...</code>) a una placa real: probar cambios de la interfaz sin reflashear.</td></tr>
+<tr><td><code>tools/pd_shots.py</code></td><td>Recorre la interfaz web con Chrome sin cabeza y guarda una captura por sección más los errores de consola.</td></tr>
+<tr><td><code>tools/pd_inflight_check.py</code></td><td>Mide cuántas peticiones <code>/api</code> deja abiertas la página al cargar cada sección; falla si pasan de 2 (el límite por origen del servidor) o si hay un 503.</td></tr>
+<tr><td><code>tools/check_string_literal_caps.py</code></td><td>Verifica en Linux el límite de tamaño de literales de cadena de MSVC sobre las partes de <code>index_html.h</code>.</td></tr>
+<tr><td><code>tools/msvc_literal_cap_probe.py</code></td><td>Mide en Windows esos límites reales de MSVC (manual, no corre en CI).</td></tr>
+<tr><td><code>tools/check_eth_input_hook.cmake</code></td><td>Comprobación posterior al build: las imágenes Ethernet instalan el gancho de <code>pd_eth_ingress.c</code>.</td></tr>
+<tr><td><code>tools/check_lwip_ip4_hook.cmake</code></td><td>Comprobación posterior al build: el <code>ip4_input()</code> de lwIP sí llama al gancho IPv4.</td></tr>
+<tr><td><code>tools/check_no_entropy_conflicts.cmake</code></td><td>Comprobación posterior al enlace en Ethernet: nada usa ADC/RF/I2S mientras la fuente de entropía del ADC está encendida.</td></tr>
+<tr><td><code>tools/gen_moh.py</code></td><td>Genera pistas de música en espera (API de ElevenLabs) en G.711 µ-law a 8 kHz.</td></tr>
+<tr><td><code>tools/gen_prompts.py</code></td><td>Genera locuciones de IVR (ElevenLabs) en µ-law 8 kHz, más <code>.wav</code> y un <code>manifest.json</code>.</td></tr>
+<tr><td><code>tools/probe_3cx.py</code></td><td>Sondea la API de 3CX (token, metadatos, usuarios...) y escribe un informe sin imprimir secretos.</td></tr>
+<tr><td><code>tools/publish_pages_firmware.py</code></td><td>Copia las imágenes de una versión a <code>docs/firmware/</code> para el flasheador del navegador (evita el problema de CORS de los assets de GitHub).</td></tr>
+<tr><td><code>tools/ota/remote_ota.sh</code></td><td>OTA remota de una placa por la LAN, paso a paso, deteniéndose ante cualquier cosa inesperada.</td></tr>
+<tr><td><code>tools/bench/bench_fault_runner.py</code></td><td>Orquesta la inyección de fallas en una imagen de sonda de banco (<code>POCKETDIAL_ANCHOR_BENCH_PROBE</code>).</td></tr>
+<tr><td><code>tools/soak/run_soak.sh</code>, <code>run_soak.py</code></td><td>Prueba de humo / resistencia en hardware con tres perfiles (<code>post-ota</code> 10 min, <code>smoke</code> 1 h, <code>soak</code> 4,5 h).</td></tr>
+<tr><td><code>tools/soak/soak_verdict.py</code></td><td>Convierte el log de <code>/api/status</code> a 1 Hz en un veredicto por criterio (PASS/FAIL/...).</td></tr>
+<tr><td><code>tools/soak/status_logger.sh</code></td><td>Consulta <code>/api/status</code> cada segundo y añade una línea JSON por muestra.</td></tr>
+<tr><td><code>tools/soak/rig_checkout.sh</code>, <code>rig_policy.py</code></td><td>Reservar y liberar el equipo de pruebas compartido; la política (ventanas, comprobaciones) vive en el <code>.py</code>.</td></tr>
+<tr><td><code>tools/site/</code> (<code>diagrams.json</code>, <code>mermaid-config.json</code>, <code>render-diagrams.mjs</code>, <code>inline-diagrams.py</code>, <code>README.md</code>)</td><td>Renderiza los diagramas Mermaid del README a SVG y los incrusta en <code>docs/index.html</code> (la página de GitHub Pages).</td></tr>
+<tr><td><code>tools/ci/run_cppcheck.sh</code></td><td>La única invocación de cppcheck, compartida por <code>ci.yml</code> y <code>ci-glolab.yml</code>.</td></tr>
+<tr><td><code>tools/ci/run_clang_tidy_safety.sh</code></td><td>Subconjunto de seguridad de clang-tidy (seis chequeos, p. ej. sin <code>malloc</code>) como trinquete bloqueante.</td></tr>
+<tr><td><code>tools/ci/test_run_clang_tidy_safety.sh</code></td><td>Autoprueba: el trinquete debe fallar si el análisis no produce nada.</td></tr>
+<tr><td><code>tools/ci/task_stack_gate.py</code>, <code>task_stacks.json</code></td><td>Compara la profundidad de pila estática del peor caso de cada tarea con la pila configurada; el JSON lista cada sitio donde se crea una tarea.</td></tr>
+<tr><td><code>tools/ci/app_slot_margin.py</code></td><td>Comprueba que la imagen <code>SipServer.bin</code> cabe con margen en la ranura de aplicación más pequeña de la tabla de particiones.</td></tr>
+<tr><td><code>tools/ci/check_app_version.py</code></td><td>Falla si la imagen no lleva la versión (<code>git describe</code>) del commit con que se compiló.</td></tr>
+<tr><td><code>tools/ci/check_no_bench_probe.py</code></td><td>Falla si un build trae la sonda de banco (se usa en <code>release.yml</code>).</td></tr>
+<tr><td><code>tools/ci/commit_hygiene.sh</code>, <code>test_commit_hygiene.sh</code></td><td>Patrones de higiene de mensajes de commit (compartidos por el gancho local y <code>commit-hygiene.yml</code>) y su autoprueba.</td></tr>
+</table>
+
+<h3>tests/ — pruebas</h3>
+<p>Las pruebas unitarias usan GoogleTest y se compilan todas en un solo ejecutable, <code>sip_parser_tests</code> (<code>tests/CMakeLists.txt</code>), que enlaza los fuentes del host. Hay <strong>203 archivos <code>*_test.cpp</code></strong>, uno por tema; el nombre del archivo dice qué prueba. La tabla los agrupa por tema a partir del nombre (agrupación aproximada).</p>
+<table>
+<tr><th>Grupo</th><th>Archivos</th><th>Ejemplos</th></tr>
+<tr><td>Mensajes SIP, gramática y SDP</td><td>23</td><td><code>SipMessage_test.cpp</code>, <code>SipGrammar_test.cpp</code>, <code>SdpParse_test.cpp</code>, <code>SdpNegotiate_test.cpp</code>, <code>SipSdpMessage_hardening_test.cpp</code>, <code>EmittedConformance_test.cpp</code>, <code>UdpRecv_test.cpp</code></td></tr>
+<tr><td>Registro, autenticación y seguridad</td><td>26</td><td><code>RegistrarLearnLock_test.cpp</code>, <code>SipDigest_test.cpp</code>, <code>RegisterBinding_test.cpp</code>, <code>AdminHttpGate_test.cpp</code>, <code>TwoRoleAuth_test.cpp</code>, <code>IDGenPredict_test.cpp</code>, <code>Ip4InputGuard_test.cpp</code></td></tr>
+<tr><td>Llamadas, diálogos y transacciones</td><td>25</td><td><code>TransactionLayerRfc17_test.cpp</code>, <code>BlindTransfer_test.cpp</code>, <code>AttendedTransfer_test.cpp</code>, <code>HoldDetection_test.cpp</code>, <code>NoAnswerTimeout_test.cpp</code>, <code>SessionTimer_test.cpp</code></td></tr>
+<tr><td>Funciones de central</td><td>26</td><td><code>ParkOrbit_test.cpp</code>, <code>BlfSubscriptions_test.cpp</code>, <code>ConferenceRoom_test.cpp</code>, <code>MixBus_test.cpp</code>, <code>HoldMusic_test.cpp</code>, <code>VoicemailLeg_test.cpp</code>, <code>DialPlan_test.cpp</code>, <code>PnpProfile_test.cpp</code></td></tr>
+<tr><td>Media y RTP (incluye capa 2)</td><td>11</td><td><code>Rtp_test.cpp</code>, <code>RtpReceiver_test.cpp</code>, <code>MediaBridge_test.cpp</code>, <code>PlayoutBuffer_test.cpp</code>, <code>L2RtpFrame_test.cpp</code>, <code>L2IngressVerdict_test.cpp</code></td></tr>
+<tr><td>Troncal, anclas y DID</td><td>28</td><td><code>SipTrunk_test.cpp</code>, <code>TrunkInbound_test.cpp</code>, <code>SipRegistrationClient_test.cpp</code>, <code>TelephonyAnchorLogic_test.cpp</code>, <code>AnchorRouting_test.cpp</code>, <code>DidMapping_test.cpp</code>, <code>E164_test.cpp</code>, <code>AudioSocket_test.cpp</code></td></tr>
+<tr><td>Emergencias</td><td>5</td><td><code>EmergencyDialing_test.cpp</code>, <code>EmergencyNotify_test.cpp</code>, <code>EmergencyRoute_test.cpp</code>, <code>E911Unverified_test.cpp</code>, <code>SosStatusGet_test.cpp</code></td></tr>
+<tr><td>HTTP y panel</td><td>24</td><td><code>HttpStaticPages_test.cpp</code>, <code>HttpConnCap_test.cpp</code>, <code>DashboardSnapshot_test.cpp</code>, <code>ConfigExportImport_test.cpp</code>, <code>TrunkConfigHttp_test.cpp</code>, <code>MetricsEndpoint_test.cpp</code></td></tr>
+<tr><td>Persistencia, CDR y servicios</td><td>18</td><td><code>CdrRing_test.cpp</code>, <code>CdrArchive_test.cpp</code>, <code>NvsWriter_test.cpp</code>, <code>FlashWriter_test.cpp</code>, <code>ResetJournal_test.cpp</code>, <code>TimeSync_test.cpp</code>, <code>Syslog_test.cpp</code>, <code>SmtpDialogue_test.cpp</code></td></tr>
+<tr><td>Memoria, pools y concurrencia</td><td>17</td><td><code>AllocBaseline_test.cpp</code>, <code>PerCallHeap_test.cpp</code>, <code>PoolNoHeapFallback_test.cpp</code>, <code>PsramPlacement_test.cpp</code>, <code>TimedMutex_test.cpp</code>, <code>TxSlotPool_test.cpp</code></td></tr>
+</table>
+
+<p>Además de los <code>*_test.cpp</code>:</p>
+<table>
+<tr><th>Ruta</th><th>Qué es</th></tr>
+<tr><td><code>tests/FakePbxEnv.hpp</code></td><td>Un <code>PbxEnv</code> mínimo en memoria para probar las máquinas extraídas (ParkOrbit, RegisterBeeper, BlfSubscriptions...): registra lo que la máquina encola para que la prueba compare los bytes exactos que saldrían a la red.</td></tr>
+<tr><td><code>tests/AdminPinTestUtil.hpp</code>, <code>tests/AlertCapture.hpp</code></td><td>Ayudas compartidas por varias pruebas.</td></tr>
+<tr><td><code>tests/support/</code> (4 archivos)</td><td><code>AllocCounter.cpp/.hpp</code> (cuenta asignaciones de memoria para las pruebas «sin heap»), <code>net_compat.h</code>, <code>WinsockInit.cpp</code>.</td></tr>
+<tr><td><code>tests/run.py</code></td><td>Punto de entrada único del arnés de pruebas: corre cada capa contra el build de host o contra una placa (ver <code>docs/TEST_HARNESS.md</code>).</td></tr>
+<tr><td><code>tests/EXPECTED_MIN_TESTS</code>, <code>tests/min_tests.d/</code> (268 archivos)</td><td>El piso de número de pruebas: la base más un archivo por cambio que añadió pruebas (p. ej. <code>2-central-phone-features.txt</code>); <code>tests/tools/check_test_count.py</code> suma todo y falla si el suite corre menos pruebas.</td></tr>
+<tr><td><code>tests/tools/</code> (75 archivos)</td><td>Pruebas en Python (<code>test_*.py</code>) de las herramientas y de «cableado» del código (por ejemplo <code>test_task_stack_gate.py</code>, <code>test_app_slot_margin.py</code>, <code>test_anchor_scenarios.py</code>) y comprobadores como <code>check_test_count.py</code>.</td></tr>
+<tr><td><code>tests/http/test_api.sh</code></td><td>Prueba de humo de la API HTTP contra el binario de host.</td></tr>
+<tr><td><code>tests/conformance/</code> (4 archivos)</td><td>Conformidad de los mensajes que emite la central: <code>pjsip_check.c</code> (los analiza con el parser de PJSIP), <code>emitted_conformance.py</code>, <code>emitted_allowlist.txt</code> y su <code>Makefile</code>.</td></tr>
+<tr><td><code>tests/interop/</code> (3 archivos)</td><td><code>interop.py</code>, <code>run_interop.sh</code>, <code>ci_setup.sh</code>: agentes SIP reales (pjsua y baresip) contra el <code>SipServer</code> de host.</td></tr>
+<tr><td><code>tests/sipp/</code> (8 escenarios + <code>.gitignore</code>)</td><td>Escenarios XML de SIPp (<code>register.xml</code>, <code>echo-pcmu.xml</code>, <code>opus-only-488.xml</code>, ...) y <code>run_sipp.sh</code>.</td></tr>
+<tr><td><code>tests/load/</code> (6 archivos)</td><td>Carga y escenarios en Python: <code>sip_stress.py</code>, <code>http_load.py</code>, <code>load_profile.py</code>, <code>sip_agent.py</code>, <code>fake_pbx.py</code>, <code>anchor_scenarios.py</code>.</td></tr>
+</table>
+
+<h3>.github/workflows/ — integración continua</h3>
+<table>
+<tr><th>Workflow</th><th>Cuándo corre</th><th>Qué hace</th></tr>
+<tr><td><code>central-phone.yml</code> (Central Phone CI)</td><td>Cada push a <code>ui-redesign</code> y a mano.</td><td>El CI corto de este fork: build de host y pruebas unitarias, <code>gen_index_html.py --check</code>, piso de número de pruebas, pruebas de herramientas, y firmware ESP32-S3 para <code>wifi</code> y <code>eth</code> (con chequeo de versión en la imagen y margen de ranura); sube las imágenes como artefactos.</td></tr>
+<tr><td><code>release.yml</code></td><td>Sólo al empujar una etiqueta <code>v*</code>.</td><td>Publica una versión: compila el binario de host y el firmware ESP32-S3 (<code>wifi</code>, <code>eth</code>, <code>display</code>), comprueba que no lleva sonda de banco, arma el paquete con <code>SHA256SUMS</code> y el <code>manifest.json</code> del flasheador, crea el GitHub Release «Central Phone &lt;etiqueta&gt;» y copia el firmware a <code>docs/firmware/&lt;etiqueta&gt;/</code>.</td></tr>
+<tr><td><code>ci.yml</code> (ESP32 Pocket-Dial Firmware CI)</td><td>Pull requests a cualquier rama, push a <code>main</code>, y a mano.</td><td>El CI completo heredado del proyecto original: host (cppcheck, re2c y comparación de <code>Sdp.cpp</code>, clang-tidy, pruebas, piso, tabla de particiones, humo HTTP), guardia del grafo de llamadas, matriz de firmware de todos los transportes, compuerta de profundidad de pila, imágenes de depuración de heap, Waveshare, perfil de 4 MB, auditoría de despliegue y una prueba en hardware (<code>hil-244</code>, runner propio, sólo a mano).</td></tr>
+<tr><td><code>ci-glolab.yml</code></td><td>Diario por cron y a mano.</td><td>Repite el build y las pruebas de host en un runner auto-hospedado aislado, sólo con código ya fusionado a <code>main</code>.</td></tr>
+<tr><td><code>interop.yml</code></td><td>Pull requests, push a <code>main</code>, a mano.</td><td>Corre <code>tests/interop/</code>: pjsua y baresip reales contra el servidor de host.</td></tr>
+<tr><td><code>codeql.yml</code></td><td>Pull requests, push a <code>main</code>, semanal, a mano.</td><td>Análisis CodeQL (C/C++, Python y Actions).</td></tr>
+<tr><td><code>commit-hygiene.yml</code></td><td>Pull requests (incluido al editarse) y push a <code>main</code>.</td><td>Revisa que commits y descripción no lleven ciertas firmas/direcciones prohibidas, con <code>tools/ci/commit_hygiene.sh</code>.</td></tr>
+<tr><td><code>site-gate.yml</code></td><td>Lo invocan otros workflows (<code>workflow_call</code>).</td><td>Responde si un cambio sólo toca el sitio de GitHub Pages, para saltarse builds y pruebas en ese caso.</td></tr>
+</table>
+
+<h3>docs/ — documentos</h3>
+<div class="note">Casi todos están en inglés y vienen del proyecto original (pocket-dial); algunos describen la placa o el modo de trabajo de ese proyecto. La carpeta <code>docs/design/</code> es en buena parte histórica (diseño de una terminal SSH que ya se eliminó) o son propuestas de diseño para votación.</div>
+<table>
+<tr><th>Documento</th><th>De qué trata</th></tr>
+<tr><td><code>ARCHITECTURE.md</code></td><td>Cómo está armado el firmware: tareas en los dos núcleos, motor SIP, servidor HTTP, concurrencia y seguridad.</td></tr>
+<tr><td><code>API.md</code></td><td>Especificación de la API HTTP REST, sacada de los manejadores de <code>HttpServer.cpp</code>.</td></tr>
+<tr><td><code>API_TESTS.md</code></td><td>Plan de pruebas sistemáticas de esa API.</td></tr>
+<tr><td><code>CONTRIBUTING.md</code></td><td>Herramientas, compilación y flasheo, y qué revisa el CI en los pull requests.</td></tr>
+<tr><td><code>ONBOARDING.md</code></td><td>De una máquina limpia a un firmware compilado y flasheado con el panel funcionando.</td></tr>
+<tr><td><code>FLASHING.md</code></td><td>Compilar y flashear (qué transporte para qué placa) y actualizar por OTA.</td></tr>
+<tr><td><code>SETUP_GUIDE.md</code></td><td>Primer arranque de un equipo recién flasheado hasta una llamada de prueba.</td></tr>
+<tr><td><code>HARDWARE.md</code></td><td>Mapas de pines, cableado y lista de materiales de las placas soportadas.</td></tr>
+<tr><td><code>HARDWARE_SELECTION.md</code></td><td>Comparación de placas por conectividad, pantalla, memoria y capacidad.</td></tr>
+<tr><td><code>ETH_SMOKE.md</code></td><td>Puesta en marcha y prueba de humo de una placa Ethernet W5500.</td></tr>
+<tr><td><code>OTA.md</code></td><td>Actualización por aire: particiones, dos ranuras y reversión.</td></tr>
+<tr><td><code>COREDUMP.md</code></td><td>Cómo ver, descargar y analizar el volcado que deja un pánico.</td></tr>
+<tr><td><code>RTP.md</code></td><td>El camino RTP del lado del servidor tal como existe y su diseño original.</td></tr>
+<tr><td><code>CONFERENCE_MIXER.md</code></td><td>Diseño del mezclador de conferencias (<code>MixBus</code>) y su versión vectorial.</td></tr>
+<tr><td><code>SCALING.md</code></td><td>Dimensionar el registrador: macros de capacidad y su costo en RAM.</td></tr>
+<tr><td><code>SOFTAP_SCALE.md</code></td><td>Qué hacer cuando se necesitan más teléfonos de los que admite el punto de acceso WiFi.</td></tr>
+<tr><td><code>BENCHMARKS.md</code></td><td>Plan de mediciones de rendimiento y modelos de recursos (cifras modeladas, no medidas).</td></tr>
+<tr><td><code>BENCH_PROBE.md</code></td><td>La imagen de sonda de banco que inyecta fallas en el ancla.</td></tr>
+<tr><td><code>TEST_HARNESS.md</code></td><td>El arnés <code>tests/run.py</code>: capas de prueba contra host o placa.</td></tr>
+<tr><td><code>LEARN_MODE.md</code></td><td>Cómo migrar una instalación existente adoptando los teléfonos en modo Learn y pasar luego a Secure.</td></tr>
+<tr><td><code>PROVISIONING.md</code></td><td>Autoaprovisionamiento de teléfonos (<code>/config/&lt;mac&gt;.cfg</code>, Plug-and-Play).</td></tr>
+<tr><td><code>PHONE_COMPATIBILITY.md</code></td><td>Cómo registrar distintos teléfonos y softphones, y peculiaridades conocidas.</td></tr>
+<tr><td><code>TROUBLESHOOTING.md</code></td><td>Síntoma → causa probable → solución.</td></tr>
+<tr><td><code>INCIDENT_PLAYBOOK.md</code></td><td>Triage y recuperación de placas en campo.</td></tr>
+<tr><td><code>THREAT_MODEL.md</code></td><td>Modelo de amenazas STRIDE del PBX y su panel.</td></tr>
+<tr><td><code>SECURITY_AUDIT.md</code></td><td>Auditoría de seguridad del firmware (junio de 2026).</td></tr>
+<tr><td><code>HTTPS_REVERSE_PROXY.md</code></td><td>Poner HTTPS al panel con un proxy inverso nginx (sin cambiar el firmware).</td></tr>
+<tr><td><code>ADR-002-PROGRAMMABLE-MEDIA-ANCHOR.md</code></td><td>Decisión de arquitectura: llamadas externas por anclas de media en la nube detrás de una interfaz; la troncal SIP directa figura como obsoleta en el proyecto original.</td></tr>
+<tr><td><code>3cxAPI+Webhooks.md</code></td><td>Referencia de la API Call Control y los eventos WebSocket de 3CX que usa <code>TelephonyAnchorClient</code>.</td></tr>
+<tr><td><code>AUDIT-LEGAL-E911-COMPLIANCE.md</code></td><td>Autoevaluación del cumplimiento de reglas de la FCC para el 911.</td></tr>
+<tr><td><code>DEMARCATION.md</code></td><td>Dónde termina la responsabilidad del firmware y empieza la de quien lo instala (emergencias y anclas).</td></tr>
+<tr><td><code>FEATURE_ROADMAP.md</code></td><td>Hoja de ruta técnica: qué existe, qué se observó en hardware y qué sigue.</td></tr>
+<tr><td><code>firmware/README.md</code></td><td>Explica la carpeta generada <code>docs/firmware/</code> (imágenes para el flasheador; no editar a mano).</td></tr>
+<tr><td><code>flasher/README.md</code></td><td>El flasheador web que instala el firmware por USB desde el navegador.</td></tr>
+<tr><td><code>design/README.md</code>, <code>00-brief.md</code>, <code>accessibility.md</code>, <code>brand.md</code>, <code>imagery.md</code>, <code>narrative.md</code>, <code>personas.md</code>, <code>tui-ia.md</code>, <code>tui-style.md</code>, <code>walkthrough.md</code>, <code>whimsy.md</code></td><td>Históricos: el rediseño como «terminal SSH de operador» (identidad, accesibilidad, personas, pantallas), una superficie que ya no existe en el firmware.</td></tr>
+<tr><td><code>design/endhandle-routing-audit.md</code></td><td>Auditoría de cada llamada a <code>RequestsHandler::endHandle(</code>.</td></tr>
+<tr><td><code>design/far-leg-adapter.md</code>, <code>federation.md</code>, <code>https-dashboard.md</code>, <code>ring-pool.md</code>, <code>token-fetch-911-lane.md</code>, <code>rule5-888-pending-makecall.md</code>, <code>rule5-949-sibling-locks.md</code></td><td>Propuestas de diseño (adaptador del tramo lejano, federación entre sitios, HTTPS en el panel, pool de anillos de jitter, token sin heap en el carril 911, casos de la «regla 5» de emergencias); según su propio encabezado, sólo diseño.</td></tr>
+<tr><td><code>design/psap-callback-preempt.md</code></td><td>Diseño (marcado como implementado) para que una devolución de llamada del PSAP desplace una llamada que no es de emergencia.</td></tr>
+</table>

@@ -1,0 +1,1380 @@
+<h2 id="d-sip" data-part="Firmware">7. El motor SIP: del paquete UDP al manejador</h2>
+
+<p>Este capítulo sigue a un mensaje SIP desde que llega a la tarjeta de red del ESP32-S3 hasta que una función como <code>onRegister()</code> o <code>onInvite()</code> lo atiende y la respuesta vuelve a salir por el socket. Primero, una página de SIP para quien nunca lo ha usado; después, el código.</p>
+
+<h3>SIP en una página</h3>
+
+<p><b>SIP</b> (Session Initiation Protocol, RFC 3261) es el protocolo con el que los teléfonos IP se anuncian y se llaman. Es un protocolo de <b>texto</b>, muy parecido a HTTP: cada mensaje tiene una línea de inicio, una lista de cabeceras <code>Nombre: valor</code>, una línea en blanco y, opcionalmente, un cuerpo. En Central Phone viaja sobre <b>UDP</b>, en el puerto 5060 (el valor por omisión de <code>SipServer</code> en <code>src/SIP/SipServer.hpp</code> y el que usa <code>main/esp_main.cpp</code>). Como UDP no garantiza entrega, SIP reenvía por su cuenta los mensajes que no recibieron respuesta.</p>
+
+<p>Hay dos clases de mensaje:</p>
+<ul>
+<li><b>Petición</b> (request): la línea de inicio es <code>MÉTODO URI SIP/2.0</code>, por ejemplo <code>INVITE sip:102@192.168.1.10 SIP/2.0</code>. El URI que aparece ahí se llama <i>Request-URI</i>.</li>
+<li><b>Respuesta</b> (response): la línea de inicio es <code>SIP/2.0 CÓDIGO frase</code>, por ejemplo <code>SIP/2.0 180 Ringing</code>.</li>
+</ul>
+
+<table>
+<tr><th>Método</th><th>Para qué sirve</th></tr>
+<tr><td><code>REGISTER</code></td><td>El teléfono le dice a la central "soy la extensión 101 y estoy en esta IP:puerto durante N segundos". Es lo que hace aparecer un teléfono como "en línea".</td></tr>
+<tr><td><code>INVITE</code></td><td>Inicia una llamada. Lleva en el cuerpo una descripción <b>SDP</b> (Session Description Protocol): qué códecs de audio acepta y en qué IP:puerto quiere recibir el audio.</td></tr>
+<tr><td><code>ACK</code></td><td>Confirma que se recibió la respuesta final a un INVITE. Es la única petición que no se contesta.</td></tr>
+<tr><td><code>BYE</code></td><td>Cuelga una llamada ya establecida.</td></tr>
+<tr><td><code>CANCEL</code></td><td>Cancela un INVITE que todavía no ha sido contestado (cuelgas mientras suena).</td></tr>
+<tr><td><code>OPTIONS</code></td><td>"¿Estás vivo y qué sabes hacer?". Se usa como sondeo.</td></tr>
+<tr><td><code>REFER</code>, <code>UPDATE</code>, <code>PRACK</code>, <code>MESSAGE</code>, <code>SUBSCRIBE</code>, <code>INFO</code></td><td>Transferencias, cambios a mitad de llamada (por ejemplo poner en espera), confirmación de respuestas provisionales, mensajes de texto, suscripción al estado de otra extensión (BLF) y envío de dígitos DTMF.</td></tr>
+</table>
+
+<p>Los códigos de respuesta se agrupan por centenas: <b>1xx</b> provisionales (100 Trying, 180 Ringing, 183 Session Progress), <b>2xx</b> éxito (200 OK), <b>3xx</b> redirección, <b>4xx</b> error del cliente (401 Unauthorized, 403 Forbidden, 404 Not Found, 486 Busy Here, 487 Request Terminated), <b>5xx</b> error del servidor (503 Service Unavailable) y <b>6xx</b> fallo global.</p>
+
+<p>Las cabeceras que hay que conocer para leer este código:</p>
+<ul>
+<li><code>Via</code>: el camino de regreso. Cada salto añade una; la respuesta viaja hacia atrás siguiéndolas. Su parámetro <code>branch=</code> identifica la <b>transacción</b>. La central le añade <code>received=</code> con la IP real de la que llegó el paquete (<code>sipwire::viaWithReceived</code>).</li>
+<li><code>From</code> y <code>To</code>: quién llama y a quién. Cada lado del diálogo pone un <code>tag=</code> distinto; el de <code>To</code> lo pone quien responde.</li>
+<li><code>Call-ID</code>: identificador único de la llamada (o de la serie de REGISTER de un teléfono).</li>
+<li><code>CSeq</code>: número de secuencia y método, por ejemplo <code>CSeq: 2 REGISTER</code>. Sube con cada petición nueva del mismo lado.</li>
+<li><code>Contact</code>: la dirección directa a la que el teléfono quiere que le lleguen las peticiones futuras.</li>
+</ul>
+
+<p><b>Transacción y diálogo</b> son dos niveles distintos. Una <b>transacción</b> es una petición más todas sus respuestas (y, para INVITE, su ACK de una respuesta de error); se reconoce por el <code>branch</code> de la Via y el CSeq. Un <b>diálogo</b> es la relación entre dos teléfonos que dura toda la llamada; se reconoce por Call-ID + tag de From + tag de To, y contiene muchas transacciones (el INVITE, un re-INVITE para poner en espera, el BYE...). El audio en sí no viaja por SIP sino por <b>RTP</b> (Real-time Transport Protocol), en otros puertos UDP que se negocian en el SDP.</p>
+
+<p>Un REGISTER real se ve así (direcciones de ejemplo):</p>
+<pre>REGISTER sip:192.168.1.10 SIP/2.0
+Via: SIP/2.0/UDP 192.168.1.50:5060;branch=z9hG4bK-a1b2c3
+From: &lt;sip:101@192.168.1.10&gt;;tag=8f3e
+To: &lt;sip:101@192.168.1.10&gt;
+Call-ID: 7d1c9e@192.168.1.50
+CSeq: 1 REGISTER
+Contact: &lt;sip:101@192.168.1.50:5060&gt;
+Expires: 3600
+Content-Length: 0
+</pre>
+
+<h3>El camino completo de un paquete</h3>
+
+<pre>  udp_receiver_task (núcleo 1 por omisión, pila de 16 KB)
+  UdpServer::receiveLoop()          recvmsg() en un búfer de pila de 2048 B
+        │ string_view sin copia
+        ▼
+  SipServer::onNewMessage()
+        │ SipMessageFactory::createMessage()
+        │   └─ sipmsgpool::getMessageFromWire()  toma un SipMessage del pool
+        │        └─ SipMessage::resetFromWire() → splitMessage()
+        ▼
+  RequestsHandler::handle()
+        ├─ keep-alive CRLF / mensaje inválido / límite de tasa  (sin _mutex)
+        ├─ lock(_mutex)  ── pd::TimedMutex
+        │    ├─ captura pcap, compuertas de cabeceras y de SDP
+        │    ├─ TransactionLayer::matchAndAdvance / absorbRetransmittedRequest
+        │    ├─ _handlers[clave](request)   → onRegister, onInvite, onBye...
+        │    │      (las respuestas se encolan en _outbox, no se envían)
+        │    └─ drainPassLocked()
+        ├─ unlock(_mutex)
+        └─ flushPass()  → _onHandled() = SipServer::onHandled() → sendto()
+</pre>
+
+<h3>7.1 Recepción UDP</h3>
+
+<p><code>UdpServer</code> (<code>src/Helpers/UdpServer.cpp</code>) abre el socket y, en <code>startReceive()</code>, crea la tarea de FreeRTOS <code>udp_receiver_task</code> con 16384 bytes de pila, prioridad 5 y fijada al núcleo <code>POCKETDIAL_UDP_RX_CORE</code> (1 por omisión). Los comentarios de las líneas 15–21 y 164–168 explican por qué: <code>RequestsHandler::handle()</code> se ejecuta <b>dentro</b> de esta misma tarea, así que esta tarea <i>es</i> el plano de control SIP y su pila debe cubrir la cadena de llamadas más profunda del motor. En la compilación para PC (host) se usa un <code>std::thread</code> normal.</p>
+
+<p>El bucle de recepción lee un datagrama, lo clasifica y, si es aceptable, se lo pasa a quien construyó el <code>UdpServer</code> (aquí, <code>SipServer</code>) sin copiarlo:</p>
+
+<p class="src">src/Helpers/UdpServer.cpp, líneas 206–255</p>
+<table class="ann">
+<tr><td class="c"><pre>  while (_keepRunning)
+  {
+    senderEndPoint = {};
+    int bytesReceived = 0;</pre></td><td>Bucle principal de la tarea. <code>_keepRunning</code> es atómico; <code>closeServer()</code> lo pone en <code>false</code> para detenerla. Se limpia la dirección del remitente en cada vuelta.</td></tr>
+<tr><td class="c"><pre>    // Issues #444/#469: recvmsg()+MSG_TRUNC via the one shared helper --
+    // see UdpRecv.hpp for why recvfrom() cannot tell a cut datagram.
+    const udprecv::Result rx = udprecv::recvDatagram(_sockfd, buffer, BUFFER_SIZE, &amp;senderEndPoint);
+    bytesReceived = rx.n;
+    const int recvErr = rx.err;
+    const bool truncated = rx.truncated;</pre></td><td>Lee un datagrama con <code>udprecv::recvDatagram()</code> (en <code>UdpRecv.hpp</code>), que usa <code>recvmsg()</code> con <code>MSG_TRUNC</code>: así sabe si el datagrama era más largo que el búfer (<code>BUFFER_SIZE</code> = 2048, declarado en <code>UdpServer.hpp</code>), cosa que <code>recvfrom()</code> no puede distinguir.</td></tr>
+<tr><td class="c"><pre>    (void)len;</pre></td><td>Variable heredada que ya no se usa; se silencia el aviso del compilador.</td></tr>
+<tr><td class="c"><pre>#if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO)
+    // Fed on every wake -- this socket's 500 ms recv timeout (openSocket())
+    // bounds how long a quiet period can go unfed, same reasoning as
+    // RtpReceiver's identical comment. Harmless no-op if the subscription
+    // above failed.
+    if (wdtErr == ESP_OK)
+    {
+      (void)esp_task_wdt_reset();
+    }
+#endif</pre></td><td>En el ESP32 se "alimenta" al watchdog de tareas en cada despertar. El socket tiene un tiempo de espera de 500 ms (<code>SO_RCVTIMEO</code> en <code>openSocket()</code>), así que aunque no llegue nada la tarea despierta al menos dos veces por segundo y el watchdog no salta.</td></tr>
+<tr><td class="c"><pre>    if (!_keepRunning.load()) continue;   // a real re-read: stop() may have run while recvfrom() blocked</pre></td><td>Se vuelve a leer la bandera: <code>closeServer()</code> pudo haberse llamado mientras la tarea esperaba en el socket.</td></tr>
+<tr><td class="c"><pre>    // Issue #443/#444: nothing below is thrown away silently any more.
+    if (truncated)
+    {
+      if (_onDiscardEvent)
+        _onDiscardEvent(Discard::Oversize,
+          std::string_view(buffer, (std::min)(static_cast&lt;size_t&gt;(bytesReceived), static_cast&lt;size_t&gt;(BUFFER_SIZE))),
+          senderEndPoint, static_cast&lt;size_t&gt;(bytesReceived), 0);
+      continue;
+    }</pre></td><td>Datagrama truncado (más de 2048 bytes): no se procesa, pero se avisa con <code>Discard::Oversize</code> para que quede contado. Nada se tira en silencio.</td></tr>
+<tr><td class="c"><pre>    if (bytesReceived &lt; 0)
+    {
+      if (!isIdleWake(recvErr) &amp;&amp; _onDiscardEvent)
+        _onDiscardEvent(Discard::RecvError, std::string_view(), sockaddr_in{}, 0, recvErr);
+      continue;
+    }</pre></td><td>Error de lectura. Un despertar por tiempo de espera (<code>isIdleWake</code>) no es un error; cualquier otro se reporta como <code>Discard::RecvError</code>.</td></tr>
+<tr><td class="c"><pre>    if (bytesReceived == 0)
+    {
+      if (_onDiscardEvent)
+        _onDiscardEvent(Discard::Empty, std::string_view(), senderEndPoint, 0, 0);
+      continue;
+    }</pre></td><td>Datagrama vacío: se reporta como <code>Discard::Empty</code>.</td></tr>
+<tr><td class="c"><pre>    // Issue #81: zero-copy hand-off — a view of the bytes recvfrom() just wrote
+    // into this loop's own stack buffer, valid until the next iteration
+    // overwrites it. No allocation on the per-packet hot path; every downstream
+    // consumer either copies what it needs synchronously or is done with the
+    // view before this call returns (see the OnNewMessageEvent comment above).
+    _onNewMessageEvent(std::string_view(buffer, static_cast&lt;size_t&gt;(bytesReceived)), senderEndPoint);</pre></td><td>Caso normal. Se entrega un <code>std::string_view</code> que apunta al búfer de pila de este bucle: cero copias y cero asignaciones de memoria por paquete. La vista solo vale hasta la siguiente vuelta, por eso todo el procesamiento posterior debe copiar lo que necesite antes de regresar.</td></tr>
+<tr><td class="c"><pre>  }</pre></td><td>Fin del bucle.</td></tr>
+</table>
+
+<h3>7.2 De bytes a <code>SipMessage</code>: <code>SipServer</code> y el pool</h3>
+
+<p><code>SipServer</code> (<code>src/SIP/SipServer.cpp</code>) une las piezas: en su constructor crea el <code>UdpServer</code> pasándole <code>onNewMessage</code> y <code>onDiscard</code> como callbacks, y crea el <code>RequestsHandler</code> pasándole <code>onHandled</code>, que es por donde salen las respuestas.</p>
+
+<p class="src">src/SIP/SipServer.cpp, líneas 135–179</p>
+<table class="ann">
+<tr><td class="c"><pre>void SipServer::onNewMessage(std::string_view data, sockaddr_in src)
+{
+  // Issue #105: createMessage() takes `data` by view (Issue #81), so it stays
+  // intact here — handle() gets it too, to capture the exact wire bytes
+  // instead of re-serializing the parsed message for /api/pcap.</pre></td><td>Callback que el bucle UDP llama por cada datagrama válido. El comentario explica que <code>data</code> se recibe como vista y sigue intacta, de modo que también se puede pasar a <code>handle()</code> para guardar los bytes exactos en la captura <code>/api/pcap</code>.</td></tr>
+<tr><td class="c"><pre>  auto message = _messagesFactory.createMessage(data, src);</pre></td><td><code>SipMessageFactory::createMessage()</code> llama a <code>RequestsHandler::getMessageFromWire()</code>, que delega en <code>sipmsgpool::getMessageFromWire()</code>: toma un objeto del pool y lo rellena con el texto recibido.</td></tr>
+<tr><td class="c"><pre>  if (message.has_value())
+  {
+    _handler.handle(std::move(message.value()), data);
+  }</pre></td><td>Si hubo objeto, se mueve al manejador junto con los bytes crudos.</td></tr>
+<tr><td class="c"><pre>  else
+  {
+    // Issue #443 S1: createMessage() fails only when the message pool is
+    // spent (no heap fallback since #409). The datagram is gone -- count it
+    // (it never reaches handle(), so packetsDropped cannot see it).
+    _handler.noteRxDiscard(DropProbe::Reason::NoPool, src, data, data.size());
+  }
+}</pre></td><td>Si no lo hubo, es porque el pool de mensajes está agotado (no hay respaldo en el heap). El datagrama se pierde, pero se cuenta como descarte <code>NoPool</code>; el teléfono lo reenviará porque UDP en SIP siempre reintenta.</td></tr>
+<tr><td class="c"><pre>
+void SipServer::onDiscard(UdpServer::Discard what, std::string_view bytes, sockaddr_in src,
+                          size_t fullLen, int err)
+{
+  switch (what)
+  {
+    case UdpServer::Discard::Oversize:
+      _handler.noteRxDiscard(DropProbe::Reason::Oversize, src, bytes, fullLen);
+      break;
+    case UdpServer::Discard::Empty:
+      _handler.noteRxDiscard(DropProbe::Reason::Invalid, src, bytes, 0);
+      break;
+    case UdpServer::Discard::RecvError:
+      _handler.noteRecvError(err);
+      break;
+  }
+}</pre></td><td>Traduce los descartes del <code>UdpServer</code> (demasiado grande, vacío, error de lectura) a los contadores del manejador, que se ven en el panel.</td></tr>
+<tr><td class="c"><pre>
+void SipServer::onHandled(const sockaddr_in&amp; dest, std::shared_ptr&lt;SipMessage&gt; message)
+{
+  // #462: serialise into the one reusable buffer (see _sendBuf). toString(out)
+  // clear()s and reserve()s the exact size, which only reallocates when a
+  // message is larger than any sent before -- so after warm-up, no allocation.</pre></td><td>Callback de salida: el manejador lo invoca por cada mensaje a enviar. Reutiliza un único búfer <code>_sendBuf</code>, que solo crece cuando aparece un mensaje más grande que todos los anteriores.</td></tr>
+<tr><td class="c"><pre>  std::lock_guard&lt;std::mutex&gt; lock(_sendMutex);</pre></td><td><code>_sendMutex</code> protege ese búfer y el socket: además de la tarea UDP, también envían la tarea de tick y el respondedor PnP (<code>sendPnp()</code> toma el mismo candado).</td></tr>
+<tr><td class="c"><pre>  message-&gt;toString(_sendBuf);
+  _socket.send(dest, _sendBuf);
+}</pre></td><td>Serializa el <code>SipMessage</code> a texto y lo manda con <code>sendto()</code>.</td></tr>
+</table>
+
+<p>El pool de mensajes está en <code>src/SIP/SipMessagePool.cpp</code>. Es un vector estático de <code>POCKETDIAL_MSG_POOL</code> objetos (por omisión <code>POCKETDIAL_MAX_CLIENTS + POCKETDIAL_MAX_SUBSCRIPTIONS + 4</code>, en <code>src/SIP/PoolConfig.hpp</code>) creados una sola vez por <code>ensureInitialized()</code>. Un objeto está libre cuando su <code>shared_ptr</code> solo lo tiene el pool (<code>use_count() == 1</code>).</p>
+
+<p class="src">src/SIP/SipMessagePool.cpp, líneas 47–127</p>
+<table class="ann">
+<tr><td class="c"><pre>    std::shared_ptr&lt;SipMessage&gt; acquirePooledMessage()
+    {
+      std::lock_guard&lt;std::mutex&gt; poolLock(s_msgPoolMutex);
+</pre></td><td>Busca un objeto libre. <code>s_msgPoolMutex</code> es un candado <i>hoja</i>: dentro de él nunca se toma otro, así que se puede tomar tenga o no el llamador el <code>_mutex</code> del manejador. Hace falta porque el pool se usa desde dos tareas: la de recepción UDP (sin candado) y la de tick (con <code>_mutex</code>).</td></tr>
+<tr><td class="c"><pre>      for (auto&amp; msg : s_messagePool)
+      {
+        if (msg.use_count() == 1)</pre></td><td>Recorre el pool buscando un objeto que nadie más tenga.</td></tr>
+<tr><td class="c"><pre>        {
+          // The mutex serializes TAKERS, but the previous owner released this
+          // slot outside it — typically on the send path once the drained outbox
+          // goes out of scope. use_count() is only an atomic load, so on its own
+          // it establishes no happens-before with that releasing thread, and the
+          // reset() we are about to authorize reads the message's existing string
+          // and vector internals before overwriting them. This fence pairs with
+          // the release the refcount decrement performs, so those writes are
+          // visible before we hand the slot on.
+          std::atomic_thread_fence(std::memory_order_acquire);</pre></td><td>Barrera de memoria <i>acquire</i>: el dueño anterior soltó el objeto fuera de este candado, y esta barrera garantiza que sus escrituras sean visibles antes de reutilizarlo.</td></tr>
+<tr><td class="c"><pre>          // Copy INSIDE the lock: the copy is what publishes use_count()==2 and
+          // so what makes this slot invisible to the other task's scan. Callers
+          // initialize it (reset() / operator=) after we return, by which point
+          // they own it exclusively — keeping the critical section to a scan.
+          return msg;</pre></td><td>Devolver la copia del <code>shared_ptr</code> dentro del candado es lo que sube <code>use_count()</code> a 2 y hace el objeto invisible para la otra tarea.</td></tr>
+<tr><td class="c"><pre>        }
+      }
+</pre></td><td>Fin del recorrido.</td></tr>
+<tr><td class="c"><pre>      // Pool drawn down: refuse (Issue #409). There is no heap fallback -- desmo's
+      // rule is no dynamic allocation on the hot path, and a drained pool is exactly
+      // when the internal DRAM a fallback would take is scarcest (#328). The caller
+      // drops; SIP over UDP retransmits. Counted, and logged 1-in-100.
+      static std::atomic&lt;std::size_t&gt; msgWarnCount{0};
+      s_msgRefusals.fetch_add(1, std::memory_order_relaxed);
+      logPoolExhausted("SIP Message", msgWarnCount);
+      return nullptr;</pre></td><td>Pool agotado: se rechaza en vez de pedir memoria al heap (regla del proyecto: nada de asignación dinámica en el camino caliente). Se cuenta y se registra solo 1 de cada 100 veces.</td></tr>
+<tr><td class="c"><pre>    }</pre></td><td>Fin de <code>acquirePooledMessage()</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 40 líneas: contador de rechazos, registro limitado, <code>ensureInitialized()</code> que crea los <code>SipSdpMessage</code> del pool, y <code>getMessageFromPool()</code> para mensajes que construye la propia central)</td></tr>
+<tr><td class="c"><pre>  std::shared_ptr&lt;SipMessage&gt; getMessageFromWire(std::string_view message, sockaddr_in src)
+  {
+    std::shared_ptr&lt;SipMessage&gt; msg = acquirePooledMessage();
+    if (!msg) return nullptr;   // acquirePooledMessage() already logged the pressure
+    msg-&gt;resetFromWire(message, src);
+    return msg;
+  }</pre></td><td>Versión para mensajes que llegan de la red: igual que las demás, pero llama a <code>resetFromWire()</code>, que limita el número de líneas de cabecera que se guardan.</td></tr>
+</table>
+
+<p><code>SipMessage::resetFromWire()</code> (<code>src/SIP/SipMessage.cpp</code>, línea 328) llama a <code>resetWithin(message, src, SipLimits::kMaxHeaderLines)</code>; ese límite vale 64 (<code>src/SIP/SipMessage.hpp</code>, línea 81). <code>resetWithin()</code> guarda la dirección de origen, marca si el texto menciona <code>application/sdp</code> y llama al analizador real, <code>splitMessage()</code>, que vive en un espacio de nombres anónimo del mismo archivo:</p>
+
+<p class="src">src/SIP/SipMessage.cpp, líneas 188–280</p>
+<table class="ann">
+<tr><td class="c"><pre>  bool splitMessage(std::string_view raw, std::string&amp; startLine,
+    std::vector&lt;std::string&gt;&amp; headerLines, std::vector&lt;std::string&gt;&amp; spare,
+    std::string&amp; body, size_t maxLines)</pre></td><td>Entra el mensaje crudo como vista; salen la línea de inicio, las líneas de cabecera (tal cual, en orden, con duplicados) y el cuerpo. <code>spare</code> guarda cadenas ya reservadas de mensajes anteriores para no volver a pedir memoria.</td></tr>
+<tr><td class="c"><pre>  {
+    startLine.clear();
+    body.clear();
+    size_t n = 0;   // header lines filled so far; everything past it is parked on exit</pre></td><td>Vacía las salidas con <code>clear()</code>, que conserva la capacidad reservada; <code>n</code> cuenta cuántas cabeceras se llenaron.</td></tr>
+<tr><td class="c"><pre>
+    size_t bodyStart = raw.find("\r\n\r\n");
+    size_t sepLen = 4;
+    if (bodyStart == std::string::npos)
+    {
+      bodyStart = raw.find("\n\n");
+      sepLen = 2;
+    }</pre></td><td>Busca el separador entre cabeceras y cuerpo: <code>\r\n\r\n</code> según la norma, o <code>\n\n</code> si el teléfono usa saltos de línea simples (análisis tolerante de entrada no confiable).</td></tr>
+<tr><td class="c"><pre>
+    std::string_view headerBlock;
+    if (bodyStart != std::string::npos)
+    {
+      headerBlock = std::string_view(raw.data(), bodyStart);
+      // Issue #81: raw is now a view (into UdpServer::receiveLoop()'s stack
+      // buffer on the wire path), so this substr() is itself a view — assign()
+      // is what actually copies the bytes into the owned `body` string.
+      body.assign(raw.substr(bodyStart + sepLen));
+    }
+    else
+    {
+      headerBlock = raw;
+    }</pre></td><td>Si hay separador, todo lo de antes es el bloque de cabeceras y lo de después se copia al cuerpo con <code>assign()</code> (este es el momento en que los bytes dejan de depender del búfer de pila del <code>UdpServer</code>). Si no, todo el mensaje es cabecera.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 22 líneas: casos límite: bloque vacío, mensaje de una sola línea, y detección de si las líneas terminan en <code>\r\n</code> (2 bytes) o en <code>\n</code> (1 byte))</td></tr>
+<tr><td class="c"><pre>
+    // assign(), not `= std::string(...)`: the temporary always allocated.
+    startLine.assign(headerBlock.substr(pos_start, pos_end - pos_start));
+    pos_start = pos_end + lineDelimLen;</pre></td><td>La primera línea es la línea de inicio (método o estado).</td></tr>
+<tr><td class="c"><pre>
+    bool tooMany = false;</pre></td><td><code>tooMany</code> indicará si hubo más cabeceras que el límite.</td></tr>
+<tr><td class="c"><pre>    while (pos_start &lt; headerBlock.size())
+    {
+      pos_end = headerBlock.find("\r\n", pos_start);
+      size_t next_start = pos_end + 2;
+      if (pos_end == std::string::npos)
+      {
+        pos_end = headerBlock.find("\n", pos_start);
+        next_start = pos_end + 1;
+      }</pre></td><td>Busca el fin de la línea siguiente, otra vez aceptando <code>\r\n</code> o <code>\n</code>.</td></tr>
+<tr><td class="c"><pre>
+      std::string_view line;
+      if (pos_end == std::string::npos)
+      {
+        line = headerBlock.substr(pos_start);
+        pos_start = headerBlock.size();
+      }
+      else
+      {
+        line = headerBlock.substr(pos_start, pos_end - pos_start);
+        pos_start = next_start;
+      }</pre></td><td>Recorta la línea como vista y avanza el cursor.</td></tr>
+<tr><td class="c"><pre>
+      if (!line.empty())
+      {
+        if (n == maxLines)
+        {
+          tooMany = true;
+          break;
+        }
+        nextLine(headerLines, spare, n).assign(line);
+      }
+    }</pre></td><td>Las líneas vacías se ignoran. Al llegar a <code>maxLines</code> (64 para mensajes de red) deja de guardar y marca <code>tooMany</code>: antes, un datagrama de 2 KB lleno de líneas cortas dejaba unas mil cadenas reservadas en el objeto del pool. Cada línea se copia a una cadena reutilizada.</td></tr>
+<tr><td class="c"><pre>    parkSurplus(headerLines, spare, n);
+    capKeptLineBytes(headerLines, spare);
+    return tooMany;
+  }</pre></td><td>Devuelve las cadenas sobrantes a <code>spare</code>, limita los bytes que se quedan reservados y devuelve si hubo exceso.</td></tr>
+</table>
+
+<p>El analizador no interpreta cabeceras: solo las separa. Los accesores como <code>getVia()</code>, <code>getFrom()</code>, <code>getCallID()</code> o <code>getCSeq()</code> (líneas 1409–1447) buscan la línea por su nombre largo o compacto (<code>v</code>, <code>f</code>, <code>t</code>, <code>i</code>) con <code>findHeaderIndex()</code> y devuelven una vista. <code>getType()</code> (líneas 1391–1402) devuelve el método de una petición o, si la línea empieza con <code>SIP/2.0</code>, la línea de estado completa. <code>isValidMessage()</code> (líneas 1365–1389) es la validación estructural: rechaza un mensaje sin línea de inicio, sin tipo o sin alguna de las cinco cabeceras obligatorias Via, To, From, Call-ID y CSeq.</p>
+
+<h3>7.3 <code>RequestsHandler::handle()</code>: filtros previos y el candado</h3>
+
+<p><code>handle()</code> (<code>src/SIP/RequestsHandler.cpp</code>) es el punto de entrada único del motor. Recibe el mensaje ya analizado y los bytes crudos. Antes de tomar el candado grande aplica tres filtros baratos:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 986–1036</p>
+<table class="ann">
+<tr><td class="c"><pre>void RequestsHandler::handle(std::shared_ptr&lt;SipMessage&gt; request, std::string_view rawBytes)
+{</pre></td><td>Entra el mensaje (propiedad compartida con el pool) y la vista de bytes crudos (vacía si el mensaje lo construyó la propia central).</td></tr>
+<tr><td class="c"><pre>  // Issue #430: a datagram of nothing but CR/LF is a keep-alive, not a malformed
+  // message. Phones send RFC 5626's double-CRLF ping over UDP as a vendor NAT
+  // keep-alive (on .244, ext 113 sends "\r\n\r\n" every 32 s, which was the
+  // whole idle "drop" rate). Nothing is owed back: RFC 5626 reserves the CRLF
+  // keep-alive and its pong for connection-oriented transports (§4.4.1, §5.4),
+  // and this PBX does not implement outbound at all. Answering would also make
+  // 5060 reply to spoofed datagrams. Count it and stop: it is not a drop, so it
+  // no longer hides real malformed traffic behind a steady floor. Classified
+  // from the wire bytes; a caller that passes none (no rawBytes) cannot claim it.</pre></td><td>Comentario: muchos teléfonos mandan <code>\r\n\r\n</code> cada pocos segundos para mantener abierta la NAT. No es un mensaje mal formado y no se contesta (contestar haría que el puerto 5060 respondiera a datagramas falsificados).</td></tr>
+<tr><td class="c"><pre>  if (!rawBytes.empty() &amp;&amp;
+    rawBytes.find_first_not_of("\r\n") == std::string_view::npos)
+  {
+    _keepalivesCrlf.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }</pre></td><td>Si el datagrama son solo CR y LF, se cuenta en <code>_keepalivesCrlf</code> y se termina.</td></tr>
+<tr><td class="c"><pre>
+  // Input validation: Drop null or structurally malformed packets instantly (SEC-02)
+  if (!request || !request-&gt;isValidMessage())
+  {
+    // Issue #430: record the source and first bytes, so an idle drop rate can
+    // be traced to its sender (e.g. a CRLF keep-alive) without a LAN capture.
+    const sockaddr_in src = request ? request-&gt;getSource() : sockaddr_in{};
+    _dropProbe.note(DropProbe::Reason::Invalid, src.sin_addr.s_addr, src.sin_port, rawBytes);
+    return;
+  }</pre></td><td>Validación estructural (<code>isValidMessage()</code>, ver arriba). Si falla, se anota en <code>_dropProbe</code> el origen y los primeros bytes para poder rastrear quién manda basura sin hacer una captura de red.</td></tr>
+<tr><td class="c"><pre>
+  // Per-source IP rate limiting (Issue #38 / SEC-02) runs under its OWN lock,
+  // BEFORE the big handler _mutex, so a flood from blocked IPs is dropped without
+  // ever serializing on _mutex against legitimate signaling. ipAllowed/allowPacket
+  // touch only the rate state, which _rateMutex now guards.
+  {
+    std::lock_guard&lt;std::mutex&gt; rlock(_rateMutex);
+    // #1092, Rule 5: admitPacket() = allowlist, then live emergency Call-ID, then the bucket
+    // (trunk peer, registered source, or table), then the emergency INVITE budget,
+    // then the live dialog's small spill budget. No _mutex.
+    if (!admitPacket(*request))
+    {
+      const sockaddr_in src = request-&gt;getSource();
+      _dropProbe.note(DropProbe::Reason::Rate, src.sin_addr.s_addr, src.sin_port, rawBytes);
+      return;
+    }
+  }</pre></td><td>Límite de tasa por IP, bajo su <b>propio</b> candado <code>_rateMutex</code> y <b>antes</b> del candado grande: así una inundación desde IPs bloqueadas se descarta sin hacer esperar a la señalización legítima. <code>admitPacket()</code> aplica lista blanca, excepciones de emergencia y cubetas de tokens.</td></tr>
+<tr><td class="c"><pre>
+  sockaddr_in arpRequest{};
+  {
+    std::lock_guard&lt;pd::TimedMutex&gt; lock(_mutex);</pre></td><td>Ahora sí se toma <code>_mutex</code>, que protege casi todo el estado de señalización (sesiones, registros, transacciones). <code>arpRequest</code> se declara fuera porque se usará después de soltar el candado.</td></tr>
+<tr><td class="c"><pre>
+    _packetsProcessed.fetch_add(1, std::memory_order_relaxed);
+    _outbox.clear();</pre></td><td>Cuenta el paquete y vacía <code>_outbox</code>, la cola donde los manejadores dejan lo que hay que enviar.</td></tr>
+</table>
+
+<h4>El candado <code>pd::TimedMutex</code></h4>
+
+<p><code>_mutex</code> se declara en <code>src/SIP/RequestsHandler.hpp</code> (línea 3219) como <code>pd::TimedMutex _mutex;</code>, con el comentario "Not recursive". <code>pd::TimedMutex</code> (<code>src/SIP/TimedMutex.hpp</code>) es un <code>std::mutex</code> envuelto que mide cuánto tiempo se retiene cada vez, para poder encontrar qué trabajo hecho bajo el candado (escrituras a NVS, hash del PIN, envío a syslog) es caro. Según su comentario de cabecera, no cambia ningún comportamiento.</p>
+
+<p class="src">src/SIP/TimedMutex.hpp, líneas 82–109</p>
+<table class="ann">
+<tr><td class="c"><pre>  template &lt;class Clock&gt;
+  class BasicTimedMutex
+  {</pre></td><td>Plantilla con el reloj como parámetro, para que las pruebas unitarias puedan controlar el tiempo. <code>TimedMutex</code> es <code>BasicTimedMutex&lt;MutexClockUs&gt;</code> (línea 229), que usa <code>esp_timer_get_time()</code> en el ESP32.</td></tr>
+<tr><td class="c"><pre>  public:
+    static constexpr uint32_t kOverUs   = 20000;   // 20 ms: an anchor worker takes the lock every 20 ms frame
+    static constexpr unsigned kBuckets  = log2us::kBuckets;   // bucket b = [2^(b-1), 2^b) us; the last is open (&gt;= 4.2 s)
+    static constexpr unsigned kSites    = 8;       // ponytail: a ninth slow site counts in `over` and is never named</pre></td><td>Constantes: una retención de más de 20 ms (<code>kOverUs</code>) se considera lenta; el histograma tiene cubetas logarítmicas en microsegundos; se recuerdan hasta 8 sitios lentos.</td></tr>
+<tr><td class="c"><pre>
+    PD_TIMED_MUTEX_NOINLINE void lock()
+    {
+      _m.lock();
+      _startUs = Clock::nowUs();
+      _pc = callSite(reinterpret_cast&lt;uintptr_t&gt;(PD_TIMED_MUTEX_RETURN_ADDRESS()));
+    }</pre></td><td><code>lock()</code>: toma el mutex real, apunta la hora y la dirección de retorno del llamador. Es <code>noinline</code> para que <code>__builtin_return_address(0)</code> identifique el lugar del código que tomó el candado (el constructor de <code>std::lock_guard</code> se expande en ese lugar).</td></tr>
+<tr><td class="c"><pre>
+    PD_TIMED_MUTEX_NOINLINE bool try_lock()
+    {
+      if (!_m.try_lock()) return false;
+      _startUs = Clock::nowUs();
+      _pc = callSite(reinterpret_cast&lt;uintptr_t&gt;(PD_TIMED_MUTEX_RETURN_ADDRESS()));
+      return true;
+    }</pre></td><td>Lo mismo para <code>try_lock()</code>, solo si lo consiguió.</td></tr>
+<tr><td class="c"><pre>
+    void unlock()
+    {
+      record(Clock::nowUs() - _startUs, _pc);
+      _m.unlock();
+    }</pre></td><td><code>unlock()</code> registra la duración <b>antes</b> de soltar el mutex: así las escrituras a las estadísticas quedan serializadas por el propio candado y bastan cargas y almacenamientos atómicos relajados. Nada aquí escribe al log; <code>tick()</code> reporta los sitios lentos más tarde, fuera del candado.</td></tr>
+</table>
+
+<h3>7.4 La capa de transacciones</h3>
+
+<p>Ya con el candado, <code>handle()</code> guarda el paquete en la captura pcap, marca como activo al cliente que lo envió, pasa la <b>compuerta de cabeceras</b> (<code>checkHeaders()</code>, que rechaza campos demasiado largos o etiquetas no soportadas) y la <b>compuerta de SDP</b> (<code>checkSdp()</code>, que revisa la estructura del cuerpo antes de que nadie lo decodifique o lo reenvíe). Las llamadas de emergencia (911/933) nunca se rechazan por estas compuertas: se cuentan y se dejan pasar. Si alguna compuerta rechaza el mensaje, se ponen <code>headerRefused</code> o <code>sdpRefused</code>. Después viene la capa de transacciones de RFC 3261 §17:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 1179–1229</p>
+<table class="ann">
+<tr><td class="c"><pre>    // A refused SDP body skips the transaction layer and the handler table
+    // entirely: a poison 200 OK must not "accept" an INVITE transaction any
+    // more than it may be relayed. The pool slot is released with the shared_ptr
+    // like any other unhandled packet.
+    if (!sdpRefused &amp;&amp; !headerRefused)</pre></td><td>Un mensaje rechazado por una compuerta se salta la capa de transacciones y el despacho: un 200 OK "envenenado" no debe dar por aceptada una transacción.</td></tr>
+<tr><td class="c"><pre>    {
+    // RFC 3261 §17 transaction layer, CLIENT half: advance the state machine
+    // for any tracked client transaction before the TU handler runs. A 1xx
+    // moves Calling → Proceeding (stops retransmitting an INVITE, caps the
+    // interval at T2 for a non-INVITE); a 2xx/3xx-6xx → Accepted/Completed.
+    _txLayer.matchAndAdvance(request);</pre></td><td>Mitad <b>cliente</b> (peticiones que la central envió y esperan respuesta): <code>matchAndAdvance()</code> avanza la máquina de estados de la transacción a la que pertenece esta respuesta. Un 1xx detiene los reenvíos de un INVITE; un 2xx o un 3xx–6xx la cierra.</td></tr>
+<tr><td class="c"><pre>
+    // RFC 3261 §17.2 transaction layer, SERVER half: a retransmitted request
+    // this PBX has ALREADY answered is answered again from the stored
+    // response, and the TU is not re-run.
+    //
+    // Re-running it is what turns one lost packet into a second action: a
+    // retransmitted REFER transfers the call twice, a retransmitted INFO
+    // doubles a DTMF digit, and a retransmitted BYE draws a 481 for a dialog
+    // we tore down perfectly well the first time. The absorb also replaces
+    // onInvite's older "Task 2A" silent-drop guard for the cases it covers —
+    // silence made the phone keep retransmitting until ITS Timer B, where
+    // re-sending our 180/200 ends the retransmission immediately.
+    //
+    // Returns false for ACK (which it consumes internally to stop a 2xx
+    // retransmit, but must not swallow — onAck bridges media and completes
+    // transfer splices) and for anything with no matching server transaction,
+    // which is every first-arrival request.</pre></td><td>Mitad <b>servidor</b>: comentario que explica el porqué. Si un teléfono reenvía una petición que ya contestamos (porque se perdió nuestra respuesta), volver a ejecutar el manejador provocaría una segunda acción: transferir dos veces, duplicar un dígito DTMF o contestar 481 a un BYE que ya se procesó.</td></tr>
+<tr><td class="c"><pre>    if (_txLayer.absorbRetransmittedRequest(request))
+    {
+      _packetsAbsorbed.fetch_add(1, std::memory_order_relaxed);
+      queueLog("[tx] absorbed retransmitted " + std::string(request-&gt;getType())
+        + " for callID=" + std::string(request-&gt;getCallID())
+        + " — re-sent stored response", false);
+      absorbed = true;
+    }
+    }</pre></td><td>Si la petición es una retransmisión ya contestada, la capa reenvía la respuesta guardada y se marca <code>absorbed</code> para que el manejador no la vea.</td></tr>
+<tr><td class="c"><pre>
+    // Anything a handler forwards by pushing THIS object (rather than a clone)
+    // is a pass-through relay, not something the PBX sends on its own behalf.
+    // drainOutbox() reads this to keep a retransmit timer off it; see the
+    // member's declaration for why that matters.
+    _passThroughMsg = request.get();</pre></td><td><code>_passThroughMsg</code> recuerda el objeto original: si un manejador lo reenvía tal cual, es un relevo y no lleva temporizador de retransmisión propio.</td></tr>
+<tr><td class="c"><pre>    // #424: drainOutbox() refuses any reply to a response or an ACK.
+    if (request-&gt;getStatusInfo().has_value() || request-&gt;getType() == SipMessageTypes::ACK)
+      _noReplyInbound = request;
+    else
+      _noReplyInbound.reset();
+    clearRelayMarks();</pre></td><td>Nunca se contesta a una respuesta ni a un ACK: <code>_noReplyInbound</code> le dice a <code>drainOutbox()</code> que rechace cualquier mensaje dirigido como respuesta a estos.</td></tr>
+<tr><td class="c"><pre>
+    if (!sdpRefused &amp;&amp; !headerRefused &amp;&amp; !absorbed)</pre></td><td>Solo si no hubo rechazo ni absorción se pasa al despacho.</td></tr>
+</table>
+
+<p>La función que decide si una petición es una retransmisión está en <code>src/SIP/TransactionLayer.cpp</code>. El fragmento siguiente es la parte para peticiones que no son ACK (el ACK se trata antes, en las líneas 456–499: detiene los reenvíos del 200 OK pero nunca se absorbe, porque <code>onAck()</code> tiene trabajo real que hacer).</p>
+
+<p class="src">src/SIP/TransactionLayer.cpp, líneas 501–558</p>
+<table class="ann">
+<tr><td class="c"><pre>  if (branch.empty()) return false;</pre></td><td>Sin <code>branch</code> en la Via no hay forma de identificar la transacción: se deja pasar.</td></tr>
+<tr><td class="c"><pre>
+  for (auto&amp; tx : _serverPool)
+  {
+    if (tx.type != SipTransaction::Type::InviteServer &amp;&amp;
+        tx.type != SipTransaction::Type::NonInviteServer) continue;</pre></td><td>Recorre el pool fijo de transacciones servidor (INVITE y no-INVITE).</td></tr>
+<tr><td class="c"><pre>    if (branch != std::string_view(tx.viaBranch)) continue;
+    if (!method.empty() &amp;&amp; method != std::string_view(tx.cseqMethod)) continue;
+    if (cseqNum == 0 || tx.cseqNum != cseqNum) continue;</pre></td><td>Coincidencia según RFC 3261 §17.2.3: mismo <code>branch</code>, mismo método en el CSeq y mismo número de CSeq. Un CSeq que no se pudo leer vale 0 y nunca coincide.</td></tr>
+<tr><td class="c"><pre>    // Call-ID is NOT part of RFC 3261 §17.2.3's match (branch + sent-by +
+    // method), because a conformant branch is already globally unique. It is
+    // compared anyway, because the cost of a false match here is silently
+    // swallowing a real request — and not every UA generates branches as
+    // carefully as §8.1.1.7 requires. A phone that reuses one across two
+    // dialogs would otherwise have its second call answered with the first
+    // call's response and never processed. Strictly narrowing: it can only
+    // ever cause FEWER absorbs.
+    if (callId != std::string_view(tx.callId)) continue;</pre></td><td>Se compara además el Call-ID, aunque la norma no lo pide, porque algunos teléfonos reutilizan el <code>branch</code> entre llamadas; sin esto la segunda llamada recibiría la respuesta de la primera. Solo puede reducir las absorciones, nunca aumentarlas.</td></tr>
+<tr><td class="c"><pre>    if (!sameEndpoint(src, tx.peer)) continue;</pre></td><td>Debe venir de la misma IP y puerto.</td></tr>
+<tr><td class="c"><pre>
+    // An INVITE we have already answered with a 2xx is deliberately NOT
+    // absorbed.
+    //
+    // Two reasons. Reliability is already covered: §13.3.1.4 has the UAS core
+    // retransmitting that 2xx on its own timer until the ACK arrives, which is
+    // the actual fix for a dropped answer — absorbing adds nothing on top.
+    // And a request arriving on an ESTABLISHED dialog is usually not a
+    // retransmission at all but a re-INVITE (hold/resume, RFC 3261 §12.2),
+    // distinguishable from a true retransmission only by its To-tag, which a
+    // stored RESPONSE cannot tell us about. Absorbing one would answer a hold
+    // request with the original call-setup 200 OK and never run the handler
+    // that is supposed to decline or relay it.
+    //
+    // Leaving these to the TU keeps the pre-existing behaviour exactly: the
+    // re-INVITE path in onInvite() handles the in-dialog case, and its older
+    // "Task 2A" guard still silently drops a genuine retransmission. The
+    // absorb therefore only adds re-answering where the phone is actually
+    // stuck waiting — Proceeding (we sent a 180) and Completed (we sent a
+    // final non-2xx) — which is precisely where today it gets nothing back
+    // and retransmits until its own Timer B.
+    if (tx.type == SipTransaction::Type::InviteServer &amp;&amp;
+        tx.state == SipTransaction::State::Accepted)
+    {
+      return false;
+    }</pre></td><td>Un INVITE ya aceptado con 2xx <b>no</b> se absorbe: el reenvío de ese 200 OK ya lo hace su propio temporizador, y una petición en un diálogo establecido suele ser un re-INVITE (poner en espera), no una retransmisión. Ese caso lo resuelve <code>onInvite()</code>.</td></tr>
+<tr><td class="c"><pre>
+    // Nothing to answer with. Fall through to the TU and let it re-process,
+    // which is what this path did before the transaction layer existed —
+    // strictly better than swallowing the request and sending nothing.
+    if (tx.msgLen == 0 || tx.msgTruncated) return false;</pre></td><td>Si no hay respuesta guardada (o se guardó truncada), se deja pasar al manejador.</td></tr>
+<tr><td class="c"><pre>
+    // §17.2.1 / §17.2.2: a retransmitted request is answered with the most
+    // recent response, and the TU is NOT re-run.
+    resend(tx);
+    return true;</pre></td><td>Retransmisión verdadera: <code>resend()</code> vuelve a mandar la última respuesta y se devuelve <code>true</code> para que el manejador no se ejecute.</td></tr>
+<tr><td class="c"><pre>  }
+  return false;
+}</pre></td><td>Ninguna transacción coincide: es una petición nueva.</td></tr>
+</table>
+
+<h3>7.5 El despacho por método</h3>
+
+<p>La tabla de manejadores se llena en <code>initHandlers()</code> (líneas 926–947), un <code>std::map</code> de cadena a función:</p>
+
+<table>
+<tr><th>Clave</th><th>Manejador</th><th>Qué es</th></tr>
+<tr><td><code>REGISTER</code></td><td><code>onRegister</code></td><td>Petición</td></tr>
+<tr><td><code>OPTIONS</code></td><td><code>onOptions</code></td><td>Petición</td></tr>
+<tr><td><code>CANCEL</code></td><td><code>onCancel</code></td><td>Petición</td></tr>
+<tr><td><code>INVITE</code></td><td><code>onInvite</code></td><td>Petición</td></tr>
+<tr><td><code>ACK</code></td><td><code>onAck</code></td><td>Petición</td></tr>
+<tr><td><code>BYE</code></td><td><code>onBye</code></td><td>Petición</td></tr>
+<tr><td><code>REFER</code>, <code>UPDATE</code>, <code>PRACK</code>, <code>MESSAGE</code>, <code>SUBSCRIBE</code></td><td><code>onRefer</code>, <code>onUpdate</code>, <code>onPrack</code>, <code>onMessage</code>, <code>onSubscribe</code></td><td>Peticiones</td></tr>
+<tr><td><code>TRYING</code>, <code>RINGING</code>, <code>SESSION_PROGRESS</code>, <code>OK</code>, <code>BUSY</code>, <code>UNAVAILABLE</code>, <code>REQUEST_TERMINATED</code>, <code>FINAL_FAILURE</code></td><td><code>onTrying</code>, <code>onRinging</code>, <code>onSessionProgress</code>, <code>onOk</code>, <code>onBusy</code>, <code>onUnavailable</code>, <code>onReqTerminated</code>, <code>onFinalFailure</code></td><td>Respuestas (100, 180, 183, 200, 486, 480, 487 y cualquier otro ≥ 300)</td></tr>
+</table>
+
+<p><code>INFO</code> no está en la tabla: <code>handle()</code> lo atiende antes (líneas 1303–1366), contesta 200 OK y pasa los dígitos DTMF al colector. El código que elige la clave y llama al manejador:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 1230–1378</p>
+<table class="ann">
+<tr><td class="c"><pre>    {
+
+    // Route responses by parsed numeric status code so dispatch is immune to
+    // reason-phrase variation (e.g. "486 Busy" vs "486 Busy Here"). Requests and
+    // anything without a status line fall back to the method/start-line token.
+    std::string handlerKey;</pre></td><td>Comentario: las respuestas se despachan por su <b>código numérico</b>, no por la frase, porque unos teléfonos dicen "486 Busy" y otros "486 Busy Here".</td></tr>
+<tr><td class="c"><pre>    auto status = request-&gt;getStatusInfo();
+    if (status.has_value())</pre></td><td><code>getStatusInfo()</code> devuelve el código si la línea de inicio es de respuesta.</td></tr>
+<tr><td class="c"><pre>    {
+      switch (status-&gt;code)
+      {
+        case 100: handlerKey = SipMessageTypes::TRYING;             break;
+        case 180: handlerKey = SipMessageTypes::RINGING;            break;
+        case 183: handlerKey = SipMessageTypes::SESSION_PROGRESS;   break;
+        case 200: handlerKey = SipMessageTypes::OK;                 break;
+        case 480: handlerKey = SipMessageTypes::UNAVAILABLE;        break;
+        case 486: handlerKey = SipMessageTypes::BUSY;               break;
+        case 487: handlerKey = SipMessageTypes::REQUEST_TERMINATED; break;</pre></td><td>Los códigos con manejador propio se convierten en su clave de la tabla (las constantes están en <code>src/SIP/SipMessageTypes.h</code>; por ejemplo <code>OK</code> es <code>"SIP/2.0 200 OK"</code>).</td></tr>
+<tr><td class="c"><pre>        // Anything else with a final code: one shared key, so a 4xx/5xx/6xx
+        // this table has no name for still reaches a handler. It used to
+        // fall through to the full status line, match nothing, and be
+        // dropped -- leaving a server-originated INVITE unACKed (RFC 3261
+        // §17.1.1.3) and its dialog pinned until a timeout that then sent
+        // an illegal post-final CANCEL. #889: any other 1xx (181, 182,
+        // 199, ...) takes the 183 key only so that a handler sees it:
+        // onSessionProgress() hands the trunk's to SipTrunk, which counts
+        // it as a provisional (the dialog is Proceeding) and nothing more:
+        // no early media and no ringing event. Any other is dropped, as
+        // before. Other 2xx codes keep the old behaviour.</pre></td><td>Comentario: cualquier otro código final cae en una clave común para que alguien lo atienda; antes se perdía y dejaba un INVITE sin ACK. Los 1xx desconocidos (181, 182, 199...) van al manejador de 183.</td></tr>
+<tr><td class="c"><pre>        default:
+          handlerKey = (status-&gt;code &gt;= 300) ? SipMessageTypes::FINAL_FAILURE
+            : (status-&gt;code &lt; 200) ? SipMessageTypes::SESSION_PROGRESS
+            : std::string(request-&gt;getType());
+          break;
+      }</pre></td><td>≥ 300 → <code>FINAL_FAILURE</code>; &lt; 200 → <code>SESSION_PROGRESS</code>; otros 2xx → la línea de estado.</td></tr>
+<tr><td class="c"><pre>    }
+    else
+    {
+      handlerKey = std::string(request-&gt;getType());
+    }</pre></td><td>Una petición usa su método como clave (<code>"REGISTER"</code>, <code>"INVITE"</code>...).</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 97 líneas: registro de respuestas 4xx en la cola de logs, anotación del CSeq visto en el diálogo (para que la central numere por encima sus propias peticiones) y el tratamiento especial de <code>INFO</code> con DTMF)</td></tr>
+<tr><td class="c"><pre>    else
+    {
+      auto it = _handlers.find(handlerKey);
+      if (it != _handlers.end())
+      {
+        it-&gt;second(std::move(request));
+      }
+    }</pre></td><td>Busca la clave en <code>_handlers</code> y, si existe, llama al manejador moviéndole el mensaje. Una clave sin manejador (un método desconocido) simplemente no hace nada.</td></tr>
+<tr><td class="c"><pre>    // Only needed when the request CREATED its session (an initial INVITE).
+    if (noteReq &amp;&amp; !noteSession &amp;&amp; handlerKey == SipMessageTypes::INVITE)
+      noteDialogCSeq(noteReq-&gt;getCallID(), noteCSeq, noteSource);
+    }   // !sdpRefused</pre></td><td>Si la petición era un INVITE que acaba de <b>crear</b> su sesión, se anota ahora su CSeq. Cierra el bloque de "no rechazado".</td></tr>
+</table>
+
+<h3>7.6 Fin de la pasada: envíos fuera del candado</h3>
+
+<p>Los manejadores nunca llaman a <code>sendto()</code> directamente: dejan pares (destino, mensaje) en <code>_outbox</code> y textos en <code>_logQueue</code> (con <code>queueLog()</code>). Al final de <code>handle()</code> se vacían esas colas a unos búferes de trabajo, se suelta el candado y solo entonces se imprime y se envía:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 1379–1478</p>
+<table class="ann">
+<tr><td class="c"><pre>
+    // Device-registry change detection: a REGISTER may have adopted a device,
+    // re-synced its extension, or flipped its online flag inside the Registrar
+    // machine — mirror the registry into the dashboard snapshot once per packet.
+    applyDeviceChange(_registrar.consumeDevicesChange());</pre></td><td>Un REGISTER puede haber adoptado o cambiado un dispositivo en el <code>Registrar</code>; aquí se copia ese cambio a la instantánea que lee el panel web.</td></tr>
+<tr><td class="c"><pre>
+    // Park-orbit change detection, same contract. Polling here (rather than
+    // making every mutating call site remember refreshParkSnapshot()) means a
+    // new park path cannot silently leave a stale row on the dashboard.
+    if (_park.consumeParkChanged())
+    {
+      refreshParkSnapshot();
+    }</pre></td><td>Igual para las órbitas de estacionamiento de llamadas.</td></tr>
+<tr><td class="c"><pre>
+    // BLF change detection: one pass after every handled packet covers
+    // registration appear/disappear, session create/transition/teardown.
+    // NOTIFYs land in _outbox and ride out with this pass (after unlock).
+    _blf.refresh();</pre></td><td>BLF (las teclas luminosas de estado de extensión): una pasada por paquete detecta cambios y deja los NOTIFY en <code>_outbox</code>.</td></tr>
+<tr><td class="c"><pre>
+    // #1092: a session this packet created or ended changes the emergency Call-ID set.
+    publishRateExemptions();
+    publishRegisteredSources();</pre></td><td>Actualiza las exenciones del límite de tasa (llamadas de emergencia y orígenes registrados), que <code>admitPacket()</code> lee sin tomar <code>_mutex</code>.</td></tr>
+<tr><td class="c"><pre>
+    // #462 (#284 rank 5): into the receive path's own persistent scratch.
+    // Safe without a lock of their own: handle() has exactly one production
+    // caller, the UDP receive loop (SipServer.cpp), so only that thread ever
+    // touches this pair.
+    drainPassLocked(_rxOutboxScratch, _rxLogScratch);</pre></td><td><code>drainPassLocked()</code> intercambia (<code>swap</code>) <code>_outbox</code> y <code>_logQueue</code> con los búferes de trabajo de la recepción, así ninguno pierde su capacidad reservada. Solo la tarea UDP usa ese par, por eso no necesita candado propio.</td></tr>
+<tr><td class="c"><pre>    _passThroughMsg = nullptr;
+    _noReplyInbound.reset();
+    arpRequest = _rxArpRequest;
+    _rxArpRequest = sockaddr_in{};
+  }</pre></td><td>Limpia los marcadores de la pasada y copia la petición de ARP pendiente (la pide <code>onRegister()</code> en modo Aprender). La llave de cierre destruye el <code>lock_guard</code>: <b>aquí se suelta <code>_mutex</code></b>.</td></tr>
+<tr><td class="c"><pre>
+  // Issue #24: logs are printed and the UDP sendto runs outside the lock.
+  flushPass(_rxOutboxScratch, _rxLogScratch);</pre></td><td>Comentario original (Issue #24): los logs se imprimen y el <code>sendto</code> de UDP se hace fuera del candado. Escribir a la consola o al socket puede bloquear; hacerlo con el candado tomado detendría a las demás tareas que lo necesitan (tick, HTTP, puentes de audio).</td></tr>
+<tr><td class="c"><pre>  // #864: if this one fails, a retransmission after kArpRequestWindow asks again.
+  if (arpRequest.sin_family == AF_INET) (void)ArpLookup::pdSendArpRequest(arpRequest);
+}</pre></td><td>La solicitud ARP también sale fuera del candado. Si falla, la retransmisión del teléfono la vuelve a pedir.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 43 líneas: <code>allowArpRequest()</code> (límite de solicitudes ARP), <code>drainPassLocked()</code> y <code>printLogs()</code>)</td></tr>
+<tr><td class="c"><pre>void RequestsHandler::flushPass(
+  std::vector&lt;std::pair&lt;sockaddr_in, std::shared_ptr&lt;SipMessage&gt;&gt;&gt;&amp; outScratch,
+  std::vector&lt;std::pair&lt;bool, std::string&gt;&gt;&amp; logScratch)
+{</pre></td><td><code>flushPass()</code> recibe los búferes ya separados del estado compartido.</td></tr>
+<tr><td class="c"><pre>  printLogs(logScratch);</pre></td><td>Imprime los logs: <code>true</code> va a <code>stderr</code>, <code>false</code> a <code>stdout</code>.</td></tr>
+<tr><td class="c"><pre>  for (auto&amp; event : outScratch)
+  {
+    _onHandled(event.first, std::move(event.second));
+  }</pre></td><td>Cada mensaje pendiente se entrega a <code>_onHandled</code>, que es <code>SipServer::onHandled()</code>: serializa y llama a <code>UdpServer::send()</code>.</td></tr>
+<tr><td class="c"><pre>  // clear() keeps the capacity, which is the whole point. The shared_ptrs were
+  // moved into _onHandled above, so nothing here still pins a pooled message.
+  outScratch.clear();
+  logScratch.clear();</pre></td><td><code>clear()</code> conserva la capacidad de los vectores; los <code>shared_ptr</code> ya se movieron, así que los objetos vuelven al pool.</td></tr>
+<tr><td class="c"><pre>  // #986: the pbx-911 Alert is staged by EmergencyNotifier::notify() under
+  // _mutex and sent here, unlocked, and after the call legs and the MESSAGEs
+  // above: its blocking syslog send must not sit in front of either.
+  _e911Notifier.flushStaged();
+}</pre></td><td>La alerta de emergencia por syslog se prepara bajo <code>_mutex</code> pero se envía aquí, sin candado y después de las llamadas, porque su envío es bloqueante.</td></tr>
+</table>
+
+<div class="note">Regla práctica para quien modifique un manejador: dentro de <code>onXxx()</code> ya se tiene <code>_mutex</code>. No llame a <code>_onHandled</code> ni a funciones de red bloqueantes; ponga los mensajes en <code>_outbox</code> y los textos en <code>queueLog()</code>. Como <code>_mutex</code> no es recursivo, tampoco llame a métodos públicos del <code>RequestsHandler</code> que vuelvan a tomarlo.</div>
+
+<h2 id="d-registro" data-part="Firmware">8. Registro de teléfonos: Aprender, Seguro y contraseñas</h2>
+
+<p>Para que un teléfono pueda llamar y recibir llamadas primero debe <b>registrarse</b>: mandar un REGISTER diciendo qué extensión es y dónde está. La central guarda ese "enlace" (extensión → IP:puerto) durante el tiempo que se le conceda. Este capítulo explica qué decide la central antes de aceptar un REGISTER, cómo funciona el desafío de contraseña (digest) y dónde se guardan las contraseñas.</p>
+
+<p>El registrador (<code>src/SIP/Registrar.hpp</code>) tiene dos modos (<code>Registrar::Mode</code>); el modo abierto que aceptaba todo fue retirado:</p>
+<ul>
+<li><b>Learn (Aprender)</b>: confianza en el primer uso (TOFU, <i>trust on first use</i>) más bloqueo por MAC. Un teléfono desconocido se adopta sin contraseña; cuando se le vuelve a ver con la misma MAC y la misma extensión, la extensión queda <b>bloqueada</b> a esa MAC. Los dispositivos <b>asegurados</b> (Secured) deben dar contraseña aun en este modo.</li>
+<li><b>Secure (Seguro)</b>: toda extensión debe tener contraseña guardada y presentarla con digest. Una extensión sin contraseña se rechaza.</li>
+</ul>
+
+<h3>8.1 El intercambio completo</h3>
+
+<pre>  Teléfono 101 (192.168.1.50)                         Central (192.168.1.10)
+        │                                                     │
+        │ REGISTER sip:192.168.1.10   CSeq: 1                 │
+        │ (sin Authorization)                                 │
+        │────────────────────────────────────────────────────▶│ admitSecure(): sin credenciales
+        │                                                     │ sendChallenge()
+        │ SIP/2.0 401 Unauthorized                            │
+        │ WWW-Authenticate: Digest realm="pocketdial",         │
+        │   nonce="&lt;hora en hex&gt;.&lt;HMAC&gt;", qop="auth",          │
+        │   algorithm=MD5                                     │
+        │◀────────────────────────────────────────────────────│
+        │                                                     │
+        │ el teléfono calcula:                                │
+        │   HA1 = MD5(101:pocketdial:secreto)                 │
+        │   HA2 = MD5(REGISTER:sip:192.168.1.10)              │
+        │   response = MD5(HA1:nonce:nc:cnonce:auth:HA2)      │
+        │                                                     │
+        │ REGISTER sip:192.168.1.10   CSeq: 2                 │
+        │ Authorization: Digest username="101",               │
+        │   realm="pocketdial", nonce="...", uri="sip:...",   │
+        │   response="...", qop=auth, nc=00000001, cnonce=".."│
+        │────────────────────────────────────────────────────▶│ validateNonce(), uri == Request-URI,
+        │                                                     │ verify() con el HA1 guardado,
+        │                                                     │ nc creciente (noteNonceUse)
+        │ SIP/2.0 200 OK                                      │
+        │ Contact: &lt;sip:101@192.168.1.50:5060&gt;;expires=3600    │
+        │◀────────────────────────────────────────────────────│ allocateClient(): enlace guardado
+</pre>
+
+<p>La contraseña nunca viaja por la red: el teléfono demuestra que la conoce calculando un hash que incluye el <b>nonce</b> (un valor de un solo uso que inventa la central) y la central repite el cálculo con el <b>HA1</b> que tiene guardado.</p>
+
+<h3>8.2 <code>onRegister()</code>: la decisión de admisión</h3>
+
+<p><code>RequestsHandler::onRegister()</code> (<code>src/SIP/RequestsHandler.cpp</code>, línea 1528) primero lee la extensión de la cabecera From y las expiraciones pedidas. Luego aplica tres rechazos que no dependen del modo: un AOR (la parte <code>101</code> de <code>sip:101@...</code>) con caracteres no válidos recibe <code>400 Bad Request</code> (líneas 1534–1543); los nombres de servicio internos <code>pbx</code>, <code>moh</code> y <code>server</code> reciben <code>403</code> (líneas 1561–1567); y las extensiones reservadas (777, 999, 888, 555, 440), de emergencia (911, 933) o con forma de número telefónico externo reciben <code>403</code> (líneas 1582–1588). Después viene la admisión por modo:</p>
+
+<p class="src">src/SIP/RequestsHandler.cpp, líneas 1590–1640</p>
+<table class="ann">
+<tr><td class="c"><pre>  // ── Registrar-mode admission (STAGE 2) ───────────────────────────────────────
+  // Every REGISTER is admitted by policy; there is no accept-everything mode
+  // (the open registrar is retired, #500).
+  //   Secure : digest-challenge + verify against the stored HA1 for this ext.
+  //   Learn  : TOFU + MAC-lock — adopt unknown devices, enforce secured ones.
+  // On Challenge the helper has already enqueued the 401 + WWW-Authenticate; on
+  // Reject we emit the 403 here from rejectReason. Either way a non-Accept stops.</pre></td><td>Comentario: no existe modo "aceptar todo". En Seguro se desafía y se verifica contra el HA1 guardado; en Aprender se adopta lo desconocido y se exige lo asegurado. Si el registrador ya mandó el 401, o si rechaza, aquí se termina.</td></tr>
+<tr><td class="c"><pre>  const std::string extStr(fromNumber);</pre></td><td>Copia la extensión a <code>std::string</code> (la vista apunta dentro del mensaje).</td></tr>
+<tr><td class="c"><pre>  {
+    std::string rejectReason;
+    Registrar::AuthDecision decision = Registrar::AuthDecision::Reject;</pre></td><td>La decisión empieza en <code>Reject</code>: si algo no la cambia, se rechaza.</td></tr>
+<tr><td class="c"><pre>    if (_registrar.getMode() == RegistrarMode::Secure)
+    {
+      decision = _registrar.admitSecure(data, extStr, rejectReason);
+    }</pre></td><td>Modo Seguro: todo lo decide <code>Registrar::admitSecure()</code>.</td></tr>
+<tr><td class="c"><pre>    else
+    {
+      // #487 review: Learn recognises a locked phone's own refresh on an ARP
+      // miss by the extension's live binding (same IP and port).
+      const auto now = std::chrono::steady_clock::now();
+      const auto bound = findClient(fromNumber);
+      const sockaddr_in&amp; src = data-&gt;getSource();
+      const bool fromBinding = bound.has_value() &amp;&amp; !bound.value()-&gt;isExpired(now) &amp;&amp;
+        bound.value()-&gt;getAddress().sin_addr.s_addr == src.sin_addr.s_addr &amp;&amp;
+        bound.value()-&gt;getAddress().sin_port == src.sin_port;
+      decision = _registrar.admitLearn(data, extStr, rejectReason, now, fromBinding);
+    }</pre></td><td>Modo Aprender: antes se averigua si el REGISTER viene exactamente de la IP y puerto del enlace vigente de esa extensión (<code>fromBinding</code>). Sirve para reconocer la renovación del propio teléfono cuando su MAC ya no está en la tabla ARP. Luego decide <code>admitLearn()</code>.</td></tr>
+<tr><td class="c"><pre>
+    if (decision == Registrar::AuthDecision::Challenge || decision == Registrar::AuthDecision::RetryLater)
+    {
+      // The registrar already enqueued the 401 (or a 503 + Retry-After: #515's
+      // adoption limit, #440's ARP miss on a locked extension).
+      return;
+    }</pre></td><td><code>Challenge</code> (401) o <code>RetryLater</code> (503 con <code>Retry-After</code>): la respuesta ya está en la cola; no hay nada más que hacer.</td></tr>
+<tr><td class="c"><pre>    if (decision == Registrar::AuthDecision::Drop)
+    {
+      // #864: no response; handle() ARPs the source after the pass, within
+      // the limits allowArpRequest() keeps.
+      if (allowArpRequest(data-&gt;getSource().sin_addr.s_addr, std::chrono::steady_clock::now()))
+        _rxArpRequest = data-&gt;getSource();
+      else
+        _learnArpRequestsLimited.fetch_add(1, std::memory_order_relaxed);
+      return;
+    }</pre></td><td><code>Drop</code>: no se contesta nada. Si el límite de <code>allowArpRequest()</code> lo permite, se guarda el origen en <code>_rxArpRequest</code> para que <code>handle()</code> envíe una solicitud ARP después de soltar el candado; el reenvío automático del teléfono encontrará ya su MAC.</td></tr>
+<tr><td class="c"><pre>    if (decision == Registrar::AuthDecision::Reject)
+    {
+      _registrar.sendForbidden(data, rejectReason.empty() ? "Forbidden" : rejectReason);
+      return;
+    }</pre></td><td><code>Reject</code>: se responde <code>403</code> con el motivo (por ejemplo "Extension Locked To Another Device").</td></tr>
+<tr><td class="c"><pre>    // decision == Accept → fall through to the normal binding path below.
+  }</pre></td><td><code>Accept</code>: se sigue al alta del enlace.</td></tr>
+</table>
+
+<p>Al aceptar (líneas 1642–1731): se busca la MAC del origen con <code>ArpLookup::pdLookupMac()</code>; si <code>Expires</code> es 0 se trata como baja (<code>unregisterClient()</code>); si no, el tiempo concedido se acota entre <code>MIN_EXPIRES</code> = 30 y <code>MAX_EXPIRES</code> = 3600 segundos (líneas 102–104), se guarda el enlace con <code>allocateClient()</code> (o se contesta <code>503</code> si la tabla de clientes está llena), un enlace nuevo dispara el "pitido de registro" (<code>_beeper.sendBeep()</code>) y se responde <code>200 OK</code> con un tag en To, el <code>Contact</code> del teléfono con <code>;expires=</code> concedido y las cabeceras de capacidades (<code>addCapabilityHeaders()</code>). El 200 va siempre a la dirección de origen del REGISTER.</p>
+
+<h3>8.3 El desafío: <code>sendChallenge()</code></h3>
+
+<p>Todas las respuestas del registrador se construyen clonando la petición (así conservan Via, From, To, Call-ID y CSeq, que la respuesta debe repetir) y se encolan con <code>_env.enqueue()</code>, que termina en el mismo <code>_outbox</code> del capítulo anterior.</p>
+
+<p class="src">src/SIP/Registrar.cpp, líneas 148–162</p>
+<table class="ann">
+<tr><td class="c"><pre>void Registrar::sendChallenge(const std::shared_ptr&lt;SipMessage&gt;&amp; data, bool stale)</pre></td><td><code>stale</code> indica al teléfono que su nonce caducó pero su contraseña era correcta, para que reintente sin preguntar al usuario.</td></tr>
+<tr><td class="c"><pre>{
+  auto response = _env.messageFromPool(data-&gt;toString(), data-&gt;getSource());
+  if (!response) return;   // pool exhausted: drop, peer retransmits (#101A)</pre></td><td>Toma un mensaje del pool con el texto de la petición; si el pool está agotado no se contesta (el teléfono reintentará).</td></tr>
+<tr><td class="c"><pre>  response-&gt;setHeader("SIP/2.0 401 Unauthorized");</pre></td><td>Cambia la línea de inicio a <code>401 Unauthorized</code>.</td></tr>
+<tr><td class="c"><pre>  response-&gt;clearBody();
+  response-&gt;setVia(sipwire::viaWithReceived(data-&gt;getVia(), data-&gt;getSource()));
+  response-&gt;setTo(std::string(data-&gt;getTo()) + ";tag=" + IDGen::GenerateID(9));</pre></td><td>Sin cuerpo; añade <code>received=</code> a la Via; pone un tag aleatorio de 9 caracteres en To.</td></tr>
+<tr><td class="c"><pre>  // Fresh stateless nonce per challenge; realm MUST match SipSecretStore::kRealm.
+  response-&gt;addHeader("WWW-Authenticate",
+    SipDigest::buildWwwAuthenticate(SipSecretStore::kRealm,
+      SipDigest::generateNonce(), stale));</pre></td><td>Añade <code>WWW-Authenticate</code> con el realm fijo <code>"pocketdial"</code> (<code>SipSecretStore::kRealm</code>) y un nonce nuevo. El comentario recuerda que el realm debe coincidir con el usado para calcular el HA1.</td></tr>
+<tr><td class="c"><pre>  response-&gt;syncContentLength();
+  _env.enqueue(data-&gt;getSource(), std::move(response));
+}</pre></td><td>Ajusta <code>Content-Length</code> y lo encola hacia el origen.</td></tr>
+</table>
+
+<h3>8.4 Modo Seguro: <code>admitSecure()</code></h3>
+
+<p class="src">src/SIP/Registrar.cpp, líneas 225–316</p>
+<table class="ann">
+<tr><td class="c"><pre>Registrar::AuthDecision Registrar::admitSecure(
+  const std::shared_ptr&lt;SipMessage&gt;&amp; data, const std::string&amp; ext, std::string&amp; outRejectReason)</pre></td><td>Entra la petición y la extensión; sale una decisión y, si se rechaza, el motivo.</td></tr>
+<tr><td class="c"><pre>{
+  // Secure mode: a provisioned extension MUST present a valid digest. An ext with
+  // NO stored secret is unprovisioned — reject with a clear reason (the SAFE
+  // default; "allow first-time" would defeat the point of secure mode).
+  auto ha1 = SipSecretStore::getHa1(ext);
+  if (!ha1.has_value())
+  {
+    outRejectReason = "Extension Not Provisioned";
+    _env.log("Secure REGISTER for unprovisioned ext " + ext + " rejected", true);
+    return AuthDecision::Reject;
+  }</pre></td><td>Sin HA1 guardado para la extensión no hay con qué verificar: se rechaza con "Extension Not Provisioned". Admitir "la primera vez" anularía el sentido del modo Seguro.</td></tr>
+<tr><td class="c"><pre>
+  SipDigest::DigestAuth auth;
+  std::string_view authHdr = data-&gt;getAuthorization();
+  if (authHdr.empty() || !SipDigest::parseAuthorization(std::string(authHdr), auth))
+  {
+    // No (parseable) credentials → challenge with a fresh nonce.
+    sendChallenge(data, /*stale=*/false);
+    return AuthDecision::Challenge;
+  }</pre></td><td>Si no hay cabecera <code>Authorization</code> o no se puede analizar como Digest, se manda el 401 con un nonce nuevo.</td></tr>
+<tr><td class="c"><pre>
+  // Validate the nonce we issued. A forged/garbage nonce is a hard re-challenge
+  // (not stale); an expired-but-ours nonce → challenge with stale=true so the
+  // phone silently retries.
+  bool expired = false;
+  if (!SipDigest::validateNonce(auth.nonce, &amp;expired))
+  {
+    sendChallenge(data, /*stale=*/expired);
+    return AuthDecision::Challenge;
+  }</pre></td><td>El nonce debe ser uno que emitió esta central. Si es falso o está corrupto se vuelve a desafiar sin <code>stale</code>; si es auténtico pero caducó, con <code>stale=true</code>.</td></tr>
+<tr><td class="c"><pre>
+  // #512 review (Crew, MEDIUM): the response hash covers auth.uri, not the
+  // Request-URI this request is actually routed on. Without this check one
+  // captured INVITE's credentials authorise a different destination for the
+  // nonce's whole lifetime. RFC 2617 §3.2.2.5: they must be the same URI.
+  // (nc/nonce reuse limits are #525.)</pre></td><td>Comentario: el hash cubre el campo <code>uri</code> de las credenciales, no el Request-URI real. Sin la comprobación siguiente, unas credenciales capturadas de una petición servirían para otro destino durante toda la vida del nonce.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 14 líneas: extrae el Request-URI de la línea de inicio (entre el primer y el segundo espacio) y, si no es igual a <code>auth.uri</code>, rechaza con "Credentials Not For This Request")</td></tr>
+<tr><td class="c"><pre>
+  // Recompute + constant-time compare. Method is REGISTER.
+  if (!SipDigest::verify(auth, *ha1, std::string(data-&gt;getType())))
+  {
+    outRejectReason = "Bad Credentials";
+    _env.log("Secure REGISTER for ext " + ext + " failed digest verify", true);
+    return AuthDecision::Reject;
+  }</pre></td><td>Recalcula la respuesta esperada con el HA1 guardado y el método de la petición, y la compara en tiempo constante (<code>SipDigest::verify()</code>). Si no coincide: <code>403</code> "Bad Credentials".</td></tr>
+<tr><td class="c"><pre>
+  // Issue #525: the credentials are right, but have they been used before?
+  // With qop=auth each request carries nc, which must rise per nonce. A
+  // repeat is answered with a stale challenge, not a 403: the genuine phone
+  // silently retries with a fresh nonce (it has the password), a replayer
+  // cannot, and no one is locked out or told anything. Legacy RFC 2069
+  // credentials carry no nc and are not checked here (their replay window is
+  // the nonce's 5-minute lifetime, as before).</pre></td><td>Comentario (Issue #525): aunque las credenciales sean correctas, ¿ya se usaron? Con <code>qop=auth</code> cada petición lleva <code>nc</code> (contador de uso del nonce), que debe subir. Una repetición se contesta con un desafío <code>stale</code>, no con 403: el teléfono legítimo reintenta solo; quien repite un paquete capturado no puede.</td></tr>
+<tr><td class="c"><pre>  if (!auth.nc.empty())
+  {
+    // #525 review: strict -- an RFC 2617 nc-value is exactly 8 hex digits.
+    bool ncValid = auth.nc.size() == 8;</pre></td><td>Solo si viene <code>nc</code>; debe tener exactamente 8 dígitos hexadecimales.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 9 líneas: convierte <code>nc</code> de hexadecimal a número, invalidándolo si tiene un carácter no hexadecimal)</td></tr>
+<tr><td class="c"><pre>    if (!ncValid || !noteNonceUse(auth.nonce, static_cast&lt;uint32_t&gt;(nc), std::chrono::steady_clock::now()))
+    {
+      _env.log("Secure " + std::string(data-&gt;getType()) + " for ext " + ext +
+        ": digest nonce/nc already used, re-challenged (#525)", true);
+      sendChallenge(data, /*stale=*/true);
+      return AuthDecision::Challenge;
+    }</pre></td><td><code>noteNonceUse()</code> guarda, por nonce, el último <code>nc</code> visto en una tabla fija <code>_nonceUses</code>; si el nuevo no es mayor, es una repetición y se desafía otra vez con <code>stale=true</code>.</td></tr>
+<tr><td class="c"><pre>  }
+
+  return AuthDecision::Accept;
+}</pre></td><td>Todo correcto: se acepta.</td></tr>
+</table>
+
+<h3>8.5 Modo Aprender: <code>admitLearn()</code> y el bloqueo por MAC</h3>
+
+<p>La idea de Aprender es: identificar al teléfono por su <b>dirección MAC</b>, que la central obtiene de la tabla ARP de lwIP con <code>ArpLookup::pdLookupMac()</code> a partir de la IP de origen. Solo funciona para teléfonos en la misma subred (un teléfono detrás de un router nunca aparece en la tabla ARP; para esos hay que usar Seguro). El comentario largo al inicio de la función (líneas 364–395) resume todas las reglas; este es el código de la primera mitad:</p>
+
+<p class="src">src/SIP/Registrar.cpp, líneas 396–467</p>
+<table class="ann">
+<tr><td class="c"><pre>  auto lockedElsewhere = [&amp;](const std::string&amp; selfMac) -&gt; const std::string* {
+    for (const auto&amp; [m, rec] : _devices)
+    {
+      if (rec.extension != ext || m == selfMac) continue;
+      if (rec.state == DeviceState::Secured || (rec.locked &amp;&amp; !rec.shared)) return &amp;m;
+    }
+    return nullptr;
+  };</pre></td><td>Lambda auxiliar: ¿hay otro dispositivo (MAC distinta de <code>selfMac</code>) que tenga esta extensión asegurada, o bloqueada y no compartida? Devuelve la MAC del dueño o <code>nullptr</code>.</td></tr>
+<tr><td class="c"><pre>
+  auto macOpt = ArpLookup::pdLookupMac(data-&gt;getSource());</pre></td><td>Busca la MAC del origen en la tabla ARP.</td></tr>
+<tr><td class="c"><pre>  if (!macOpt.has_value())
+  {
+    // #507 finding 1: a Secured extension is AUTHENTICATED, never waved
+    // through on a miss. etharp only knows on-link hosts, so an off-subnet or
+    // never-ARP'd source always misses (and the host build's lookup always
+    // does). The real phone has its credentials, so this breaks nothing that
+    // works -- and unlike the retry below, it lets an off-subnet Secured phone
+    // register at all.
+    if (isExtensionSecured(ext))
+    {
+      return admitSecure(data, ext, outRejectReason);
+    }</pre></td><td><b>Sin MAC</b> y la extensión está asegurada: nunca se acepta "a ciegas"; se exige digest igual que en modo Seguro.</td></tr>
+<tr><td class="c"><pre>    if (const std::string* owner = lockedElsewhere(std::string()))
+    {
+      if (fromRegisteredAddress)
+      {
+        // #487 review: the owner's own refresh. lwIP's ARP entries age
+        // out, and churn when the table is near the phone count (10 by
+        // default; see the top-level CMakeLists.txt), so a locked phone
+        // can miss. The binding at
+        // this exact IP:port was made by a REGISTER the lock admitted, so
+        // this admits no more than an ARP hit on the owner's IP would.
+        // Nothing is recorded and the lock is unchanged; a Secured
+        // extension never gets here (admitSecure above).
+        return AuthDecision::Accept;
+      }</pre></td><td>Sin MAC, la extensión está bloqueada a otro dispositivo, pero el REGISTER viene de la IP:puerto del enlace vigente: es la renovación del propio dueño (su entrada ARP pudo haber caducado). Se acepta sin tocar nada.</td></tr>
+<tr><td class="c"><pre>      // #864: on this subnet the owner's ARP entry may simply have aged out:
+      // lwIP keeps an unused one 300 s, and after a reboot nothing refreshes
+      // it. A 503 ends the phone's transaction, and a phone that ignores
+      // Retry-After came back after the entry had aged out again, for hours.
+      // So answer nothing: the caller ARPs the source once _mutex is released,
+      // and the phone's UDP retransmission of this REGISTER (RFC 3261
+      // §17.1.2.2, from T1 = 500 ms) resolves and is checked like any other.
+      if (ArpLookup::pdIsOnLink(data-&gt;getSource()))
+      {
+        _env.log("Learn REGISTER ext " + ext + ": ARP miss on an extension locked to " +
+          *owner + ", ARPing the source for its retransmission");
+        return AuthDecision::Drop;   // nothing sent
+      }</pre></td><td>Sin MAC y el origen está en la misma subred (<code>pdIsOnLink</code>): no se contesta (<code>Drop</code>). <code>onRegister()</code> pedirá ARP y la retransmisión del teléfono, a los 500 ms, ya podrá verificarse. Un 503 no servía: hay teléfonos que ignoran <code>Retry-After</code>.</td></tr>
+<tr><td class="c"><pre>      // Off this subnet no ARP reply can come. A 403 here would lock the real
+      // phone out; accepting would let anyone off-link take the extension. Ask
+      // for a retry instead.
+      _env.log("Learn REGISTER ext " + ext + ": ARP miss on an extension locked to " +
+        *owner + ", asking for a retry");
+      sendRetryLater(data, kLockedArpMissRetrySeconds);
+      return AuthDecision::RetryLater;   // response already enqueued
+    }</pre></td><td>Sin MAC y fuera de la subred: no puede llegar respuesta ARP. Ni 403 (bloquearía al teléfono real) ni aceptar (cualquiera tomaría la extensión): <code>503</code> con <code>Retry-After</code> de <code>kLockedArpMissRetrySeconds</code> (5 s).</td></tr>
+<tr><td class="c"><pre>    // Cache miss (or host). Accept now; the server's 200 OK + beep + OPTIONS
+    // populates the ARP cache so the NEXT REGISTER resolves. Do NOT hard-fail --
+    // that would brick the very first registration.
+    _env.log("Learn REGISTER ext " + ext + ": ARP miss, deferring MAC-lock");
+    return AuthDecision::Accept;
+  }</pre></td><td>Sin MAC y la extensión no está protegida: se acepta y se pospone el bloqueo. Rechazar aquí impediría el primer registro de cualquier teléfono; el 200 OK y el tráfico siguiente llenarán la tabla ARP.</td></tr>
+<tr><td class="c"><pre>  const std::string mac = ArpLookup::toHex12(*macOpt);</pre></td><td>Con MAC: se pasa a 12 caracteres hexadecimales en minúsculas.</td></tr>
+<tr><td class="c"><pre>
+  if (const std::string* owner = lockedElsewhere(mac))
+  {
+    outRejectReason = "Extension Locked To Another Device";
+    _env.log("Learn REGISTER ext " + ext + " from " + mac +
+      " rejected: locked to " + *owner, true);
+    return AuthDecision::Reject;
+  }</pre></td><td>Si la extensión está asegurada o bloqueada a <b>otra</b> MAC: <code>403</code> "Extension Locked To Another Device" (antisuplantación).</td></tr>
+</table>
+
+<p>La segunda mitad (líneas 469–601) maneja tres casos más:</p>
+<ul>
+<li><b>MAC desconocida</b> (líneas 469–531): se adopta. Si la tabla está llena (<code>POCKETDIAL_MAX_CLIENTS</code>) se expulsa el registro aprendido más viejo no bloqueado (<code>oldestEvictable()</code>), o se rechaza con "Device Table Full" si todos están bloqueados. Cada adopción gasta un token de una cubeta de <code>kAdoptBurst</code> = 4 que recupera uno cada <code>kAdoptRefill</code> = 15 s; sin tokens se contesta 503 con <code>Retry-After</code>. Se crea un <code>DeviceRecord</code> en estado <code>Learned</code>, sin bloquear, con su número de orden <code>seq</code> y la hora en que se vio, y se guarda en NVS (<code>persistDevices()</code>).</li>
+<li><b>MAC conocida y asegurada</b> (líneas 533–544): se exige digest con <code>admitSecure()</code> sin tocar antes el registro.</li>
+<li><b>MAC conocida con otra extensión</b> (líneas 546–579): si está bloqueada, se admite la otra extensión como TOFU y el bloqueo se queda; si no, la MAC se marca <code>shared</code> (varios teléfonos detrás de una NAT comparten la MAC del router) y una MAC compartida nunca se bloquea.</li>
+<li><b>MAC conocida, misma extensión</b> (líneas 581–601): se <b>bloquea</b> (<code>rec.locked = true</code>) si no hay un dispositivo adoptado antes con esa extensión (gana el primer reclamo) y si han pasado al menos <code>kLockMinAge</code> = 30 s desde que se vio por primera vez, para que dos REGISTER seguidos no basten.</li>
+</ul>
+
+<h4>Asegurar y olvidar dispositivos</h4>
+
+<p>Desde el panel, el operador puede promover un dispositivo a <b>Secured</b> o borrarlo. Ambas funciones aceptan una MAC o una extensión; <code>findDevice()</code> (líneas 606–633) resuelve la extensión al registro que realmente la tiene (asegurado, luego bloqueado, luego el más antiguo).</p>
+
+<p class="src">src/SIP/Registrar.cpp, líneas 664–711</p>
+<table class="ann">
+<tr><td class="c"><pre>bool Registrar::secure(const std::string&amp; macOrExt)
+{
+  bool changed = false;
+  auto it = findDevice(macOrExt);
+  if (it != _devices.end())</pre></td><td><code>secure()</code>: devuelve si algo cambió. Busca el dispositivo.</td></tr>
+<tr><td class="c"><pre>  {
+    // Footgun guard: promoting a device to Secured makes admitSecure() demand a
+    // digest for it. If the extension has NO stored secret, that would lock the
+    // phone out on its next REGISTER ("Extension Not Provisioned"). Refuse, and
+    // tell the operator to assign a secret first.
+    if (!SipSecretStore::hasSecret(it-&gt;second.extension))
+    {
+      _env.log("secureDevice: ext " + it-&gt;second.extension +
+        " has no SIP secret — assign one before securing", true);
+    }</pre></td><td>Protección contra un error del operador: si la extensión no tiene contraseña guardada, asegurarla haría que su siguiente REGISTER fallara con "Extension Not Provisioned". Se niega y se registra el motivo: primero hay que asignar una contraseña.</td></tr>
+<tr><td class="c"><pre>    else
+    {
+      if (it-&gt;second.state != DeviceState::Secured)
+      {
+        it-&gt;second.state = DeviceState::Secured;
+        persistDevices();
+        changed = true;
+        noteChange(Change::Structural);
+      }
+      _env.log("Device " + it-&gt;first + " (ext " + it-&gt;second.extension + ") secured");
+    }
+  }</pre></td><td>Con contraseña: el estado pasa a <code>Secured</code>, se guarda en NVS y se avisa del cambio al panel (<code>noteChange</code>). A partir de aquí <code>admitLearn()</code> exige digest a este dispositivo.</td></tr>
+<tr><td class="c"><pre>  else
+  {
+    _env.log("secureDevice: no adopted device for '" + macOrExt + "'", true);
+  }
+  return changed;
+}</pre></td><td>No hay dispositivo adoptado con esa MAC o extensión.</td></tr>
+<tr><td class="c"><pre>
+bool Registrar::forget(const std::string&amp; macOrExt)
+{
+  auto it = findDevice(macOrExt);
+  if (it == _devices.end())
+  {
+    _env.log("forgetDevice: no adopted device for '" + macOrExt + "'", true);
+    return false;
+  }</pre></td><td><code>forget()</code>: si no existe, se registra y devuelve <code>false</code>.</td></tr>
+<tr><td class="c"><pre>  _env.log("Device " + it-&gt;first + " (ext " + it-&gt;second.extension + ") forgotten");
+  _devices.erase(it);
+  persistDevices();
+  noteChange(Change::Structural);
+  return true;
+}</pre></td><td>Borra el registro (asegurado o no), lo guarda y avisa. El siguiente REGISTER de ese teléfono se tratará como el de un desconocido.</td></tr>
+</table>
+
+<p><code>forgetLearned()</code> (líneas 713–726) borra de una vez todos los registros en estado <code>Learned</code> y deja los asegurados.</p>
+
+<h3>8.6 Digest: nonce, cálculo y verificación</h3>
+
+<p><code>src/Helpers/SipDigest.cpp</code> contiene una implementación propia de MD5 y HMAC-MD5 y las funciones del lado servidor (y, más abajo, del lado cliente, que usa la troncal). Las funciones que usa el registrador:</p>
+
+<p class="src">src/Helpers/SipDigest.cpp, líneas 506–587</p>
+<table class="ann">
+<tr><td class="c"><pre>  std::string buildWwwAuthenticate(const std::string&amp; realm,
+                                   const std::string&amp; nonce,
+                                   bool stale)
+  {
+    std::string out = "Digest realm=\"" + realm + "\", nonce=\"" + nonce +
+                      "\", qop=\"auth\", algorithm=MD5";</pre></td><td>Construye el valor de <code>WWW-Authenticate</code>: realm, nonce, <code>qop="auth"</code> y <code>algorithm=MD5</code>.</td></tr>
+<tr><td class="c"><pre>    if (stale)
+    {
+      out += ", stale=true";
+    }
+    return out;
+  }</pre></td><td>Si el nonce anterior solo caducó, añade <code>stale=true</code>.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 33 líneas: <code>parseAuthorization()</code>: con el analizador común <code>scanDigestParams()</code> lee <code>username</code>, <code>realm</code>, <code>nonce</code>, <code>uri</code>, <code>response</code>, <code>qop</code>, <code>nc</code>, <code>cnonce</code>, <code>algorithm</code> y <code>opaque</code>; exige que haya <code>username</code> y <code>response</code>)</td></tr>
+<tr><td class="c"><pre>  std::string computeHa1(const std::string&amp; ext,
+                         const std::string&amp; realm,
+                         const std::string&amp; secret)
+  {
+    return md5Hex(ext + ":" + realm + ":" + secret);
+  }</pre></td><td>HA1 = MD5(extensión:realm:secreto), en hexadecimal.</td></tr>
+<tr><td class="c"><pre>
+  std::string computeResponse(const std::string&amp; ha1,
+                              const std::string&amp; method,
+                              const std::string&amp; uri,
+                              const std::string&amp; nonce,
+                              const std::string&amp; nc,
+                              const std::string&amp; cnonce,
+                              const std::string&amp; qop)
+  {
+    std::string ha2 = md5Hex(method + ":" + uri);</pre></td><td>HA2 = MD5(método:uri).</td></tr>
+<tr><td class="c"><pre>    if (qop.empty())
+    {
+      // Legacy RFC 2069: response = MD5(HA1:nonce:HA2).
+      return md5Hex(ha1 + ":" + nonce + ":" + ha2);
+    }</pre></td><td>Sin <code>qop</code> (RFC 2069, teléfonos antiguos): response = MD5(HA1:nonce:HA2).</td></tr>
+<tr><td class="c"><pre>    // RFC 2617 qop="auth": MD5(HA1:nonce:nc:cnonce:qop:HA2).
+    return md5Hex(ha1 + ":" + nonce + ":" + nc + ":" + cnonce + ":" + qop + ":" + ha2);
+  }</pre></td><td>Con <code>qop="auth"</code> (RFC 2617): response = MD5(HA1:nonce:nc:cnonce:qop:HA2).</td></tr>
+<tr><td class="c"><pre>
+  bool verify(const DigestAuth&amp; auth,
+              const std::string&amp; ha1,
+              const std::string&amp; method)
+  {</pre></td><td><code>verify()</code> recibe las credenciales analizadas, el HA1 guardado y el método.</td></tr>
+<tr><td class="c"><pre>    if (auth.response.empty() || ha1.empty())
+    {
+      return false;
+    }</pre></td><td>Sin respuesta o sin HA1 no hay nada que comparar.</td></tr>
+<tr><td class="c"><pre>    std::string expected = computeResponse(ha1, method, auth.uri, auth.nonce,
+                                            auth.nc, auth.cnonce, auth.qop);
+    return constantTimeEquals(expected, auth.response);
+  }</pre></td><td>Calcula la respuesta esperada y la compara con <code>constantTimeEquals()</code> (líneas 287–303), que recorre todos los bytes aunque encuentre una diferencia, para no filtrar por el tiempo de respuesta cuántos caracteres acertó un atacante.</td></tr>
+</table>
+
+<p>El nonce no se guarda en ninguna tabla: es <b>sin estado</b>. Lleva dentro la hora en que se emitió y una firma HMAC-MD5 de esa hora con un secreto aleatorio de 32 bytes que se genera en cada arranque (<code>nonceServerSecret()</code>, líneas 305–316; <code>nonceTag()</code>, líneas 593–600). Reiniciar la central invalida todos los nonces pendientes; los teléfonos simplemente reciben un nuevo 401.</p>
+
+<p class="src">src/Helpers/SipDigest.cpp, líneas 631–676</p>
+<table class="ann">
+<tr><td class="c"><pre>  std::string nonceAt(uint64_t ts)
+  {
+    return toHexU64(ts) + "." + nonceTag(ts);
+  }</pre></td><td>Formato del nonce: 16 dígitos hexadecimales de la hora en milisegundos, un punto y la firma HMAC.</td></tr>
+<tr><td class="c"><pre>
+  std::string generateNonce()
+  {
+    return nonceAt(nowMs());
+  }</pre></td><td><code>generateNonce()</code> usa la hora monótona actual (<code>steady_clock</code>).</td></tr>
+<tr><td class="c"><pre>
+  bool validateNonce(const std::string&amp; nonce, bool* expiredOut, uint64_t ttlMs)
+  {
+    if (expiredOut) *expiredOut = false;
+</pre></td><td><code>validateNonce()</code>: devuelve si el nonce es válido y, por separado, si caducó.</td></tr>
+<tr><td class="c"><pre>    size_t dot = nonce.find('.');
+    if (dot == std::string::npos)
+    {
+      return false;
+    }</pre></td><td>Sin punto no es un nonce nuestro.</td></tr>
+<tr><td class="c"><pre>    std::string_view nonceView(nonce);
+    std::string_view tsHex = nonceView.substr(0, dot);
+    std::string_view tag = nonceView.substr(dot + 1);
+
+    uint64_t ts = 0;
+    if (!fromHexU64(tsHex, ts))
+    {
+      return false;
+    }</pre></td><td>Separa la hora y la firma, y convierte la hora de hexadecimal.</td></tr>
+<tr><td class="c"><pre>
+    // Integrity: recompute the tag and constant-time compare.
+    if (!constantTimeEquals(nonceTag(ts), std::string(tag)))
+    {
+      return false; // forged / corrupt — NOT stale
+    }</pre></td><td>Recalcula la firma de esa hora y la compara en tiempo constante. Si no coincide es falso o corrupto (no "caducado").</td></tr>
+<tr><td class="c"><pre>
+    // Freshness. The clock is monotonic, so within one boot ts &lt;= now always.
+    // A stamp ahead of now is from before a reboot (the clock restarted); it
+    // can only verify if the secret repeated (weak entropy, #420). Refuse it
+    // outright, never clamp it to age 0 (#584 review).
+    uint64_t now = nowMs();
+    if (ts &gt; now) return false;</pre></td><td>Una hora mayor que la actual viene de antes de un reinicio: se rechaza.</td></tr>
+<tr><td class="c"><pre>    uint64_t age = now - ts;
+    bool expired = age &gt; ttlMs;
+    if (expiredOut) *expiredOut = expired;
+    return !expired;
+  }</pre></td><td>Caduca si su edad supera <code>ttlMs</code>, que por omisión es <code>kNonceTtlMs</code> = 5 minutos (<code>SipDigest.hpp</code>, línea 117).</td></tr>
+</table>
+
+<h3>8.7 Dónde se guardan las contraseñas: <code>SipSecretStore</code></h3>
+
+<p>La central no puede guardar un hash de un solo sentido de la contraseña (como hace con el PIN de administración), porque para verificar digest necesita el HA1. Por eso <code>src/Helpers/SipSecretStore.cpp</code> guarda <b>HA1 = MD5(ext:pocketdial:secreto)</b>, nunca la contraseña en claro. El encabezado (<code>SipSecretStore.hpp</code>) advierte que el HA1 equivale a la contraseña para suplantar esa extensión, y que la NVS no va cifrada por omisión.</p>
+
+<p>Distribución en NVS: espacio de nombres <code>"sipauth"</code>; una clave <code>"ext_" + extensión</code> por extensión (las claves NVS tienen máximo 15 caracteres, por eso la extensión tiene máximo <code>kMaxExtLen</code> = 11), con el HA1 como cadena de 32 caracteres hexadecimales; y una clave <code>"idx"</code> con la lista de extensiones con contraseña, separadas por salto de línea. En la compilación para PC el almacén es un <code>std::map</code> en memoria. Todos los accesos toman <code>storeMutex()</code>.</p>
+
+<p class="src">src/Helpers/SipSecretStore.cpp, líneas 194–247</p>
+<table class="ann">
+<tr><td class="c"><pre>  bool setSecret(const std::string&amp; ext, const std::string&amp; plaintextSecret)
+  {
+    if (!isValidExt(ext) || plaintextSecret.empty())
+    {
+      return false;
+    }
+    return setHa1(ext, SipDigest::computeHa1(ext, kRealm, plaintextSecret));
+  }</pre></td><td><code>setSecret()</code>: valida la extensión (letras, dígitos, <code>.</code>, <code>-</code>, <code>_</code>, máximo 11) y que el secreto no esté vacío, calcula el HA1 con el realm fijo y lo guarda con <code>setHa1()</code>. El secreto en claro no se guarda en ningún lado.</td></tr>
+<tr><td class="c"><pre>
+  bool isValidHa1Entry(const std::string&amp; ext, const std::string&amp; ha1)
+  {
+    return isValidExt(ext) &amp;&amp; isValidHa1(ha1);
+  }</pre></td><td>Validación pública de una pareja (extensión, HA1), usada al importar respaldos.</td></tr>
+<tr><td class="c"><pre>
+  bool setHa1(const std::string&amp; ext, const std::string&amp; ha1)
+  {
+    if (!isValidExt(ext) || !isValidHa1(ha1))
+    {
+      return false;
+    }</pre></td><td><code>setHa1()</code> exige que el HA1 tenga 32 caracteres hexadecimales en minúsculas.</td></tr>
+<tr><td class="c"><pre>
+    std::lock_guard&lt;std::mutex&gt; lock(storeMutex());</pre></td><td>Toma el candado del almacén.</td></tr>
+<tr><td class="c"><pre>
+#if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO)
+    nvs_handle_t h;
+    if (nvs_open(kNamespace, NVS_READWRITE, &amp;h) != ESP_OK)
+    {
+      return false;
+    }</pre></td><td>Abre el espacio <code>"sipauth"</code> en modo lectura/escritura.</td></tr>
+<tr><td class="c"><pre>    bool ok = (nvs_set_str(h, nvsKeyFor(ext).c_str(), ha1.c_str()) == ESP_OK);</pre></td><td>Escribe el HA1 en la clave <code>ext_&lt;extensión&gt;</code>.</td></tr>
+<tr><td class="c"><pre>    if (ok &amp;&amp; !indexAddLocked(h, ext))
+    {
+      // #484 review finding 3: a secret the index does not list would
+      // authenticate yet be invisible to securedExtensions() -- and so drop
+      // out of the next export. Undo the key rather than leave that state.
+      (void)nvs_erase_key(h, nvsKeyFor(ext).c_str());
+      (void)nvs_commit(h);
+      ok = false;
+    }</pre></td><td>Añade la extensión al índice <code>"idx"</code>. Si eso falla, borra la clave recién escrita: una contraseña que no esté en el índice autenticaría pero no aparecería en la exportación.</td></tr>
+<tr><td class="c"><pre>    else if (ok)
+    {
+      ok = (nvs_commit(h) == ESP_OK);
+    }</pre></td><td>Confirma la escritura con <code>nvs_commit()</code>.</td></tr>
+<tr><td class="c"><pre>    nvs_close(h);
+    if (ok)
+    {
+      ha1Cache()[ext] = ha1;   // keep the RAM cache coherent with NVS
+    }
+    return ok;</pre></td><td>Cierra y, solo si todo salió bien, actualiza la caché en RAM.</td></tr>
+<tr><td class="c"><pre>#else
+    hostMap()[ext] = ha1;
+    return true;
+#endif
+  }</pre></td><td>En PC, el mapa en memoria es el almacén.</td></tr>
+</table>
+
+<p class="src">src/Helpers/SipSecretStore.cpp, líneas 273–348</p>
+<table class="ann">
+<tr><td class="c"><pre>  std::optional&lt;std::string&gt; generateSecret(const std::string&amp; ext)
+  {
+    if (!isValidExt(ext))
+    {
+      return std::nullopt;
+    }</pre></td><td><code>generateSecret()</code>: valida la extensión.</td></tr>
+<tr><td class="c"><pre>    std::string secret = makeRandomSecret(kGeneratedSecretLen);
+    if (secret.empty() || !setSecret(ext, secret))
+    {
+      return std::nullopt;
+    }
+    return secret;
+  }</pre></td><td>Genera 24 caracteres (<code>kGeneratedSecretLen</code>) con <code>makeRandomSecret()</code>, que usa el generador por hardware <code>esp_random()</code> y un alfabeto de 54 símbolos sin caracteres ambiguos (sin 0/O/1/I/l), con muestreo por rechazo para no sesgar (líneas 249–271): unos 138 bits de entropía. Lo guarda con <code>setSecret()</code> y devuelve el secreto en claro, que es la única vez que existe.</td></tr>
+<tr><td class="c"><pre>  …</pre></td><td>(se omiten 15 líneas: <code>warmCache()</code>: al arrancar carga en RAM el HA1 de todas las extensiones del índice)</td></tr>
+<tr><td class="c"><pre>  std::optional&lt;std::string&gt; getHa1(const std::string&amp; ext)
+  {
+    if (!isValidExt(ext))
+    {
+      return std::nullopt;
+    }
+
+    std::lock_guard&lt;std::mutex&gt; lock(storeMutex());
+</pre></td><td><code>getHa1()</code>: valida y toma el candado.</td></tr>
+<tr><td class="c"><pre>#if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO)
+    // RAM cache first — the hot path (a secured phone re-REGISTERing) never
+    // touches flash after the first lookup for that extension.
+    {
+      auto cit = ha1Cache().find(ext);
+      if (cit != ha1Cache().end())
+      {
+        return cit-&gt;second;
+      }
+    }</pre></td><td>Primero la caché en RAM: un teléfono asegurado que renueva su registro no lee la flash.</td></tr>
+<tr><td class="c"><pre>    nvs_handle_t h;
+    if (nvs_open(kNamespace, NVS_READONLY, &amp;h) != ESP_OK)
+    {
+      return std::nullopt;
+    }</pre></td><td>Si no está, abre NVS en modo solo lectura.</td></tr>
+<tr><td class="c"><pre>    char buf[64] = {0};
+    size_t len = sizeof(buf);
+    esp_err_t err = nvs_get_str(h, nvsKeyFor(ext).c_str(), buf, &amp;len);
+    nvs_close(h);
+    if (err == ESP_OK &amp;&amp; buf[0] != '\0')
+    {
+      ha1Cache()[ext] = buf;   // warm the cache for subsequent REGISTERs
+      return std::string(buf);
+    }
+    return std::nullopt;</pre></td><td>Lee la clave; si existe, la guarda en caché y la devuelve.</td></tr>
+<tr><td class="c"><pre>#else
+    auto it = hostMap().find(ext);
+    if (it != hostMap().end())
+    {
+      return it-&gt;second;
+    }
+    return std::nullopt;
+#endif
+  }</pre></td><td>En PC, búsqueda en el mapa.</td></tr>
+<tr><td class="c"><pre>
+  bool hasSecret(const std::string&amp; ext)
+  {
+    return getHa1(ext).has_value();
+  }</pre></td><td><code>hasSecret()</code> es simplemente "¿hay HA1?". Lo usa <code>Registrar::secure()</code> para negarse a asegurar una extensión sin contraseña.</td></tr>
+</table>
+
+<p><code>clearSecret()</code> (líneas 350–382) borra la clave con <code>nvs_erase_key()</code> (que no exista no es error), quita la extensión del índice, confirma y <b>siempre</b> borra la copia en caché para que un HA1 viejo no siga autenticando. <code>clearAll()</code> (líneas 384–411) borra todo el espacio <code>"sipauth"</code> con <code>nvs_erase_all()</code>.</p>
+
+<h3>8.8 La ruta de Central Phone: <code>POST /api/registrar/secret</code></h3>
+
+<p>Antes de Central Phone no había forma de darle contraseña a una extensión desde el panel. La ruta se registra en <code>src/Helpers/HttpServer.cpp</code> (líneas 1702–1712) detrás de <code>requireAdmin()</code>, es decir, exige sesión de administrador. El comentario de la ruta explica que asegurar el dispositivo sigue siendo un paso aparte (<code>/api/registrar/device</code> con <code>action=secure</code>), de modo que se puede escribir la contraseña en el teléfono antes de que el registrador empiece a exigirla. El cuerpo llega como formulario (<code>action=...&amp;extension=...&amp;secret=...</code>).</p>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 6007–6052</p>
+<table class="ann">
+<tr><td class="c"><pre>void HttpServer::sendApiRegistrarSecret(int sock, const std::string&amp; body)
+{
+  // central-phone. action=set&amp;extension=E&amp;secret=S stores HA1 for a typed secret
+  // (8-64 printable ASCII characters, no spaces); action=generate&amp;extension=E
+  // draws one from the CSPRNG and answers it, the only time it can be read, since
+  // only HA1 is kept; action=clear&amp;extension=E removes it, refused while a device
+  // on E is Secured, because that phone would then be shut out. The secret is
+  // never logged.</pre></td><td>Recibe el socket del cliente HTTP y el cuerpo. El comentario resume las tres acciones: <code>set</code> guarda el HA1 de un secreto escrito (8 a 64 caracteres ASCII imprimibles, sin espacios); <code>generate</code> genera uno y lo devuelve (única vez que se puede leer, porque solo se guarda el HA1); <code>clear</code> lo borra, salvo que un dispositivo de esa extensión esté asegurado. El secreto nunca se escribe en el log.</td></tr>
+<tr><td class="c"><pre>  const std::string action = getFormParam(body, "action");
+  const std::string ext = getFormParam(body, "extension");</pre></td><td>Lee los parámetros <code>action</code> y <code>extension</code> del formulario.</td></tr>
+<tr><td class="c"><pre>  if (ext.empty() || ext.size() &gt; SipSecretStore::kMaxExtLen)
+  {
+    sendResponse(sock, 400, "Bad Request", "application/json",
+                 "{\"error\":\"missing or too long extension\"}");
+    return;
+  }</pre></td><td>Extensión vacía o de más de 11 caracteres: <code>400</code>.</td></tr>
+<tr><td class="c"><pre>  for (char c : ext)
+  {
+    if (!std::isalnum(static_cast&lt;unsigned char&gt;(c)))
+    {
+      sendResponse(sock, 400, "Bad Request", "application/json",
+                   "{\"error\":\"an extension is letters and digits only\"}");
+      return;
+    }
+  }</pre></td><td>Solo letras y dígitos. Es más estricto que <code>SipSecretStore</code> (que admite <code>.</code>, <code>-</code> y <code>_</code>), y además garantiza que la extensión se pueda meter en el JSON de respuesta sin escapar.</td></tr>
+<tr><td class="c"><pre>
+  if (action == "clear")
+  {</pre></td><td>Acción <code>clear</code>.</td></tr>
+<tr><td class="c"><pre>    RequestsHandler* handler = _handler.load(std::memory_order_acquire);
+    if (handler)
+    {
+      for (const auto&amp; d : handler-&gt;getAdoptedDevices())
+      {
+        if (d.extension == ext &amp;&amp; d.state == RequestsHandler::DeviceState::Secured)
+        {
+          sendResponse(sock, 409, "Conflict", "application/json",
+                       "{\"error\":\"ext " + ext + " is secured: forget its device first\"}");
+          return;
+        }
+      }
+    }</pre></td><td>Pide al <code>RequestsHandler</code> la lista de dispositivos adoptados; si alguno de esa extensión está <code>Secured</code>, responde <code>409 Conflict</code>: quitarle la contraseña lo dejaría sin poder registrarse. Hay que olvidar el dispositivo primero.</td></tr>
+<tr><td class="c"><pre>    SipSecretStore::clearSecret(ext);
+    sendResponse(sock, 200, "OK", "application/json",
+                 "{\"status\":\"ok\",\"extension\":\"" + ext + "\",\"hasSecret\":false}");
+    return;
+  }</pre></td><td>Borra el secreto y responde <code>{"status":"ok","extension":"...","hasSecret":false}</code>.</td></tr>
+</table>
+
+<p class="src">src/Helpers/HttpServer.cpp, líneas 6054–6098</p>
+<table class="ann">
+<tr><td class="c"><pre>  std::string secret;</pre></td><td><code>secret</code> solo se llenará en la acción <code>generate</code>.</td></tr>
+<tr><td class="c"><pre>  if (action == "generate")
+  {
+    auto made = SipSecretStore::generateSecret(ext);
+    if (!made)
+    {
+      sendResponse(sock, 500, "Internal Server Error", "application/json",
+                   "{\"error\":\"could not store the secret\"}");
+      return;
+    }
+    secret = *made;   // the generator's alphabet needs no JSON escaping
+  }</pre></td><td><code>generate</code>: llama a <code>SipSecretStore::generateSecret()</code>; si no se pudo guardar, <code>500</code>. El alfabeto del generador no tiene comillas ni barras, así que no necesita escaparse en JSON.</td></tr>
+<tr><td class="c"><pre>  else if (action == "set")
+  {
+    const std::string typed = getFormParam(body, "secret");
+    bool printable = !typed.empty();
+    for (char c : typed)
+    {
+      if (c &lt; 0x21 || c &gt; 0x7e) { printable = false; break; }
+    }</pre></td><td><code>set</code>: lee el secreto y comprueba que cada carácter esté entre 0x21 y 0x7E (ASCII imprimible sin espacio).</td></tr>
+<tr><td class="c"><pre>    if (typed.size() &lt; 8 || typed.size() &gt; 64 || !printable)
+    {
+      sendResponse(sock, 400, "Bad Request", "application/json",
+                   "{\"error\":\"a SIP secret is 8 to 64 printable characters, no spaces\"}");
+      return;
+    }</pre></td><td>Longitud fuera de 8–64 o caracteres no válidos: <code>400</code> con un mensaje claro.</td></tr>
+<tr><td class="c"><pre>    if (!SipSecretStore::setSecret(ext, typed))
+    {
+      sendResponse(sock, 500, "Internal Server Error", "application/json",
+                   "{\"error\":\"could not store the secret\"}");
+      return;
+    }
+  }</pre></td><td>Guarda con <code>setSecret()</code> (que calcula el HA1); si falla la NVS, <code>500</code>.</td></tr>
+<tr><td class="c"><pre>  else
+  {
+    sendResponse(sock, 400, "Bad Request", "application/json",
+                 "{\"error\":\"action must be one of: set, generate, clear\"}");
+    return;
+  }</pre></td><td>Cualquier otra acción: <code>400</code> con la lista de acciones válidas.</td></tr>
+<tr><td class="c"><pre>
+  std::string json = "{\"status\":\"ok\",\"extension\":\"" + ext + "\",\"hasSecret\":true";
+  if (!secret.empty()) json += ",\"secret\":\"" + secret + "\"";
+  json += "}";
+  sendResponse(sock, 200, "OK", "application/json", json);
+}</pre></td><td>Respuesta de éxito: <code>hasSecret:true</code> y, solo para <code>generate</code>, el campo <code>secret</code> con la contraseña generada para que el operador la copie al teléfono.</td></tr>
+</table>
+
+<p>Flujo típico en modo Aprender para pasar un teléfono a modo protegido:</p>
+<pre>  1. El teléfono 101 se registra sin contraseña → admitLearn() lo adopta (Learned).
+  2. POST /api/registrar/secret  action=generate&amp;extension=101
+       → {"status":"ok","extension":"101","hasSecret":true,"secret":"…24 caracteres…"}
+  3. El operador escribe ese secreto en la configuración SIP del teléfono.
+  4. POST /api/registrar/device  action=secure  (Registrar::secure(): exige hasSecret)
+  5. Siguiente REGISTER del 101 → admitSecure() → 401 → REGISTER con Authorization → 200 OK
+</pre>
+
+<div class="warn">Una vez asegurado un dispositivo, <code>action=clear</code> sobre su extensión responde 409. Para cambiar la contraseña sin dejar al teléfono fuera, use <code>action=set</code> o <code>action=generate</code> (sobrescriben el HA1) y actualice el teléfono enseguida: su siguiente REGISTER ya se verificará contra el HA1 nuevo.</div>

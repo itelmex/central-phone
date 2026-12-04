@@ -1,0 +1,122 @@
+<h2 id="d-requisitos" data-part="Entorno">1. Prerrequisitos</h2>
+<p>Este manual es para quien quiere <b>entender, modificar y compilar</b> el firmware de Central Phone. Para usar la central basta el <i>Manual de usuario</i> (<code>docs/Manual-Central-Phone.pdf</code>).</p>
+<h3>Conocimientos</h3>
+<table>
+  <tr><th>Tema</th><th>Nivel necesario</th><th>Dónde se usa</th></tr>
+  <tr><td>C++17</td><td>Intermedio: clases, plantillas sencillas, <code>std::string_view</code>, <code>std::array</code>, RAII, <code>std::mutex</code>/candados, lambdas</td><td>Todo <code>src/</code> y <code>main/</code></td></tr>
+  <tr><td>ESP-IDF y FreeRTOS</td><td>Básico: tareas, colas, NVS, particiones, <code>idf.py</code></td><td><code>main/</code> y las partes <code>#if defined(ESP_PLATFORM)</code> de <code>src/</code></td></tr>
+  <tr><td>Redes</td><td>UDP/TCP, sockets BSD, direcciones y puertos, NAT</td><td>Servidor SIP, RTP, HTTP</td></tr>
+  <tr><td>SIP y RTP</td><td>No hace falta saberlo de antemano: el capítulo 7 lo explica. Como referencia: RFC 3261 (SIP), RFC 4566 (SDP), RFC 3550 (RTP), RFC 2617 (digest)</td><td><code>src/SIP/</code></td></tr>
+  <tr><td>HTML, CSS y JavaScript</td><td>Básico, sin frameworks</td><td>Panel web, <code>web/</code></td></tr>
+  <tr><td>Python 3</td><td>Básico</td><td>Herramientas de <code>tools/</code> y pruebas de <code>tests/tools/</code></td></tr>
+  <tr><td>Git y GitHub</td><td>Ramas, commits, Actions</td><td>Compilación del firmware y versiones</td></tr>
+</table>
+<h3>Hardware</h3>
+<ul>
+  <li><b>Placa ESP32-S3</b> con <b>16 MB de flash</b> y <b>PSRAM octal</b> (es lo que pide <code>sdkconfig.defaults</code>: <code>CONFIG_ESPTOOLPY_FLASHSIZE_16MB</code>, <code>CONFIG_SPIRAM_MODE_OCT</code>). La imagen WiFi (<code>SIP_TRANSPORT=wifi</code>) es la de la placa de Central Phone.</li>
+  <li>Cable USB de datos (no solo de carga) para grabar por primera vez o recuperar la placa.</li>
+  <li>Al menos dos teléfonos SIP para probar llamadas: teléfonos de escritorio, o apps como Linphone, Zoiper o MicroSIP.</li>
+  <li>Opcional: una cuenta SIP de una central en línea o un operador para probar la troncal.</li>
+</ul>
+<h3>Software</h3>
+<table>
+  <tr><th>Programa</th><th>Versión</th><th>Para qué</th><th>¿Obligatorio?</th></tr>
+  <tr><td>Git</td><td>cualquiera reciente</td><td>Clonar y trabajar con el repositorio</td><td>Sí</td></tr>
+  <tr><td>Cuenta de GitHub</td><td>—</td><td>Compilar el firmware en GitHub Actions sin instalar ESP-IDF</td><td>Sí, si no instalas ESP-IDF</td></tr>
+  <tr><td>ESP-IDF</td><td><b>v6.0.1</b> (la v5.x ya no configura el proyecto)</td><td>Compilar el firmware en tu PC</td><td>Opcional</td></tr>
+  <tr><td>Docker</td><td>cualquiera reciente</td><td>Usar la imagen oficial <code>espressif/idf:v6.0.1</code> en lugar de instalar ESP-IDF</td><td>Opcional</td></tr>
+  <tr><td>CMake</td><td>3.16 o más</td><td>Compilación para PC</td><td>Sí, para pruebas</td></tr>
+  <tr><td>Compilador C++</td><td>GCC o Clang con C++17</td><td>Compilación para PC</td><td>Sí, para pruebas</td></tr>
+  <tr><td>OpenSSL (desarrollo)</td><td><code>libssl-dev</code></td><td>Partes criptográficas en la compilación para PC</td><td>Recomendado</td></tr>
+  <tr><td>Python 3</td><td>3.8 o más</td><td>Generar el panel, herramientas y pruebas de <code>tests/tools/</code></td><td>Sí</td></tr>
+  <tr><td>esptool</td><td><code>pip install esptool</code></td><td>Grabar la placa por USB sin ESP-IDF</td><td>Para recuperar la placa</td></tr>
+  <tr><td>Google Chrome o Chromium, y poppler-utils</td><td>—</td><td>Imprimir los manuales a PDF (<code>docs/manual/build.py</code>)</td><td>Solo para los manuales</td></tr>
+  <tr><td>re2c, cppcheck, clang-tidy</td><td>las que fija <code>ci.yml</code></td><td>Regenerar <code>src/SIP/Sdp.cpp</code> desde <code>Sdp.re</code> y análisis estático</td><td>No (el CI completo lo hace)</td></tr>
+</table>
+<div class="note">Las pruebas para PC descargan <b>GoogleTest 1.14</b> la primera vez que se configura CMake (<code>FetchContent</code> en <code>tests/CMakeLists.txt</code>), así que esa primera vez hace falta internet.</div>
+
+<h2 id="d-entorno" data-part="Entorno">2. El entorno de programación</h2>
+<p>El mismo código C++ se compila de dos formas. Entender esto es la clave del proyecto:</p>
+<table>
+  <tr><th></th><th>Firmware (ESP-IDF)</th><th>Compilación para PC («host»)</th></tr>
+  <tr><td>Qué produce</td><td><code>build/SipServer.bin</code>, la imagen que corre en la placa</td><td>El programa <code>SipServer</code> para Linux/Windows/macOS y el binario de pruebas <code>sip_parser_tests</code></td></tr>
+  <tr><td>Cómo se activa</td><td>Existe la variable <code>IDF_PATH</code> (el <code>CMakeLists.txt</code> raíz la detecta e incluye <code>project.cmake</code> de ESP-IDF)</td><td>No existe <code>IDF_PATH</code>: CMake compila <code>src/</code> con el compilador de tu PC</td></tr>
+  <tr><td>Fuentes</td><td><code>main/</code> (arranque, WiFi, controladores) + la lista de <code>main/CMakeLists.txt</code></td><td><code>main.cpp</code> + <code>src/Helpers</code> y <code>src/SIP</code> (con <code>GLOB</code>) + <code>tests/</code></td></tr>
+  <tr><td>Código solo de placa</td><td>Bloques <code>#if defined(ESP_PLATFORM)</code>: NVS, WiFi, OTA, SNTP, FreeRTOS</td><td>Esos bloques tienen una rama <code>#else</code> para PC o se omiten (por ejemplo, <code>SipSecretStore</code> guarda las contraseñas en un mapa en memoria y <code>TimeSync</code> nunca sincroniza la hora)</td></tr>
+  <tr><td>Para qué sirve</td><td>Lo que se sube a la placa</td><td>Probar la lógica en segundos, sin placa: SIP, registro, llamadas, HTTP, panel</td></tr>
+</table>
+<p>Regla práctica: <b>casi todo se desarrolla y se prueba en la PC</b>; la placa solo se usa para confirmar al final.</p>
+
+<h3>Opción A: compilar el firmware en GitHub Actions (la que usa Central Phone)</h3>
+<p>No hay que instalar nada. Cada push a la rama <code>ui-redesign</code> lanza <code>.github/workflows/central-phone.yml</code>, que compila el ESP32-S3 WiFi y Ethernet y corre las pruebas. También se lanza a mano en GitHub: <b>Actions → Central Phone CI → Run workflow</b>.</p>
+<ol class="steps">
+  <li>Haz push de tu rama a GitHub.</li>
+  <li>Espera a que termine la corrida (unos 15 minutos).</li>
+  <li>Abre la corrida y descarga el artefacto <code>firmware-esp32s3-wifi</code>. Contiene <code>build/SipServer.bin</code>, el bootloader y la tabla de particiones.</li>
+  <li>Sube <code>SipServer.bin</code> desde el panel (Mantenimiento → Firmware) o grábalo por USB (capítulo 14 y Manual de usuario).</li>
+</ol>
+
+<h3>Opción B: compilar el firmware en tu PC con Docker</h3>
+<pre>cd central-phone
+docker run --rm -v "$PWD":/project -w /project espressif/idf:v6.0.1 \
+  sh -c "idf.py set-target esp32s3 &amp;&amp; idf.py -D SIP_TRANSPORT=wifi build"</pre>
+<p>La primera vez descarga los componentes administrados (<code>main/idf_component.yml</code>). La imagen queda en <code>build/SipServer.bin</code>. Para la placa Ethernet W5500 usa <code>SIP_TRANSPORT=eth</code>.</p>
+
+<h3>Opción C: ESP-IDF instalado</h3>
+<pre>. $HOME/esp/esp-idf/export.sh           # activa ESP-IDF v6.0.1 en esta terminal
+idf.py set-target esp32s3
+idf.py -D SIP_TRANSPORT=wifi build
+idf.py -p /dev/ttyACM0 flash monitor     # graba por USB y muestra el registro serie</pre>
+<p>En Windows, abre «ESP-IDF PowerShell» y usa el puerto <code>COM</code> que corresponda. Para salir del monitor: <code>Ctrl+]</code>.</p>
+<div class="warn"><b>Ojo con <code>SIP_TRANSPORT</code>:</b> si no lo indicas, <code>main/CMakeLists.txt</code> usa <code>eth</code> (W5500). Una imagen Ethernet subida a una placa WiFi arranca sin red.</div>
+
+<h3>Compilar y probar en la PC</h3>
+<pre>cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+ctest --test-dir build/tests --output-on-failure    # todas las pruebas
+./build/tests/sip_parser_tests --gtest_filter='CdrRing*'   # solo algunas</pre>
+<p>El servidor para PC se arranca así y se maneja desde el navegador en <code>http://127.0.0.1:8090/</code>:</p>
+<pre>./build/SipServer --ip 127.0.0.1 --port 5070 --web 8090</pre>
+<p>Opciones (<code>main.cpp</code>): <code>-i/--ip</code> dirección SIP (por defecto <code>0.0.0.0</code>), <code>-p/--port</code> puerto SIP (5060), <code>-w/--web</code> puerto del panel (8080). Arranca con la credencial <code>admin</code>/<code>admin</code>, igual que una placa nueva. Los teléfonos de prueba se registran contra esa dirección y puerto.</p>
+
+<h3>Editar el panel sin grabar la placa</h3>
+<pre>python3 tools/preview.py --board 192.168.1.50 --port 8080</pre>
+<p>Sirve las fuentes de <code>web/</code> desde tu PC y reenvía cada <code>/api/...</code> a la placa: cambias un archivo, recargas el navegador y ves el resultado con datos reales. Antes de hacer commit hay que regenerar la página incluida en el firmware:</p>
+<pre>python3 tools/gen_index_html.py           # escribe src/Helpers/index_html.h
+python3 tools/gen_index_html.py --check   # lo que hace el CI: falla si no está al día</pre>
+
+<h3>Editor recomendado</h3>
+<p>Cualquier editor con soporte de C++ y CMake sirve. Con VS Code: la extensión oficial de ESP-IDF (Espressif) y la de C/C++. La compilación para PC genera <code>build/compile_commands.json</code> si se configura con <code>-DCMAKE_EXPORT_COMPILE_COMMANDS=ON</code>; con eso el autocompletado entiende todo <code>src/</code>.</p>
+
+<h2 id="d-estructura" data-part="Entorno">3. Estructura del repositorio</h2>
+<pre>central-phone/
+├── main/                 arranque ESP-IDF: un esp_main*.cpp por placa, WiFi, pantalla, hooks de lwIP
+│   ├── esp_main.cpp        ESP32/ESP32-S3 por WiFi  ← la placa de Central Phone
+│   ├── esp_main_eth.cpp    ESP32-S3 + W5500 Ethernet
+│   ├── esp_main_eth_lan8720.cpp  ESP32 clásico + LAN8720
+│   ├── esp_main_display.cpp      ESP32-S3 con pantalla táctil
+│   ├── CMakeLists.txt      qué se compila según SIP_TRANSPORT
+│   └── idf_component.yml   componentes que descarga el gestor de ESP-IDF
+├── src/
+│   ├── SIP/              el motor de la central: SIP, registro, sesiones, medios, funciones, troncal, CDR
+│   └── Helpers/          todo lo demás: HTTP y panel, login, NVS, OTA, hora, UDP, correo, syslog
+├── web/                  fuentes del panel (se incrustan en src/Helpers/index_html.h)
+│   ├── index.html, app.css
+│   ├── app/              JavaScript, cargado en orden por el número del nombre (00-core.js …)
+│   └── sections/         HTML de cada sección del menú
+├── tests/                pruebas de PC (GoogleTest), pruebas de herramientas (Python), HTTP, interoperabilidad
+├── tools/                generador del panel, vista previa, scripts del CI
+├── cmake/                versión del firmware, página comprimida
+├── docs/                 documentación; docs/manual/ produce los PDF
+├── .github/workflows/    CI (central-phone.yml, ci.yml), versiones (release.yml)
+├── main.cpp              punto de entrada del servidor para PC
+├── CMakeLists.txt        proyecto raíz (firmware si hay IDF_PATH; PC si no)
+├── partitions.csv        tabla de particiones de 16 MB
+└── sdkconfig.defaults    configuración de ESP-IDF por defecto</pre>
+<p>El apéndice A describe <b>cada archivo</b> del firmware; el apéndice B, las herramientas, las pruebas y los documentos.</p>
+<h3>Ramas y origen</h3>
+<ul>
+  <li><code>main</code> es la rama principal y la que ve quien abre el repositorio. <code>ui-redesign</code> es la de trabajo de Central Phone; hoy ambas apuntan a lo mismo.</li>
+  <li>El remoto <code>upstream</code> es pocket-dial (GlomarGadaffi). Central Phone parte de su v1.8.0. Para traer cambios de allá: <code>git fetch upstream</code> y <code>git merge upstream/main</code> en una rama aparte, y resolver conflictos sobre todo en <code>web/</code> y <code>src/Helpers/HttpServer.cpp</code>.</li>
+  <li>Los cambios propios de Central Phone están marcados en el código con comentarios <code>// central-phone:</code> (C++) o <code>/* central-phone: ... */</code> (JavaScript). Búscalos con <code>grep -rn "central-phone" src web tests</code>.</li>
+</ul>
