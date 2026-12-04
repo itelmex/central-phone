@@ -57,6 +57,19 @@ function conResultState(raw){
   if(r==="failed")return ["","Failed","■"];
   return ["",String(raw||"Unknown")];
 }
+/* central-phone: a call's date and time in the board's time zone (railClock.tz), from the record's
+   "epoch" (Unix seconds, 0 when the board had no time yet); records without one keep the age. */
+function conWhen(r){
+  var ep=Number(r.epoch)||0;
+  if(ep<=0)return conAge(r.ageSec);
+  var es=window.I18N&&I18N.lang==="es";
+  var opt={month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false};
+  var tz=(typeof railClock!=="undefined"&&railClock.tz)||"UTC";
+  var d=new Date(ep*1000);
+  if(new Date().getFullYear()!==d.getFullYear())opt.year="numeric";
+  try{opt.timeZone=tz;return new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(d);}
+  catch(e){delete opt.timeZone;return new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(d);}
+}
 function conAge(s){
   s=Math.max(0,Math.floor(Number(s)||0));
   if(s<60)return s+"s ago";
@@ -166,7 +179,7 @@ function conRenderCdr(c){
     tr.appendChild(conTd(r.callee,"mono"));
     tr.appendChild(conTd(conState(res[0],res[1],res[2])));
     tr.appendChild(conTd(fmtClock(r.duration),"mono num"));
-    tr.appendChild(conTd(conAge(r.ageSec),"mono"));
+    tr.appendChild(conTd(conWhen(r),"mono"));
     body.appendChild(tr);
   });
   empty.hidden=rows.length>0;

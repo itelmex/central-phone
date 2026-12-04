@@ -20,14 +20,14 @@
 // The actual flash write happens only on that task; nothing here does I/O.
 //
 // Issue #470: stored with nvs_set_blob (limit ~508 KB), no longer nvs_set_str,
-// which IDF caps at 4000 B including the NUL -- below kCapacity (4481 B at the
+// which IDF caps at 4000 B including the NUL -- below kCapacity (4865 B at the
 // default 32 records), so a ring of long AORs used to fail to persist, and
 // the writer ignored the error. `len` is the serialized length (text is still
 // NUL-terminated for the host tests and the legacy reader); `erase` asks the
 // writer to remove the persisted ring instead (an empty ring -- clearAll()).
 struct CdrRingBlob
 {
-	static constexpr size_t kCapacity = POCKETDIAL_CDR_RECORDS * 140 + 1;
+	static constexpr size_t kCapacity = POCKETDIAL_CDR_RECORDS * 152 + 1;
 	uint16_t len = 0;
 	bool     erase = false;
 	char text[kCapacity] = {};

@@ -3502,7 +3502,9 @@ void HttpServer::sendApiCdr(int sock)
 		    .s("\"ageSec\":").n(ageSec).s(",")
 		    .s("\"duration\":").n(r.durationSec).s(",")
 		    .s("\"result\":\"").s(cdrResultToString(r.result)).s("\",")
-		    .s("\"trunk\":").s(r.trunk ? "true" : "false").s("}");
+		    .s("\"trunk\":").s(r.trunk ? "true" : "false").s(",")
+		    // central-phone: Unix time the call started, 0 when the board's clock was not set
+		    .s("\"epoch\":").n(r.wallSec).s("}");
 	}
 	json.s("]");
 

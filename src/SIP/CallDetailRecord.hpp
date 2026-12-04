@@ -72,6 +72,8 @@ struct CallDetailRecord
 	uint32_t    durationSec = 0; // talk time in seconds (0 if never connected)
 	CdrResult   result = CdrResult::Failed;
 	bool        trunk = false;   // central-phone: the call crossed the SIP trunk (either way)
+	uint64_t    wallSec = 0;     // central-phone: Unix time the call started (timesync), 0 when the
+	                             // board's clock was not set yet; survives a reboot, unlike startMs
 };
 
 #endif

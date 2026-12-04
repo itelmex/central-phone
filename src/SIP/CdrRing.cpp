@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "PbxPersist.hpp"
+#include "TimeSync.hpp"     // central-phone: wall-clock start time of each record
 #include "ResetGuard.hpp"   // #473: no data writes while a factory reset runs
 #include "RefillVector.hpp"   // #463: in-place snapshot refill
 
@@ -72,9 +73,10 @@ namespace
 	// caller(48) + '\t' + callee(48) + '\t' + startMs(20 digits, uint64_t max)
 	// + '\t' + durationSec(10 digits, uint32_t max) + '\t' + result(1 digit,
 	// 0-4) + '\n' = 48+1+48+1+20+1+10+1+1+1 = 132, rounded up to 140 for
-	// margin. CdrRingBlob::kCapacity (CdrRing.hpp) must track this constant;
+	// margin. central-phone adds '\t' + trunk(1) + '\t' + wallSec(10 digits) = 13
+	// more: 145, rounded up to 152. CdrRingBlob::kCapacity (CdrRing.hpp) must track this constant;
 	// the static_assert below fails the build, not just a test, if they drift.
-	constexpr size_t kMaxLineBytes = 140;
+	constexpr size_t kMaxLineBytes = 152;
 	static_assert(CdrRingBlob::kCapacity == POCKETDIAL_CDR_RECORDS * kMaxLineBytes + 1,
 		"CdrRingBlob::kCapacity must match kMaxLineBytes's arithmetic here");
 
@@ -333,10 +335,14 @@ void CdrRing::serializeForPersist(
 		appendField(out.text, cap, used, r.callee, kMaxAorRaw, '\t');
 		appendUInt(out.text, cap, used, r.startMs, 20, '\t');
 		appendUInt(out.text, cap, used, r.durationSec, 10, '\t');
-		// central-phone: a trunk call carries a sixth field "1". Older firmware
-		// reads only the first five, so a downgrade still loads the ring.
-		appendUInt(out.text, cap, used, static_cast<uint64_t>(r.result), 1, r.trunk ? '\t' : '\n');
-		if (r.trunk) appendField(out.text, cap, used, "1", 1, '\n');
+		// central-phone: a trunk call carries a sixth field "1", and a record whose
+		// wall-clock start is known a seventh, its Unix time (the sixth is then "0"
+		// or "1"). Older firmware reads only the first five, so a downgrade still
+		// loads the ring.
+		const bool more = r.trunk || r.wallSec != 0;
+		appendUInt(out.text, cap, used, static_cast<uint64_t>(r.result), 1, more ? '\t' : '\n');
+		if (more) appendField(out.text, cap, used, r.trunk ? "1" : "0", 1, r.wallSec != 0 ? '\t' : '\n');
+		if (r.wallSec != 0) appendUInt(out.text, cap, used, r.wallSec, 10, '\n');
 	}
 	out.len = static_cast<uint16_t>(used);
 	// Issue #470: an empty ring is persisted as the ABSENCE of one (clearAll(),
@@ -377,6 +383,7 @@ size_t CdrRing::loadFromText(std::string_view text)
 		r.result = (ri >= 0 && ri <= static_cast<int>(CdrResult::Failed))
 			? static_cast<CdrResult>(ri) : CdrResult::Failed;
 		r.trunk = rec.size() >= 6 && rec[5] == "1";
+		if (rec.size() >= 7) r.wallSec = static_cast<uint64_t>(strtoull(rec[6].c_str(), nullptr, 10));
 		// Records were serialized oldest-first; append preserving order.
 		_ring[_head] = std::move(r);
 		_head = (_head + 1) % POCKETDIAL_CDR_RECORDS;
@@ -434,6 +441,14 @@ const CallDetailRecord& CdrRing::record(const std::shared_ptr<Session>& session,
 	rec.startMs = startMs;
 	rec.durationSec = durationSec;
 	rec.result = result;
+	// central-phone: the wall-clock start, so the dashboard can show a date and time
+	// that survive a reboot. The board's clock now, less how long ago the call
+	// started on the steady clock; 0 while SNTP has not answered yet.
+	if (const uint64_t wallNow = timesync::epochSeconds(); wallNow != 0)
+	{
+		const uint64_t agoSec = (nowEpochMs() >= startMs) ? (nowEpochMs() - startMs) / 1000 : 0;
+		rec.wallSec = (wallNow > agoSec) ? wallNow - agoSec : 0;
+	}
 
 	// Fixed ring write: overwrite the oldest slot once full (no heap growth).
 	const size_t writtenIdx = _head;

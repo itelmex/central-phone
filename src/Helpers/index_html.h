@@ -2447,7 +2447,7 @@ R"html21("Not set (UTC)": "Sin configurar (UTC)",
 "Learn only": "Solo aprender",
 "Learn: adopt new phones on first contact": "Aprender: adoptar teléfonos nuevos en el primer contacto",
 "Learned devices forgotten.": "Dispositivos aprendidos olvidados.",
-"Length": "Longitud",
+"Length": "Duración",
 "Length required: the upload had no size": "Longitud requerida: la subida no tenía tamaño",
 "Light / dark": "Claro / oscuro",
 "Lines come from the device's SIP trace ring.": "Las líneas provienen del búfer circular de traza SIP del dispositivo.",
@@ -5336,6 +5336,17 @@ if(r==="unavailable")return ["","Unavailable","▲"];
 if(r==="failed")return ["","Failed","■"];
 return ["",String(raw||"Unknown")];
 }
+function conWhen(r){
+var ep=Number(r.epoch)||0;
+if(ep<=0)return conAge(r.ageSec);
+var es=window.I18N&&I18N.lang==="es";
+var opt={month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false};
+var tz=(typeof railClock!=="undefined"&&railClock.tz)||"UTC";
+var d=new Date(ep*1000);
+if(new Date().getFullYear()!==d.getFullYear())opt.year="numeric";
+try{opt.timeZone=tz;return new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(d);}
+catch(e){delete opt.timeZone;return new Intl.DateTimeFormat(es?"es-MX":"en-US",opt).format(d);}
+}
 function conAge(s){
 s=Math.max(0,Math.floor(Number(s)||0));
 if(s<60)return s+"s ago";
@@ -5439,7 +5450,7 @@ tr.appendChild(who);
 tr.appendChild(conTd(r.callee,"mono"));
 tr.appendChild(conTd(conState(res[0],res[1],res[2])));
 tr.appendChild(conTd(fmtClock(r.duration),"mono num"));
-tr.appendChild(conTd(conAge(r.ageSec),"mono"));
+tr.appendChild(conTd(conWhen(r),"mono"));
 body.appendChild(tr);
 });
 empty.hidden=rows.length>0;

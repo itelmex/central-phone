@@ -227,7 +227,7 @@ TEST(CdrRingBlobType, CapacityMatchesTheDocumentedArithmetic)
 	// CdrRing.cpp's own static_assert so a future edit to one without the
 	// other fails a test, not just silently compiles differently than
 	// documented.
-	EXPECT_EQ(CdrRingBlob::kCapacity, static_cast<size_t>(POCKETDIAL_CDR_RECORDS) * 140 + 1);
+	EXPECT_EQ(CdrRingBlob::kCapacity, static_cast<size_t>(POCKETDIAL_CDR_RECORDS) * 152 + 1);
 }
 
 // Issue #458: clearAll() resets the slots in place (no ring-sized temporary on
@@ -316,6 +316,7 @@ TEST(CdrRingTrunkMark, AFullRingOfMaximalTrunkRecordsStillFitsAndParses)
 	{
 		records.push_back(makeRecord(maxAor, maxAor, UINT64_MAX, UINT32_MAX, CdrResult::Failed));
 		records.back().trunk = true;
+		records.back().wallSec = 9999999999ull;   // central-phone: the widest wall-clock stamp too
 	}
 	size_t head = 0;
 	auto ring = makeRing(records, 0, head);
@@ -327,7 +328,41 @@ TEST(CdrRingTrunkMark, AFullRingOfMaximalTrunkRecordsStillFitsAndParses)
 	ASSERT_EQ(parsed.size(), static_cast<size_t>(POCKETDIAL_CDR_RECORDS));
 	for (const auto& rec : parsed)
 	{
-		ASSERT_EQ(rec.size(), 6u);
+		ASSERT_EQ(rec.size(), 7u);
 		EXPECT_EQ(rec[5], "1");
+		EXPECT_EQ(rec[6], "9999999999");
 	}
+}
+
+// central-phone: a record carries the wall-clock time its call started, so the call
+// log can show a date and time that survive a reboot. Unknown (0) is not written.
+TEST(CdrRingWallClock, TheStartTimeSurvivesARoundTripAndOlderBlobsLoadWithoutOne)
+{
+	std::array<CallDetailRecord, POCKETDIAL_CDR_RECORDS> src{};
+	src[0] = makeRecord("5551234567", "1001", 1000, 42, CdrResult::Answered);
+	src[0].wallSec = 1796342400;   // 2026-12-03T00:00:00Z
+	src[1] = makeRecord("1002", "1001", 2000, 0, CdrResult::Cancelled);
+	src[1].trunk = true;
+	src[1].wallSec = 1796342460;
+	src[2] = makeRecord("1003", "1001", 3000, 5, CdrResult::Answered);   // clock not set
+	CdrRingBlob blob;
+	CdrRing::serializeForPersist(src, /*head=*/3, /*count=*/3, blob);
+	EXPECT_NE(std::string(blob.text).find("1001\t1000\t42\t0\t0\t1796342400\n"), std::string::npos) << blob.text;
+	EXPECT_NE(std::string(blob.text).find("1001\t3000\t5\t0\n"), std::string::npos) << blob.text;
+
+	CdrRing ring;
+	ASSERT_EQ(ring.loadFromText(blob.text), 3u);
+	const std::vector<CallDetailRecord> snap = ring.snapshot();   // newest first
+	ASSERT_EQ(snap.size(), 3u);
+	EXPECT_EQ(snap[0].wallSec, 0u);
+	EXPECT_EQ(snap[1].wallSec, 1796342460u);
+	EXPECT_TRUE(snap[1].trunk);
+	EXPECT_EQ(snap[2].wallSec, 1796342400u);
+	EXPECT_FALSE(snap[2].trunk);
+
+	// Blobs from before the stamp: five fields, or six with the trunk mark.
+	ASSERT_EQ(ring.loadFromText("5551234567\t1001\t1000\t42\t0\n1002\t1001\t2000\t0\t2\t1\n"), 2u);
+	EXPECT_EQ(ring.snapshot()[0].wallSec, 0u);
+	EXPECT_TRUE(ring.snapshot()[0].trunk);
+	EXPECT_EQ(ring.snapshot()[1].wallSec, 0u);
 }

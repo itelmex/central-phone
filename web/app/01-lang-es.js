@@ -299,7 +299,7 @@ var I18N_ES={
 "Learn only": "Solo aprender",
 "Learn: adopt new phones on first contact": "Aprender: adoptar teléfonos nuevos en el primer contacto",
 "Learned devices forgotten.": "Dispositivos aprendidos olvidados.",
-"Length": "Longitud",
+"Length": "Duración",
 "Length required: the upload had no size": "Longitud requerida: la subida no tenía tamaño",
 "Light / dark": "Claro / oscuro",
 "Lines come from the device's SIP trace ring.": "Las líneas provienen del búfer circular de traza SIP del dispositivo.",

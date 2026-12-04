@@ -218,7 +218,7 @@
   <tr><th>Column</th><th>Meaning</th></tr>
   <tr><td>Caller · Callee</td><td>Who called whom (extension or number)</td></tr>
   <tr><td>Result</td><td>Answered, busy, cancelled, unavailable or failed</td></tr>
-  <tr><td>Length · When</td><td>Duration and how long ago</td></tr>
+  <tr><td>Length · When</td><td>Duration, and the call's date and time in the board's time zone (for example <code>Dec 03, 18:21</code>). If the board had no time yet when the call was made, or the call is from older firmware, it says how long ago it was.</td></tr>
   <tr><td><span class="k" style="background:#fdebdc;color:#c25a12">trunk</span></td><td><b>New in Central Phone.</b> The call came in or went out over the SIP trunk. Internal calls do not carry it.</td></tr>
 </table>
 <p><b>How to read it:</b> if the online PBX has extensions with the same numbers as the local ones, a “102 → 101” call can come from either side. <b>With</b> the “trunk” tag it came from the online PBX; <b>without</b> it, from a phone on your network. While it rings, the phone shows <b>[T]</b> before the number when the call comes from the trunk.</p>

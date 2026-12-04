@@ -79,7 +79,8 @@ namespace
 			     << "\"ageSec\":" << ageSec << ","
 			     << "\"duration\":" << r.durationSec << ","
 			     << "\"result\":\"" << cdrResultToString(r.result) << "\","
-			     << "\"trunk\":" << (r.trunk ? "true" : "false") << "}";   // central-phone
+			     << "\"trunk\":" << (r.trunk ? "true" : "false")   // central-phone
+			     << ",\"epoch\":" << r.wallSec << "}";
 		}
 		json << "]";
 		return json.str();
