@@ -254,8 +254,8 @@ jobs:
           name: "Central Phone ${{ github.ref_name }}"
           tag_name: ${{ github.ref_name }}
           draft: false
-          # a tag with a suffix (v1.9.0-cp.1, v2.0.0-rc.1) is a pre-release
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          # -rc / -beta / -alpha tags are pre-releases; Central Phone's own -cp.N tags are not
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-alpha') }}
           body: |
             **Which file to upload.** To update a running board from the dashboard
             (Maintenance -> Firmware), upload only the application image of your board:
