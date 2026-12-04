@@ -783,3 +783,12 @@ setInterval(()=>{
 },1000);
 /* Boot marker (brief 8 step 5): reached only if the whole script block parsed and core's init ran. */
 document.documentElement.setAttribute("data-booted","1");
+/* central-phone: the "Show advanced options" switch under the menu; remembered per browser. */
+(function(){
+ var k="pd-adv",c=$("adv-tog");
+ if(!c)return;
+ function ap(v){document.body.classList.toggle("show-adv",v);c.checked=v;}
+ var v=false;try{v=localStorage.getItem(k)==="1";}catch(e){}
+ ap(v);
+ c.onchange=()=>{ap(c.checked);try{localStorage.setItem(k,c.checked?"1":"0");}catch(e){}};
+})();

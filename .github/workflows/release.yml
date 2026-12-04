@@ -251,10 +251,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           # Tag-triggered: github.ref_name is the pushed tag (e.g. v1.0.0).
-          name: "Pocket-Dial ${{ github.ref_name }}"
+          name: "Central Phone ${{ github.ref_name }}"
           tag_name: ${{ github.ref_name }}
           draft: false
-          prerelease: false
+          # a tag with a suffix (v1.9.0-cp.1, v2.0.0-rc.1) is a pre-release
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          body: |
+            **Which file to upload.** To update a running board from the dashboard
+            (Maintenance -> Firmware), upload only the application image of your board:
+
+            | Board | File |
+            |---|---|
+            | ESP32-S3 over WiFi | `SipServer-esp32s3-wifi.bin` |
+            | ESP32-S3 with W5500 Ethernet | `SipServer-esp32s3-eth.bin` |
+
+            The bootloader, partition-table and ota_data files are only for flashing a blank
+            board over USB. `SHA256SUMS` lists the checksum of every file. The manual is in
+            `docs/Manual-Central-Phone.pdf` (Spanish) and `docs/Manual-Central-Phone-EN.pdf`.
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

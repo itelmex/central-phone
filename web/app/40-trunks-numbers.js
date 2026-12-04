@@ -213,12 +213,45 @@ var row=tnEl("div",0,"kvrow");
 row.append(tnEl("dt",label),tnEl("dd",valueEl));
 dl.append(row);
 }
+/* central-phone: the trunk is edited here (POST /api/trunk); /setup/trunk stays for older bookmarks.
+   GET /api/trunk carries a "registration" object once the SIP engine is attached. */
+var tnTrunkFields=[["tn-tr-host","host"],["tn-tr-port","port"],["tn-tr-proxy","proxyHost"],["tn-tr-proxyport","proxyPort"],
+["tn-tr-from","fromUser"],["tn-tr-cid","callerId"],["tn-tr-auth","authUser"]];
+function tnRegEl(r){
+if(!r)return tnStatusEl("standby","·","Unknown");
+if(r.state==="registered")return tnStatusEl("ok","·","Registered");
+if(r.state==="registering")return tnStatusEl("live","▲","Registering");
+if(r.state==="failed")return tnStatusEl("critical","◆","Failed");
+return tnStatusEl("standby","·","Not registering");
+}
 function tnRenderTrunk(t){
 var dl=$("tn-trunk-kv");
 dl.textContent="";
 tnKvRow(dl,"Enabled",t.enabled?tnStatusEl("ok","·","On"):tnStatusEl("standby","·","Off"));
-[["Host",t.host],["Port",t.port?""+t.port:""],["Outbound proxy",t.proxyHost?t.proxyHost+(t.proxyPort?":"+t.proxyPort:""):""],["From user",t.fromUser],["Caller ID",t.callerId],["Auth user",t.authUser]].forEach(p=>tnKvRow(dl,p[0],tnText(p[1]||"not set")));
-tnKvRow(dl,"Password",t.hasPassword?tnStatusEl("ok","·","Stored"):tnStatusEl("standby","·","Not set"));
+var r=t.registration;
+tnKvRow(dl,"Registration",tnRegEl(r));
+if(r&&r.lastStatusCode)tnKvRow(dl,"Last answer",tnText("SIP "+r.lastStatusCode));
+if(r&&r.state==="registered"&&r.grantedExpiresSec)tnKvRow(dl,"Expires every",tnText(r.grantedExpiresSec+" s"));
+if(r&&r.lastError)tnKvRow(dl,"Last error",tnText(r.lastError));
+if(r&&r.consecutiveFailures)tnKvRow(dl,"Failures in a row",tnText(""+r.consecutiveFailures));
+tnTrunkFields.forEach(f=>{var e=$(f[0]);if(e)e.value=(t[f[1]]===undefined||t[f[1]]===null||t[f[1]]===0)?"":String(t[f[1]]);});
+$("tn-tr-enabled").checked=!!t.enabled;
+$("tn-tr-clearpass").checked=false;
+$("tn-tr-pass").value="";
+$("tn-tr-pass-state").textContent=t.hasPassword?"stored":"not set";
+}
+function tnSaveTrunk(){
+if(!canWrite()){setMsg("tn-trunk-msg","Log in before changing the trunk.","");return;}
+var body={};
+tnTrunkFields.forEach(f=>{body[f[1]]=$(f[0]).value.trim();});
+body.pass=$("tn-tr-pass").value;
+if($("tn-tr-clearpass").checked)body.clearPassword="1";
+body.enabled=$("tn-tr-enabled").checked?"1":"0";
+post("/api/trunk",body).then(()=>{
+setMsg("tn-trunk-msg","Trunk saved. Registration can take a few seconds.","ok");
+setTimeout(tnFetchTrunk,3000);
+return tnFetchTrunk();
+}).catch(fm("tn-trunk-msg"));
 }
 store.effect(()=>{
 sig.admin.get();

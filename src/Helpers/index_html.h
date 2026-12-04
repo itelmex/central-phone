@@ -391,6 +391,10 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 .bay-title .well{color:var(--k)}
 *:nth-of-type(2n)>.bay-title{--k:var(--c-purple);--ks:var(--c-purple-s)}
 .trunk-tag{background:var(--c-orange-s);color:var(--c-orange);font-family:var(--f-ui)}
+body:not(.show-adv) .adv{display:none}
+body.show-adv .adv-off{display:none}
+.adv-tog{display:flex;align-items:center;gap:8px;margin:14px 10px 4px;padding:8px 10px;border-top:1px solid var(--border);font-size:13px;color:var(--muted);cursor:pointer}
+.adv-tog input{accent-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -435,6 +439,7 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 <li><a href="#maintenance" data-sec="maintenance"><span>Maintenance</span></a></li>
 <li><a href="#console" data-sec="console"><span>Live console</span></a></li>
 </ul></div>
+<label class="adv-tog"><input type="checkbox" id="adv-tog"> Show advanced options</label>
 </nav>
 <main id="main" tabindex="-1">
 <div id="view-setup" hidden>
@@ -455,16 +460,16 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 <div class="field"><label for="setup-user">Username <span class="req" aria-hidden="true">*</span></label><input id="setup-user" name="username" autocomplete="username" value="admin" required></div>
 <div class="field"><label for="setup-pass">Password, 8 or more characters <span class="req" aria-hidden="true">*</span></label><input id="setup-pass" name="password" type="password" autocomplete="new-password" minlength="8" required></div>
 <div class="field"><label for="setup-pass2">Repeat password <span class="req" aria-hidden="true">*</span></label><input id="setup-pass2" type="password" autocomplete="new-password" required></div>
-<div class="field"><label for="setup-pin">DTMF PIN, 4 to 16 digits (optional; must not start with 11, 60, 69, 72, 73 or 80, the star codes that would fire first)</label><input id="setup-pin" name="dtmfPin" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,16}"></div>
+)html1";
+
+static const char PD_HTML_2[] =
+R"html2(<div class="field"><label for="setup-pin">DTMF PIN, 4 to 16 digits (optional; must not start with 11, 60, 69, 72, 73 or 80, the star codes that would fire first)</label><input id="setup-pin" name="dtmfPin" inputmode="numeric" autocomplete="off" pattern="[0-9]{4,16}"></div>
 <div class="btns"><button type="submit" class="btn btn-primary">Save login</button></div>
 <p class="msg" id="setup-msg"></p>
 </fieldset>
 </form>
 </div>
-)html1";
-
-static const char PD_HTML_2[] =
-R"html2(<section id="sec-overview" hidden tabindex="-1" aria-label="Overview">
+<section id="sec-overview" hidden tabindex="-1" aria-label="Overview">
 <div class="sec-head">
 <span class="unit" style="margin:0">MAIN &middot; overview</span>
 <button type="button" class="rbtn" onclick="refreshNow()" title="Refresh now">REFRESH</button>
@@ -573,25 +578,26 @@ phones, another phone can register on the same extension.
 <label for="reg-mode">Registration mode</label>
 <select id="reg-mode">
 <option value="learn">Learn: adopt new phones on first contact</option>
-<option value="secure" disabled>Secure: digest auth required</option>
+<option value="secure">Secure: digest auth required</option>
 </select>
 </div>
 <button class="btn btn-primary" onclick="devSaveMode()">Apply mode</button>
 </div>
-<div class="hint" id="reg-secure-why">Secure needs a SIP password (not yet supported).</div>
+<div class="hint" id="reg-secure-why">To secure a phone: give its extension a password (Password), type that password in the phone, then press Secure. Secure mode admits only extensions that have a password, so secure every phone before switching the mode.</div>
 <div class="msg" id="reg-msg"></div>
 <h3 class="sect-t">Adopted devices</h3>
 <div class="hint" id="reg-roster-note">
-Phones seen while in Learn mode. <strong>Secure</strong> locks one to its
+Phones seen while in Learn mode. <strong>Password</strong> sets, generates or
+removes the extension's SIP password. <strong>Secure</strong> locks one to its
 extension and starts enforcing digest auth for it; <strong>Forget</strong> drops
-the record so the phone is re-adopted on its next registration. A
-<strong>locked</strong> row is bound to its phone's MAC. A
-<strong>shared</strong> row (a NAT router, or a phone moved while unlocked)
+the record so the phone is re-adopted on its next registration. A row marked
+<strong>locked</strong> is bound to its phone's MAC; a row marked
+<strong>shared</strong> (a NAT router, or a phone moved while unlocked)
 never locks: Forget it so the right phone can lock.
 </div>
 <div class="scroll">
 <table class="data" id="reg-roster">
-<thead><tr><th>Extension</th><th>MAC</th><th>State</th><th><span class="sr">Action</span></th></tr></thead>
+<thead><tr><th>Extension</th><th>MAC</th><th>State</th><th>Password</th><th><span class="sr">Action</span></th></tr></thead>
 <tbody id="reg-roster-body"></tbody>
 </table>
 </div>
@@ -599,6 +605,8 @@ never locks: Forget it so the right phone can lock.
 <button class="btn" onclick="devicesShown()">Refresh</button>
 <button class="btn" id="reg-forget-all" aria-disabled="true" onclick="devForgetLearned()" aria-label="[ ARM ] Forget all learned">[ ARM ] Forget all</button>
 </div>
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <h3 class="sect-t">SIP PnP</h3>
 <dl class="kv">
 <div class="kvrow"><div><dt>Current mode</dt><dd id="pnp-mode-cur" translate="no">—</dd></div></div>
@@ -677,6 +685,7 @@ never locks: Forget it so the right phone can lock.
 </table>
 </div>
 <div class="hint">&lt;mac&gt; is 12 hex digits with no colons.</div>
+</div>
 </section>
 <section id="sec-trunks-numbers" hidden tabindex="-1" aria-label="Trunks and numbers">
 <div class="row">
@@ -698,6 +707,8 @@ static const char PD_HTML_4[] =
 R"html4(
 </div>
 <p class="hint">Carrier API slots, DID mapping and the SIP trunk. SBC mode is set in <a href="#routing">Routing</a>. Secrets are write-only: a blank secret field keeps the stored one.</p>
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <div class="sect"><h3 class="sect-t">Carrier API slots</h3></div>
 <p class="hint">A slot with no working backend yet is labelled &ldquo;not yet connected&rdquo;. It stores what you enter, but nothing dials out through it until that provider is implemented.</p>
 <dl class="kv"><div class="kvrow"><dt>Active slot</dt><dd id="tn-tapi-active">—</dd></div></dl>
@@ -723,6 +734,7 @@ R"html4(
 <div class="msg" id="tn-tapi-msg"></div>
 <p class="hint">Test dial places a real probe call through the active slot&rsquo;s live provider connection. It works only on an active, connected slot.</p>
 <div class="msg" id="tn-test-result"></div>
+</div>
 <div id="did-slot">
 )html4";
 
@@ -749,10 +761,47 @@ static const char PD_HTML_6[] =
 R"html6(
 </div>
 <div class="sect"><h3 class="sect-t">SIP trunk</h3></div>
+<p class="hint">The SIP account this board registers with at your online PBX or carrier, for outside calls. A blank password keeps the stored one.</p>
 <dl class="kv" id="tn-trunk-kv"></dl>
-<p class="hint">This shows the saved trunk settings only. The device does not report trunk registration here.</p>
+<div class="form two">
+<div class="field">
+<label for="tn-tr-host">Registrar / server</label>
+<input type="text" id="tn-tr-host" autocomplete="off" spellcheck="false" placeholder="sip.example.com" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-port">Port</label>
+<input type="text" id="tn-tr-port" inputmode="numeric" autocomplete="off" placeholder="5060" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-proxy">Outbound proxy (optional)</label>
+<input type="text" id="tn-tr-proxy" autocomplete="off" spellcheck="false" placeholder="leave blank if not used" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-proxyport">Proxy port</label>
+<input type="text" id="tn-tr-proxyport" inputmode="numeric" autocomplete="off" placeholder="5060" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-from">From user / main number</label>
+<input type="text" id="tn-tr-from" autocomplete="off" spellcheck="false" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-cid">Caller ID (optional)</label>
+<input type="text" id="tn-tr-cid" autocomplete="off" spellcheck="false" placeholder="defaults to the From user" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-auth">Authentication ID (optional)</label>
+<input type="text" id="tn-tr-auth" autocomplete="off" spellcheck="false" placeholder="defaults to the From user" data-needs="login">
+</div>
+<div class="field">
+<label for="tn-tr-pass">Password</label>
+<input type="password" id="tn-tr-pass" autocomplete="new-password" placeholder="leave blank to keep the stored one" data-needs="login">
+<span class="hint" id="tn-tr-pass-state">—</span>
+</div>
+<label class="opt"><input type="checkbox" id="tn-tr-clearpass" data-needs="login"> Clear the stored password</label>
+<label class="opt"><input type="checkbox" id="tn-tr-enabled" data-needs="login"> Trunk enabled</label>
+</div>
+<div class="row"><button class="btn btn-primary" id="tn-tr-save" data-needs="login" onclick="tnSaveTrunk()">Save trunk</button><button class="btn" onclick="tnFetchTrunk()">Refresh</button></div>
 <div class="msg" id="tn-trunk-msg"></div>
-<div class="linkrow"><a class="lnk" href="/setup/trunk">Open SIP trunk setup</a></div>
 </section>
 )html6";
 
@@ -816,6 +865,8 @@ R"html7(<section id="sec-routing" hidden tabindex="-1" aria-label="Routing">
 Fixed in firmware and checked before any dial-plan rule: park orbits 700&ndash;709 and paging
 zones 980&ndash;989, plus the fixed feature codes. A rule cannot use them as its pattern.
 </p>
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <hr class="hr">
 <h3 class="subhead">SBC mode</h3>
 <p class="note">Border-element mode: calls the dial plan does not claim, including extension-to-extension, go out the selected trunk exactly as dialed. Emergency calls (911, 933) are classified first. A changed route takes effect on next reboot.</p>
@@ -833,6 +884,7 @@ zones 980&ndash;989, plus the fixed feature codes. A rule cannot use them as its
 <div class="kv-row"><dt>Stored</dt><dd id="rt-sbc-current">—</dd></div>
 </dl>
 <div class="msg" id="rt-sbc-msg"></div>
+</div>
 </section>)html7";
 #endif
 
@@ -952,6 +1004,8 @@ R"html15(<section id="sec-audio" hidden tabindex="-1" aria-label="Audio">
 <div class="kvrow"><dt>Preview</dt><dd id="moh-preview-state">—</dd></div>
 </dl>
 <div class="msg" id="moh-preview-msg"></div>
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <hr class="hr">
 <h3 class="subhead">Media transmit <span class="badge">experimental</span></h3>
 <p class="note">Experimental (#985). Turns off Nagle (TCP no-delay) on the anchor's audio POST socket for an A/B listening test. <code>0</code> leaves Nagle on (default); <code>1</code> turns it off. Off at every boot; applies when the next audio stream opens, not mid-call.</p>
@@ -970,6 +1024,7 @@ R"html15(<section id="sec-audio" hidden tabindex="-1" aria-label="Audio">
 <div class="kvrow"><dt>Set from this page</dt><dd id="mtx-current">—</dd></div>
 </dl>
 <div class="msg" id="mtx-msg"></div>
+</div>
 </section>)html15";
 #endif
 
@@ -1192,6 +1247,8 @@ R"html18(
 <p class="hint">The test uses the saved settings, so save first. A blank recipient uses the saved To address.</p>
 <div class="row"><button class="btn" id="mnt-mail-test-btn" data-needs="login">Send test email</button></div>
 <div class="msg" id="mnt-mail-test-msg"></div>
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <h3>Logging</h3>
 <p class="hint">Remote syslog sends log lines to one collector, by IPv4 address. An empty host turns remote logging off.</p>
 <dl class="kv">
@@ -1223,6 +1280,7 @@ R"html18(
 <div class="msg" id="mnt-pcap-msg"></div>
 <h3>Metrics</h3>
 <p class="hint">Prometheus text, readable without a login: <a href="/metrics">/metrics</a>. This page does not read it.</p>
+</div>
 </section>
 <section id="sec-console" hidden tabindex="-1" aria-label="Live console">
 <h2>Live console</h2>
@@ -1271,6 +1329,8 @@ R"html18(
 </div>
 <div class="gempty" id="con-cdr-empty" hidden><p>No calls recorded yet.</p></div>
 <p class="hint">Newest first, 20 at most. The device can stop recording calls without showing an error, so an old or short list does not prove that no calls were made.</p>
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <h3>SIP trace</h3>
 <div class="row">
 <button class="btn" id="con-trace-btn" data-needs="login" onclick="conTraceToggle()">Start trace</button>
@@ -1280,6 +1340,7 @@ R"html18(
 <p class="hint">Lines come from the device's SIP trace ring.</p>
 <div class="term" id="con-trace" role="log" aria-label="SIP trace lines">
 <p class="hint" id="con-trace-empty">Trace is off.</p>
+</div>
 </div>
 </section>
 </main>
@@ -1461,7 +1522,10 @@ return e=>{setMsg(id,(pre===undefined?"Error: ":pre)+e.message,msgCls(e));};
 function setMsg(id,txt,cls){
 var e=$(id);
 if(!e)return;
-e.setAttribute("role",cls==="err"?"alert":"status");
+)html18";
+
+static const char PD_HTML_19[] =
+R"html19(e.setAttribute("role",cls==="err"?"alert":"status");
 e.textContent=txt||"";
 e.className="msg"+(cls?" "+cls:"");
 }
@@ -1469,10 +1533,7 @@ function setSt(el,txt,cls){if(!el)return;el.className="st"+(cls?" "+cls:"");el.t
 var ui={};
 ui.toast=(text,kind)=>{
 var err=kind==="err",warn=kind==="warn";
-)html18";
-
-static const char PD_HTML_19[] =
-R"html19(var host=$(err?"toast-alert":"toast-status");
+var host=$(err?"toast-alert":"toast-status");
 if(!host)return;
 var p=mk("p");
 p.className="toast st "+(err?"p1":warn?"p2":"");
@@ -1874,7 +1935,10 @@ $("sess").textContent=a.loggedIn?(a.remain>0?"SESSION: "+fmtClock(a.remain):"SES
 }
 function adminChanged(){
 var a=adminState;
-var key=[a.loggedIn,a.needsSetup,a.role,a.ownerProvisioned].join("|");
+)html19";
+
+static const char PD_HTML_20[] =
+R"html20(var key=[a.loggedIn,a.needsSetup,a.role,a.ownerProvisioned].join("|");
 renderAdminBar();
 nav.render();
 ui.gate(document);
@@ -1884,10 +1948,7 @@ sig.admin.set({loggedIn:a.loggedIn,needsSetup:a.needsSetup,role:a.role,ownerProv
 poll.sync();
 if(!a.loggedIn)stopTrace();
 fetchStatus();
-)html19";
-
-static const char PD_HTML_20[] =
-R"html20(fetchCdr();
+fetchCdr();
 }
 function handleAuthExpired(){
 if(!adminState.loggedIn)return;
@@ -2076,6 +2137,14 @@ if(adminState.remain===0)fetchAdminStatus();
  }
 },1000);
 document.documentElement.setAttribute("data-booted","1");
+(function(){
+var k="pd-adv",c=$("adv-tog");
+if(!c)return;
+function ap(v){document.body.classList.toggle("show-adv",v);c.checked=v;}
+var v=false;try{v=localStorage.getItem(k)==="1";}catch(e){}
+ap(v);
+c.onchange=()=>{ap(c.checked);try{localStorage.setItem(k,c.checked?"1":"0");}catch(e){}};
+})();
 var I18N_ES={
 " (active)": " (activo)",
 " (disabled, loopback runs)": " (deshabilitado, se ejecuta loopback)",
@@ -2173,7 +2242,7 @@ var I18N_ES={
 "Apply": "Aplicar",
 "Apply PnP mode": "Aplicar modo PnP",
 "Apply anyway": "Aplicar de todos modos",
-"Apply mode": "Modo de aplicación",
+"Apply mode": "Aplicar modo",
 "Auth user": "Usuario de autenticación",
 "Authentication": "Autenticación",
 "Backup and restore": "Respaldo y restauración",
@@ -2187,16 +2256,16 @@ var I18N_ES={
 "Time zone": "Zona horaria",
 "Save time zone": "Guardar zona horaria",
 "Use this browser's zone": "Usar la zona de este navegador",
-"Not set (UTC)": "Sin configurar (UTC)",
+)html20";
+
+static const char PD_HTML_21[] =
+R"html21("Not set (UTC)": "Sin configurar (UTC)",
 "· SYNCED": "· SINCRONIZADO",
 "· NOT SYNCED YET": "· AÚN SIN SINCRONIZAR",
 "Could not read the time zone": "No se pudo leer la zona horaria",
 "Saved.": "Guardado.",
 "Boot / next": "Arranque / siguiente",
-)html20";
-
-static const char PD_HTML_21[] =
-R"html21("Border-element mode: calls the dial plan does not claim, including extension-to-extension, go out the selected trunk exactly as dialed. Emergency calls (911, 933) are classified first. A changed route takes effect on next reboot.": "Modo de elemento de borde: las llamadas que el plan de marcación no reclama, incluidas las de extensión a extensión, salen por la troncal seleccionada exactamente como se marcaron. Las llamadas de emergencia (911, 933) se clasifican primero. Un cambio de ruta surte efecto en el siguiente reinicio.",
+"Border-element mode: calls the dial plan does not claim, including extension-to-extension, go out the selected trunk exactly as dialed. Emergency calls (911, 933) are classified first. A changed route takes effect on next reboot.": "Modo de elemento de borde: las llamadas que el plan de marcación no reclama, incluidas las de extensión a extensión, salen por la troncal seleccionada exactamente como se marcaron. Las llamadas de emergencia (911, 933) se clasifican primero. Un cambio de ruta surte efecto en el siguiente reinicio.",
 "Busy": "Ocupado",
 "Busy and error tone": "Tono de ocupado y de error",
 "CA certificate (PEM)": "Certificado CA (PEM)",
@@ -2406,13 +2475,13 @@ R"html21("Border-element mode: calls the dial plan does not claim, including ext
 "Log in to use this control.": "Inicie sesión para usar este control.",
 "Log in to view devices.": "Inicie sesión para ver los dispositivos.",
 "Log in to view dial plan rules.": "Inicie sesión para ver las reglas del plan de marcación.",
-"Log in to view or change trunks and numbers.": "Inicie sesión para ver o cambiar troncales y números.",
-"Log in to view the call log": "Inicie sesión para ver el registro de llamadas",
-"Log out": "Cerrar sesión",
 )html21";
 
 static const char PD_HTML_22[] =
-R"html22("Log out failed: ": "Falló el cierre de sesión: ",
+R"html22("Log in to view or change trunks and numbers.": "Inicie sesión para ver o cambiar troncales y números.",
+"Log in to view the call log": "Inicie sesión para ver el registro de llamadas",
+"Log out": "Cerrar sesión",
+"Log out failed: ": "Falló el cierre de sesión: ",
 "Logged in": "Sesión iniciada",
 "Logged in.": "Sesión iniciada.",
 "Logged out.": "Sesión cerrada.",
@@ -2489,6 +2558,7 @@ R"html22("Log out failed: ": "Falló el cierre de sesión: ",
 "Notify extensions (spaces or commas)": "Extensiones a notificar (espacios o comas)",
 "OTA: new firmware pending verification": "OTA: nuevo firmware pendiente de verificación",
 "Off": "Apagado",
+"On": "Encendido",
 "Off (default): nothing is parsed or recorded": "Apagado (predeterminado): no se analiza ni registra nada",
 "Off subnet": "Fuera de subred",
 "Oldest call": "Llamada más antigua",
@@ -2610,15 +2680,15 @@ R"html22("Log out failed: ": "Falló el cierre de sesión: ",
 "Ring time in seconds for ": "Tiempo de timbrado en segundos para ",
 "Ringing": "Timbrando",
 "Ringing ": "Timbrando ",
-"Rings an extension and plays the clip to it. Answer to listen; hang up or press Stop to end it.": "Timbra una extensión y le reproduce el clip. Conteste para escuchar; cuelgue o presione Detener para terminar.",
+)html22";
+
+static const char PD_HTML_23[] =
+R"html23("Rings an extension and plays the clip to it. Answer to listen; hang up or press Stop to end it.": "Timbra una extensión y le reproduce el clip. Conteste para escuchar; cuelgue o presione Detener para terminar.",
 "Role: ": "Rol: ",
 "Route (telephony slot)": "Ruta (ranura de telefonía)",
 "Route point / source DN": "Punto de ruta / DN de origen",
 "Routing": "Ruteo",
-)html22";
-
-static const char PD_HTML_23[] =
-R"html23("Routing failed to start: ": "El ruteo no pudo iniciar: ",
+"Routing failed to start: ": "El ruteo no pudo iniciar: ",
 "Row actions": "Acciones de fila",
 "Rule ": "Regla ",
 "Running partition": "Partición en ejecución",
@@ -2841,13 +2911,13 @@ R"html23("Routing failed to start: ": "El ruteo no pudo iniciar: ",
 "matches one digit; a trailing": "coincide con un dígito; un",
 "matches the rest. Rules are checked after the reserved feature extensions. Emergency calls (911, 933) are classified before the dial plan.": "final coincide con el resto. Las reglas se verifican después de las extensiones de funciones reservadas. Las llamadas de emergencia (911, 933) se clasifican antes del plan de marcación.",
 "no members": "sin miembros",
-"no signal reading": "sin lectura de señal",
-"not registered": "no registrado",
-"not set": "no configurado",
 )html23";
 
 static const char PD_HTML_24[] =
-R"html24("on a trunk rule, leave the prepend field blank. The dialed digits go out with only the strip applied. It is still saved as a rule, never a delete.": "en una regla de troncal, deje en blanco el campo de prefijo. Los dígitos marcados salen solo con el recorte aplicado. Aun así se guarda como regla, nunca como eliminación.",
+R"html24("no signal reading": "sin lectura de señal",
+"not registered": "no registrado",
+"not set": "no configurado",
+"on a trunk rule, leave the prepend field blank. The dialed digits go out with only the strip applied. It is still saved as a rule, never a delete.": "en una regla de troncal, deje en blanco el campo de prefijo. Los dígitos marcados salen solo con el recorte aplicado. Aun así se guarda como regla, nunca como eliminación.",
 "on call": "en llamada",
 "orbit ": "órbita ",
 "owner": "propietario",
@@ -2913,7 +2983,58 @@ R"html24("on a trunk rule, leave the prepend field blank. The dialed digits go o
 "◆ NO DATA": "◆ SIN DATOS",
 "◆ NO ROUTE": "◆ SIN RUTA",
 "◆ RINGING": "◆ TIMBRANDO",
-"◆ UNAVAIL": "◆ NO DISP"
+"◆ UNAVAIL": "◆ NO DISP",
+"secured": "asegurado",
+"learned": "aprendido",
+"unlocked": "desbloqueado",
+"online": "en línea",
+"has password": "con contraseña",
+"no password": "sin contraseña",
+"Demand the password from this phone from now on": "Exigir la contraseña a este teléfono a partir de ahora",
+"Give the extension a password first": "Primero asigna una contraseña a la extensión",
+"New SIP password for ": "Nueva contraseña SIP para ",
+"8 to 64 characters, no spaces": "De 8 a 64 caracteres, sin espacios",
+"Save password": "Guardar contraseña",
+"Generate": "Generar",
+"Remove password": "Quitar contraseña",
+"A SIP password is 8 to 64 characters, no spaces.": "Una contraseña SIP tiene de 8 a 64 caracteres, sin espacios.",
+"Password saved for ": "Contraseña guardada para ",
+" Type it in the phone, then press Secure.": " Escríbela en el teléfono y luego pulsa Seguro.",
+"Generated password for ": "Contraseña generada para ",
+" (shown only once): ": " (se muestra solo una vez): ",
+"Password generated for ": "Contraseña generada para ",
+"Password removed from ": "Contraseña quitada de ",
+"Password for ": "Contraseña de ",
+"To secure a phone: give its extension a password (Password), type that password in the phone, then press Secure. Secure mode admits only extensions that have a password, so secure every phone before switching the mode.": "Para asegurar un teléfono: asigna una contraseña a su extensión (Contraseña), escríbela en el teléfono y luego pulsa Seguro. El modo Seguro solo admite extensiones con contraseña, así que asegura todos los teléfonos antes de cambiar el modo.",
+"sets, generates or removes the extension's SIP password.": "asigna, genera o quita la contraseña SIP de la extensión.",
+"The SIP account this board registers with at your online PBX or carrier, for outside calls. A blank password keeps the stored one.": "La cuenta SIP con la que esta placa se registra en tu central en línea u operador, para las llamadas externas. Una contraseña en blanco conserva la guardada.",
+"Registrar / server": "Registrador / servidor",
+"Outbound proxy (optional)": "Proxy de salida (opcional)",
+"Proxy port": "Puerto del proxy",
+"From user / main number": "Usuario remitente / número principal",
+"Caller ID (optional)": "Identificador de llamadas (opcional)",
+"Authentication ID (optional)": "ID de autenticación (opcional)",
+"leave blank if not used": "déjalo vacío si no se usa",
+"defaults to the From user": "por defecto, el usuario remitente",
+"leave blank to keep the stored one": "déjala vacía para conservar la guardada",
+"Clear the stored password": "Borrar la contraseña guardada",
+"Trunk enabled": "Troncal habilitada",
+"Save trunk": "Guardar troncal",
+"Registering": "Registrando",
+"Not registering": "Sin registrar",
+"Last answer": "Última respuesta",
+"Expires every": "Se renueva cada",
+"Last error": "Último error",
+"Failures in a row": "Fallas seguidas",
+"stored": "guardada",
+"Log in before changing the trunk.": "Inicia sesión antes de cambiar la troncal.",
+"Trunk saved. Registration can take a few seconds.": "Troncal guardada. El registro puede tardar unos segundos.",
+"Show advanced options": "Mostrar opciones avanzadas",
+"Advanced options are hidden here. Turn on": "Aquí hay opciones avanzadas ocultas. Activa",
+"under the menu to see them.": "debajo del menú para verlas.",
+"drops the record so the phone is re-adopted on its next registration. A row marked": "elimina el registro para que el teléfono se vuelva a adoptar en su siguiente registro. Una fila marcada como",
+"is bound to its phone's MAC; a row marked": "queda vinculada a la MAC de su teléfono; una fila marcada como",
+"(a NAT router, or a phone moved while unlocked) never locks: Forget it so the right phone can lock.": "(un router NAT, o un teléfono movido mientras estaba desbloqueado) nunca se bloquea: Olvídela para que el teléfono correcto pueda bloquearse.",
 };
 var I18N={lang:"en"};
 (function(){
@@ -2929,6 +3050,8 @@ function tr(s){
 if(own(s))return D[s];
 var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(s);
 if(m[2]&&own(m[2]))return m[1]+D[m[2]]+m[3];
+var c=m[2].replace(/\s+/g," ");
+if(c!==m[2]){var r=tr(m[1]+c+m[3]);if(r!==null)return r;}
 if(!/[A-Za-z]{2}/.test(s))return null;
 var out=s,hit=false;
 FRAG.forEach(k=>{if(out.indexOf(k)>=0){out=out.split(k).join(D[k]);hit=true;}});
@@ -3507,7 +3630,7 @@ var learned=0;
 devs.forEach(x=>{if(x.state!=="secured")learned++;});
 $("reg-forget-all").setAttribute("aria-disabled",learned?"false":"true");
 if(!devs.length){
-devEmptyRow(body,4,(mode==="learn")
+devEmptyRow(body,5,(mode==="learn")
 ? "No phones adopted yet. Register one now and it will appear here."
 : "No phones adopted. Switch to Learn mode to onboard them.");
 return;
@@ -3518,17 +3641,38 @@ devCell(tr,x.extension);
 devCell(tr,x.mac);
 var tdS=mk("td");
 var sec=x.state==="secured";
-tdS.textContent=(sec?"secured":"learned")+(sec?"":x.shared?" \u00b7 shared":x.locked?" \u00b7 locked":" \u00b7 unlocked")+(x.online?" \u00b7 online":"");
+var words=[sec?"secured":"learned"];
+if(!sec)words.push(x.shared?"shared":x.locked?"locked":"unlocked");
+if(x.online)words.push("online");
+words.forEach((w,i)=>{if(i)tdS.appendChild(document.createTextNode(" \u00b7 "));var s=mk("span");s.textContent=w;tdS.appendChild(s);});
 tr.appendChild(tdS);
+var tdP=mk("td");
+var pw=mk("span");pw.className="tag "+(x.hasSecret?"ok":"standby");pw.textContent=x.hasSecret?"has password":"no password";
+tdP.appendChild(pw);
+tr.appendChild(tdP);
 var tdA=mk("td");
+var p=mk("button");
+p.type="button";
+p.className="btn";
+p.textContent="Password";
+p.setAttribute("data-needs","login");
+p.setAttribute("aria-label","Password for "+x.extension);
+p.onclick=()=>devSecretEditor(tr,x);
+tdA.appendChild(p);
 if(!sec){
 var b=mk("button");
 b.type="button";
 b.className="btn";
 b.textContent="Secure";
-b.title="Needs a SIP password, which this UI cannot set";
+b.setAttribute("data-needs","login");
+if(x.hasSecret){
+b.title="Demand the password from this phone from now on";
+b.onclick=()=>{devRegistrarAction("secure",x.mac,b);};
+}else{
+b.title="Give the extension a password first";
 b.disabled=true;
 b.setAttribute("aria-describedby","reg-secure-why");
+ }
 tdA.appendChild(b);
  }
 var f=mk("button");
@@ -3541,6 +3685,49 @@ tdA.appendChild(f);
 tr.appendChild(tdA);
 body.appendChild(tr);
 });
+}
+function devSecretEditor(tr,x){
+if(!devGate("reg-msg"))return;
+var next=tr.nextSibling;
+if(next&&next.classList&&next.classList.contains("pw-row")){next.remove();return;}
+var row=mk("tr");row.className="pw-row";
+var td=mk("td");td.colSpan=5;
+var wrap=mk("div");wrap.className="btns";
+var field=mk("div");field.className="field";
+var lab=mk("label");lab.textContent="New SIP password for "+x.extension;
+var inp=mk("input");inp.type="text";inp.autocomplete="off";inp.spellcheck=false;inp.setAttribute("translate","no");
+inp.placeholder="8 to 64 characters, no spaces";
+inp.id="pw-"+x.mac;lab.htmlFor=inp.id;
+field.appendChild(lab);field.appendChild(inp);
+function send(body,done){
+post("/api/registrar/secret","extension="+encodeURIComponent(x.extension)+"&"+body).then(t=>{
+var d=devParse(t);
+done(d);
+devFetchRegistrar();
+}).catch(fm("reg-msg"));
+ }
+function btn(label,cls,fn){var b=mk("button");b.type="button";b.className="btn"+(cls?" "+cls:"");b.textContent=label;b.onclick=fn;return b;}
+wrap.appendChild(field);
+wrap.appendChild(btn("Save password","btn-primary",()=>{
+var v=inp.value;
+if(v.length<8||v.length>64||/\s/.test(v)){setMsg("reg-msg","A SIP password is 8 to 64 characters, no spaces.","");return;}
+send("action=set&secret="+encodeURIComponent(v),()=>{inp.value="";setMsg("reg-msg","Password saved for "+x.extension+". Type it in the phone, then press Secure.","ok");});
+}));
+wrap.appendChild(btn("Generate","",()=>{
+send("action=generate",d=>{
+setMsg("reg-msg","Generated password for "+x.extension+" (shown only once): ","ok");
+var code=mk("code");code.setAttribute("translate","no");code.textContent=d.secret||"";
+var m=$("reg-msg");m.appendChild(code);
+m.appendChild(document.createTextNode(" Type it in the phone, then press Secure."));
+});
+}));
+if(x.hasSecret)wrap.appendChild(btn("Remove password","",()=>{
+send("action=clear",()=>setMsg("reg-msg","Password removed from "+x.extension+".","ok"));
+}));
+td.appendChild(wrap);
+row.appendChild(td);
+tr.parentNode.insertBefore(row,tr.nextSibling);
+inp.focus();
 }
 function devSaveMode(){
 if(!devGate("reg-msg"))return;
@@ -3841,7 +4028,10 @@ clientId:$("tn-tapi-clientid").value.trim(),
 secret:$("tn-tapi-secret").value,
 routeDn:$("tn-tapi-routedn").value.trim()
 };
-if(accepted)f.acceptLimitations=String(tnAcceptVer);
+)html27";
+
+static const char PD_HTML_28[] =
+R"html28(if(accepted)f.acceptLimitations=String(tnAcceptVer);
 var q=new URLSearchParams(f).toString();
 tnThen(put("/api/telephony-config/"+i,q),tnSlotMsg,"Slot "+(i+1)+" saved.",()=>tnFetchSlots(false));
 }
@@ -3893,22 +4083,53 @@ var row=tnEl("div",0,"kvrow");
 row.append(tnEl("dt",label),tnEl("dd",valueEl));
 dl.append(row);
 }
+var tnTrunkFields=[["tn-tr-host","host"],["tn-tr-port","port"],["tn-tr-proxy","proxyHost"],["tn-tr-proxyport","proxyPort"],
+["tn-tr-from","fromUser"],["tn-tr-cid","callerId"],["tn-tr-auth","authUser"]];
+function tnRegEl(r){
+if(!r)return tnStatusEl("standby","·","Unknown");
+if(r.state==="registered")return tnStatusEl("ok","·","Registered");
+if(r.state==="registering")return tnStatusEl("live","▲","Registering");
+if(r.state==="failed")return tnStatusEl("critical","◆","Failed");
+return tnStatusEl("standby","·","Not registering");
+}
 function tnRenderTrunk(t){
 var dl=$("tn-trunk-kv");
 dl.textContent="";
 tnKvRow(dl,"Enabled",t.enabled?tnStatusEl("ok","·","On"):tnStatusEl("standby","·","Off"));
-[["Host",t.host],["Port",t.port?""+t.port:""],["Outbound proxy",t.proxyHost?t.proxyHost+(t.proxyPort?":"+t.proxyPort:""):""],["From user",t.fromUser],["Caller ID",t.callerId],["Auth user",t.authUser]].forEach(p=>tnKvRow(dl,p[0],tnText(p[1]||"not set")));
-tnKvRow(dl,"Password",t.hasPassword?tnStatusEl("ok","·","Stored"):tnStatusEl("standby","·","Not set"));
+var r=t.registration;
+tnKvRow(dl,"Registration",tnRegEl(r));
+if(r&&r.lastStatusCode)tnKvRow(dl,"Last answer",tnText("SIP "+r.lastStatusCode));
+if(r&&r.state==="registered"&&r.grantedExpiresSec)tnKvRow(dl,"Expires every",tnText(r.grantedExpiresSec+" s"));
+if(r&&r.lastError)tnKvRow(dl,"Last error",tnText(r.lastError));
+if(r&&r.consecutiveFailures)tnKvRow(dl,"Failures in a row",tnText(""+r.consecutiveFailures));
+tnTrunkFields.forEach(f=>{var e=$(f[0]);if(e)e.value=(t[f[1]]===undefined||t[f[1]]===null||t[f[1]]===0)?"":String(t[f[1]]);});
+$("tn-tr-enabled").checked=!!t.enabled;
+$("tn-tr-clearpass").checked=false;
+$("tn-tr-pass").value="";
+$("tn-tr-pass-state").textContent=t.hasPassword?"stored":"not set";
+}
+function tnSaveTrunk(){
+if(!canWrite()){setMsg("tn-trunk-msg","Log in before changing the trunk.","");return;}
+var body={};
+tnTrunkFields.forEach(f=>{body[f[1]]=$(f[0]).value.trim();});
+body.pass=$("tn-tr-pass").value;
+if($("tn-tr-clearpass").checked)body.clearPassword="1";
+body.enabled=$("tn-tr-enabled").checked?"1":"0";
+post("/api/trunk",body).then(()=>{
+setMsg("tn-trunk-msg","Trunk saved. Registration can take a few seconds.","ok");
+setTimeout(tnFetchTrunk,3000);
+return tnFetchTrunk();
+}).catch(fm("tn-trunk-msg"));
 }
 store.effect(()=>{
 sig.admin.get();
 if(sig.nav.get()==="trunks-numbers")tnLoad();
 });
-)html27";
+)html28";
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_28[] =
-R"html28(var tnDidMsg="tn-did-msg";
+static const char PD_HTML_29[] =
+R"html29(var tnDidMsg="tn-did-msg";
 var tnDidWriteIds=["tn-did-new","tn-did-ext","tn-did-add"];
 var tnReserved={"777":1,"999":1,"555":1,"888":1,"440":1,"796":1,"997":1,"pbx":1,"moh":1,"server":1};
 function tnDidLoad(){
@@ -3945,12 +4166,12 @@ function tnRemoveDid(did,btn){
 if(!tnGuard())return;
 ui.arm(btn,"Remove",()=>tnThen(del("/api/did-mapping",new URLSearchParams({did:did}).toString()),tnDidMsg,"Mapping removed.",tnFetchDids));
 }
-)html28";
+)html29";
 #endif
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_29[] =
-R"html29(var RT_ACTION_LABEL={trunk:"Trunk",group:"Ring group",page:"Page zone",park:"Park orbit"};
+static const char PD_HTML_30[] =
+R"html30(var RT_ACTION_LABEL={trunk:"Trunk",group:"Ring group",page:"Page zone",park:"Park orbit"};
 var RT_TARGET_LABEL={trunk:"Prepend after stripping (blank = prepend nothing)",group:"Ring group extension",page:"Paging zone (980–989)",park:"Park orbit (700–709)"};
 var rtLoaded=false;
 var rtSbcReady=false;
@@ -4193,12 +4414,12 @@ rtActionChanged();
 rtGate();
 }
 try{rtBind();}catch(e){setMsg("rt-gate-msg","Routing failed to start: "+e.message,"err");}
-)html29";
+)html30";
 #endif
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_30[] =
-R"html30(var chPaint={groups:"",parked:""};
+static const char PD_HTML_31[] =
+R"html31(var chPaint={groups:"",parked:""};
 function chSecHidden(){
 var s=$("sec-call-handling");
 return !s||s.hidden;
@@ -4330,12 +4551,12 @@ sig.admin.get();
 var d=sig.status.get();
 if(sig.nav.get()==="call-handling")renderCallHandling(d);
 });
-)html30";
+)html31";
 #endif
 
 #if ((defined(POCKETDIAL_MULTICAST_PAGING) && (POCKETDIAL_MULTICAST_PAGING) != 0) && !defined(POCKETDIAL_PROFILE_SBC)) || !defined(ESP_PLATFORM)
-static const char PD_HTML_31[] =
-R"html31(var chMc={loaded:false,ok:false};
+static const char PD_HTML_32[] =
+R"html32(var chMc={loaded:false,ok:false};
 function chPagingTick(authed){
 if(!adminState.loggedIn)chMc.loaded=false;
 if(authed&&!chMc.loaded)chLoadMulticast();
@@ -4380,12 +4601,12 @@ chLoadMulticast();
 })
 .catch(fm("ch-mc-msg",""));
 }
-)html31";
+)html32";
 #endif
 
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
-static const char PD_HTML_32[] =
-R"html32(var mohUploading=false;
+static const char PD_HTML_33[] =
+R"html33(var mohUploading=false;
 var MOH_MAX_BYTES=8*1024*1024;
 function audioOwner(){
 return canWrite()&&isOwner();
@@ -4512,11 +4733,11 @@ store.effect(()=>{
 sig.admin.get();
 audioRenderMoh(sig.moh.get());
 });
-)html32";
+)html33";
 #endif
 
-static const char PD_HTML_33[] =
-R"html33(var secApSecure=false;
+static const char PD_HTML_34[] =
+R"html34(var secApSecure=false;
 function secWriteGate(msgId){
 if(canWrite())return true;
 setMsg(msgId,adminState.needsSetup?"Finish the admin setup first.":"Log in before changing settings.","");
@@ -4916,10 +5137,10 @@ setMsg("mnt-tz-msg","");
 }
 function mntTzSave(){
 if(mntBlocked("mnt-tz-msg",false))return;
-)html33";
+)html34";
 
-static const char PD_HTML_34[] =
-R"html34(put("/api/timezone",{timezone:$("mnt-tz").value}).then(d=>{
+static const char PD_HTML_35[] =
+R"html35(put("/api/timezone",{timezone:$("mnt-tz").value}).then(d=>{
 railClock.tz=d.timezone||"";
 railTick();
 setMsg("mnt-tz-msg","Saved.","ok");
@@ -4982,11 +5203,11 @@ mntLoadSyslog();
 mntLoadEmail();
 mntLoadCoredump();
 });
-)html34";
+)html35";
 
 #if defined(POCKETDIAL_HAS_WIFI) || !defined(ESP_PLATFORM)
-static const char PD_HTML_35[] =
-R"html35(var mntWifiSelected="";
+static const char PD_HTML_36[] =
+R"html36(var mntWifiSelected="";
 function mntBars(rssi){
 if(!isFinite(rssi))return "—";
 return rssi>-50?"▂▄▆█":rssi>-65?"▂▄▆ ":rssi>-75?"▂▄  ":"▂   ";
@@ -5066,11 +5287,11 @@ function mntWifiBind(){
 ].forEach(p=>{$("mnt-"+p[0]).addEventListener("click",p[1]);});
 }
 mntWifiBind();
-)html35";
+)html36";
 #endif
 
-static const char PD_HTML_36[] =
-R"html36(var CON_GLYPH={ok:"·",standby:"·",warning:"▲",critical:"■"};
+static const char PD_HTML_37[] =
+R"html37(var CON_GLYPH={ok:"·",standby:"·",warning:"▲",critical:"■"};
 var CON_TRACE_MAX=200;
 var CON_CDR_MAX=20;
 function conNode(tag,cls,txt){
@@ -5255,7 +5476,7 @@ store.effect(()=>{conRenderTrace(sig.trace.get(),sig.traceOn.get(),sig.traceErr.
 </script>
 </body>
 </html>
-)html36";
+)html37";
 
 // Issue #159 (SMTP client): the standalone /setup/email admin page.
 // Deliberately its OWN top-level document (own <html>/<head>/<body>), served
@@ -5710,27 +5931,28 @@ static const HtmlPart CGA_INDEX_HTML_PARTS[] = {
 #endif
 	{ PD_HTML_26, sizeof(PD_HTML_26) - 1 },
 	{ PD_HTML_27, sizeof(PD_HTML_27) - 1 },
-#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_28, sizeof(PD_HTML_28) - 1 },
-#endif
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_29, sizeof(PD_HTML_29) - 1 },
 #endif
 #if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_30, sizeof(PD_HTML_30) - 1 },
 #endif
-#if ((defined(POCKETDIAL_MULTICAST_PAGING) && (POCKETDIAL_MULTICAST_PAGING) != 0) && !defined(POCKETDIAL_PROFILE_SBC)) || !defined(ESP_PLATFORM)
+#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_31, sizeof(PD_HTML_31) - 1 },
 #endif
-#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
+#if ((defined(POCKETDIAL_MULTICAST_PAGING) && (POCKETDIAL_MULTICAST_PAGING) != 0) && !defined(POCKETDIAL_PROFILE_SBC)) || !defined(ESP_PLATFORM)
 	{ PD_HTML_32, sizeof(PD_HTML_32) - 1 },
 #endif
+#if !defined(POCKETDIAL_PROFILE_SBC) || !defined(ESP_PLATFORM)
 	{ PD_HTML_33, sizeof(PD_HTML_33) - 1 },
-	{ PD_HTML_34, sizeof(PD_HTML_34) - 1 },
-#if defined(POCKETDIAL_HAS_WIFI) || !defined(ESP_PLATFORM)
-	{ PD_HTML_35, sizeof(PD_HTML_35) - 1 },
 #endif
+	{ PD_HTML_34, sizeof(PD_HTML_34) - 1 },
+	{ PD_HTML_35, sizeof(PD_HTML_35) - 1 },
+#if defined(POCKETDIAL_HAS_WIFI) || !defined(ESP_PLATFORM)
 	{ PD_HTML_36, sizeof(PD_HTML_36) - 1 },
+#endif
+	{ PD_HTML_37, sizeof(PD_HTML_37) - 1 },
 };
 static constexpr size_t CGA_INDEX_HTML_PART_COUNT =
 	sizeof(CGA_INDEX_HTML_PARTS) / sizeof(CGA_INDEX_HTML_PARTS[0]);

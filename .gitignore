@@ -122,3 +122,6 @@ pocketdial_*.cfg
 # but a committed file of that shape is one populated test run away from
 # being a real leak.
 test_dialplan_tapicfg_*.cfg
+
+# Local host-build logs.
+build_host_log*.txt

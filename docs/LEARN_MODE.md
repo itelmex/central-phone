@@ -2,7 +2,7 @@
 
 This runbook covers converting an existing phone deployment to pocket-dial, adopting the phones already on it in Learn mode and then moving them to Secure. It is written for installers and field operators, and it is an operational runbook, not an implementation spec.
 
-Learn mode lets you drop pocket-dial into a *running* phone deployment and adopt the handsets that are already there, without re-typing a SIP account into every phone. The phones keep working on their current credentials (trust-on-first-use, keyed by device **MAC**). The intended next step is to issue a new secure secret per extension from the config panel and flip each device, or the whole box, to **Secure**, which locks every extension to the MAC that claimed it. No current build can issue a secret from its plaintext value (see Step 4). The honest boundary: Learn mode trusts the LAN. Run the adoption window short, admin-initiated, on a trusted or WPA2 link. See [THREAT_MODEL.md](THREAT_MODEL.md) §9 (Learn-mode auth surface) and [FEATURE_ROADMAP.md](FEATURE_ROADMAP.md) §3.3 (SIP digest auth).
+Learn mode lets you drop pocket-dial into a *running* phone deployment and adopt the handsets that are already there, without re-typing a SIP account into every phone. The phones keep working on their current credentials (trust-on-first-use, keyed by device **MAC**). The intended next step is to issue a new secure secret per extension from the config panel and flip each device, or the whole box, to **Secure**, which locks every extension to the MAC that claimed it. Central Phone builds set that secret from the dashboard (Devices → Password) or `POST /api/registrar/secret` (see Step 4). The honest boundary: Learn mode trusts the LAN. Run the adoption window short, admin-initiated, on a trusted or WPA2 link. See [THREAT_MODEL.md](THREAT_MODEL.md) §9 (Learn-mode auth surface) and [FEATURE_ROADMAP.md](FEATURE_ROADMAP.md) §3.3 (SIP digest auth).
 
 ## Status
 
@@ -116,20 +116,29 @@ the segment. Stop, investigate, and forget it (§6) before proceeding.
 
 ### Step 4: Assign / rotate per-extension secrets
 
-**Warning:** Step 4 cannot be carried out on any current build, and the two steps after it depend on it.
+**Central Phone:** each extension's SIP secret is set from the dashboard. In **Devices**, press
+**Password** on the extension's row, then either type a secret (8 to 64 printable characters,
+no spaces) and **Save password**, or press **Generate**, which shows a 24-character secret
+once. The row's Password column then reads *has password*. **Remove password** clears it, and
+is refused (`409`) while a device on that extension is Secured: Forget the device first.
+The API is `POST /api/registrar/secret` with `extension` and `action=set|generate|clear`
+(`secret` for `set`); see [API.md](API.md). The secret is stored only as its HA1 and never
+read back.
 
-No current build can set a per-extension SIP secret from its plaintext value. Nothing in the firmware calls `SipSecretStore::setSecret()` or `generateSecret()`; both are used only by the test suite. There is no HTTP route, dashboard field, serial command or `cfgseed` flag that sets one. The dashboard has no SIP secret field (its only "API Key / Secret" input, in `src/Helpers/index_html.h`, is the telephony API key), and `cfgseed` carries only apSecure, apPsk, wifiMode, staCreds and regMode (the `kSeedHas*` flags in `src/Helpers/DeviceConfig.hpp`).
+Before that route, the only writer of a secret was the owner-gated config import
+(`POST /api/config/import` with a non-empty `password` restores HA1 values from the encrypted
+block's `extensionSecrets` list through `SipSecretStore::setHa1()`). That path still works and
+still clears any secured extension the file leaves out.
 
-The only writer of a secret is the owner-gated config import. `POST /api/config/import` with a non-empty `password` (owner role required) restores HA1 values from the encrypted block's `extensionSecrets` list through `SipSecretStore::setHa1()`. When that list is present, it also clears (`clearSecret()`) any secured extension the file leaves out. The export route writes only HA1 values already stored on the board, so an encrypted file carrying a new value has to be built outside the firmware. This runbook does not describe how to build one.
+What the secret changes:
 
-The consequences follow all the way down:
+* `Registrar::secure()` still refuses when the extension has no secret, and the API answers
+  `409 {"error":"no SIP secret for ext <ext>"}`. Set the secret first.
+* `admitSecure()` rejects every REGISTER for an extension with no secret (*Extension Not
+  Provisioned*), so **flipping `reg_mode = 2` before every phone has a secret locks those
+  phones out**. The `409` guard on `POST /api/registrar mode=secure` only checks that at
+  least one device is Secured.
 
-* `Registrar::secure()` refuses and only logs when the extension has no secret (`src/SIP/Registrar.cpp`), so **Step 5 cannot mark any device Secured**. The API answers `409 {"error":"no SIP secret for ext <ext>"}` for that device, which names the real cause.
-* `admitSecure()` rejects every REGISTER with *Extension Not Provisioned* (`src/SIP/Registrar.cpp`), so **flipping `reg_mode = 2` locks out the entire fleet** rather than securing it. The `409` guard on `POST /api/registrar mode=secure` (in `src/Helpers/HttpServer.cpp`) exists to stop you doing this, and it refuses unless you override it with `confirm=LOCKOUT`. **Do not override it.** The guard only checks whether any device is Secured. Once one device is Secured, a flip goes through even if other adopted phones still have no secret, and those phones are rejected.
-
-The digest machinery itself is real and host-tested: `SipDigest`, the HA1 store, and the challenge path on both REGISTER and INVITE. What is missing is an operator-facing way to set a secret from its plaintext value. Until one exists, `learn` mode (TOFU + MAC lock) is the strongest admission mode that can actually be deployed, and this runbook stops at Step 3.
-
-*The rest of this section describes the intended design, for whoever wires up that path, not a procedure you can follow today.*
 
 For each extension, **set or rotate a secret** from the config panel (M1: manual, on the
 web dashboard; M2 auto-reprovision is later; see §7). The box stores
@@ -142,7 +151,7 @@ for M1).
 
 ### Step 5: Flip to Secure (per device, then the box)
 
-**Warning:** Step 5 is blocked by Step 4. No device can be marked Secured while its extension has no secret, and flipping the box to `reg_mode = 2` in that state is a full fleet lockout, not a hardening step. Read the Step 4 warning before doing anything here.
+**Warning:** No device can be marked Secured while its extension has no secret, and flipping the box to `reg_mode = 2` while some phones have none locks those phones out. Do Step 4 for every extension first.
 
 Mark each adopted device **Secured** once its new secret is on the handset and it
 digest-authenticates cleanly. A secured device is now locked to its MAC: a REGISTER for
@@ -161,7 +170,7 @@ whole box challenges every REGISTER and no new unverified phone can be adopted.
 
 ## 4. Sequence diagram (Learn-mode cutover)
 
-This sequence follows one phone (ext 106) through the Learn-mode REGISTER path (`Registrar::admitLearn`) and then through Secured enforcement (`Registrar::admitSecure`). The secret and Secured steps are the intended design: see the Step 4 warning above.
+This sequence follows one phone (ext 106) through the Learn-mode REGISTER path (`Registrar::admitLearn`) and then through Secured enforcement (`Registrar::admitSecure`). The secret comes from Step 4.
 
 ```mermaid
 sequenceDiagram
@@ -269,8 +278,8 @@ on whether the phone's own row is the extension's first claim:
     REGISTER cannot move it (#820). desmo accepted this residual
     on 2026-10-04 (#852). **Forget the phone's row when you move it** (§6).
 
-The protection for every case above is Secure (digest), but no current build can set the
-per-extension secret it needs (§3, Step 4). Until then, watch the roster and forget rows
+The protection for every case above is Secure (digest), with the per-extension secret set
+in §3, Step 4. Until every phone is secured, watch the roster and forget rows
 deliberately. So:
 
 - **Adopt what you own, promptly.** Let every phone register once on a trusted link, check
@@ -358,11 +367,9 @@ by its state. Go by MAC and extension when you forget.
   forget by MAC, as the dashboard does (#820). **It does not remove the HA1.** The digest
   credential lives in a separate NVS namespace (`sipauth`, `SipSecretStore.cpp:25`) and
   survives a forget, so "forget" is not a credential revocation.
-- **Rotate instead of forget:** not available from plaintext. Nothing in the firmware calls
-  `SipSecretStore::setSecret()`, for the same reason Step 4 is blocked. An encrypted config
-  import that carries a different HA1 for an extension overwrites the stored one, so a secret
-  can be replaced that way, but only with an encrypted file built outside the firmware. See
-  the warning in Step 4.
+- **Rotate instead of forget:** set a new secret for the extension (Devices → Password, or
+  `POST /api/registrar/secret action=set|generate`), then type it into the phone. The old HA1
+  is replaced at once, so the phone fails digest auth until it has the new secret.
 - Roll the whole box back to Learn: explicit admin mode change (logged, no silent
   downgrade). Reverts to the cutover posture; use only deliberately and re-secure promptly.
 

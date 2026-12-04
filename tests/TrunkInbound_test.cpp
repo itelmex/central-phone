@@ -646,7 +646,7 @@ TEST(TrunkInbound, AMappedDidRingsItsExtensionAndItsAnswerIsRelayedBothWays)
 	const std::string fork = ringFork(b, "in-answer");
 	ASSERT_FALSE(fork.empty()) << "the extension rings";
 	EXPECT_EQ(b.carrierStatus(), "SIP/2.0 100 Trying");
-	EXPECT_NE(fork.find("\r\nFrom: \"+12025550177\" <sip:2001@"), std::string::npos) << "the handset shows the caller";
+	EXPECT_NE(fork.find("\r\nFrom: \"[T] +12025550177\" <sip:2001@"), std::string::npos) << "the handset shows the caller, marked as a trunk call (central-phone)";
 	EXPECT_NE(fork.find("\r\nc=IN IP4 192.168.50.1\r\n"), std::string::npos) << "our offer, not the carrier's";
 	EXPECT_NE(fork.find(" RTP/AVP 0 100\r\n"), std::string::npos)
 		<< "PCMU only, and the carrier's own telephone-event number, so the relay copies DTMF unchanged";

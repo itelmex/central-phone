@@ -71,15 +71,17 @@
   <tr><th>Grupo</th><th>Sección</th><th>Qué contiene</th></tr>
   <tr><td>—</td><td>Resumen</td><td>Indicadores de salud, ruta de señal (paquetes, llamadas, extensiones), lecturas, placa de extensiones y resumen de llamadas recientes.</td></tr>
   <tr><td rowspan="2">Teléfonos</td><td>Extensiones</td><td>Una tarjeta por extensión: No molestar, buzón de voz, desvíos, tiempo de timbrado, desconectar.</td></tr>
-  <tr><td>Dispositivos</td><td>Modo de registro (Aprender/Seguro), teléfonos adoptados con su MAC, SIP PnP, ventana zero-touch, URLs de aprovisionamiento.</td></tr>
-  <tr><td rowspan="3">Llamadas</td><td>Ruteo</td><td>Plan de marcación (hasta 16 reglas), extensiones reservadas, modo SBC.</td></tr>
+  <tr><td>Dispositivos</td><td>Modo de registro (Aprender/Seguro), teléfonos adoptados con su MAC, <b>contraseña SIP de cada extensión</b>. Avanzado: SIP PnP, ventana zero-touch, URLs de aprovisionamiento.</td></tr>
+  <tr><td rowspan="3">Llamadas</td><td>Ruteo</td><td>Plan de marcación (hasta 16 reglas), extensiones reservadas. Avanzado: modo SBC.</td></tr>
   <tr><td>Manejo de llamadas</td><td>Grupos de timbrado y de búsqueda, voceo multicast, llamadas estacionadas, rangos reservados.</td></tr>
-  <tr><td>Audio</td><td>Música en espera (carga y prueba) y transmisión de medios experimental.</td></tr>
-  <tr><td>Líneas externas</td><td>Troncales y números</td><td>Ranuras de API de operador (anclas), DID → extensión, y la troncal SIP con el enlace a su configuración.</td></tr>
+  <tr><td>Audio</td><td>Música en espera (carga y prueba). Avanzado: transmisión de medios experimental.</td></tr>
+  <tr><td>Líneas externas</td><td>Troncales y números</td><td>DID → extensión y la <b>troncal SIP</b>: su estado de registro y su configuración. Avanzado: ranuras de API de operador (anclas).</td></tr>
   <tr><td rowspan="3">Sistema</td><td>Seguridad</td><td>Login de administrador, PIN DTMF, login de propietario, seguridad del punto de acceso WiFi.</td></tr>
-  <tr><td>Mantenimiento</td><td>Firmware, respaldo y restauración, restablecer de fábrica, red WiFi, fecha y hora, notificaciones por correo, syslog, volcado de fallas, captura, métricas.</td></tr>
-  <tr><td>Consola en vivo</td><td>Llamadas en curso, estacionadas, teléfonos registrados, <b>llamadas recientes</b> y traza SIP.</td></tr>
+  <tr><td>Mantenimiento</td><td>Firmware, respaldo y restauración, restablecer de fábrica, red WiFi, fecha y hora, notificaciones por correo. Avanzado: syslog, volcado de fallas, captura, métricas.</td></tr>
+  <tr><td>Consola en vivo</td><td>Llamadas en curso, estacionadas, teléfonos registrados y <b>llamadas recientes</b>. Avanzado: traza SIP.</td></tr>
 </table>
+<h3>Opciones avanzadas</h3>
+<p>Las funciones que un uso normal no necesita (anclas de operador, modo SBC, SIP PnP y zero-touch, transmisión de medios, syslog, volcado de fallas, captura, métricas y traza SIP) están <b>ocultas</b>. Para verlas marca <b>Mostrar opciones avanzadas</b> debajo del menú; el navegador recuerda la elección. Donde hay algo oculto, la sección lo avisa al final. Ocultarlas no las apaga: siguen funcionando igual.</p>
 <figure class="half">
   <img src="img/es-overview-dark.png" alt="Panel en tema oscuro">
   <figcaption>Figura 2. El mismo panel en tema oscuro.</figcaption>
@@ -97,12 +99,13 @@
   <tr><td><b>compartido</b></td><td>Un mismo equipo registró varias extensiones; esas nunca se bloquean.</td></tr>
   <tr><td><b>en línea</b></td><td>El teléfono está registrado ahora.</td></tr>
 </table>
+<p>La columna <b>Contraseña</b> dice si la extensión tiene contraseña SIP (<i>con contraseña</i> / <i>sin contraseña</i>); se asigna con el botón <b>Contraseña</b> (ver <a href="#seguridad">Seguridad</a>). <b>Seguro</b> se activa cuando la extensión ya tiene contraseña.</p>
 <p>El botón <b>Olvidar</b> borra la adopción: el teléfono se vuelve a adoptar en su siguiente registro. Úsalo si cambias de teléfono una extensión bloqueada. <b>Olvidar todos</b> hace lo mismo con todos.</p>
 <figure>
   <img src="img/es-devices.png" alt="Dispositivos adoptados">
-  <figcaption>Figura 3. Teléfonos → Dispositivos: teléfonos adoptados, su MAC y su estado.</figcaption>
+  <figcaption>Figura 3. Teléfonos → Dispositivos: teléfonos adoptados, su MAC, su estado y si tienen contraseña.</figcaption>
 </figure>
-<div class="warn"><b>El bloqueo por MAC solo funciona en la misma red local</b> que la placa. Un teléfono que llega desde otra red (por internet o una VPN) no muestra su MAC y no queda bloqueado. Ver <a href="#seguridad">Seguridad</a>.</div>
+<div class="warn"><b>El bloqueo por MAC solo funciona en la misma red local</b> que la placa. Un teléfono que llega desde otra red (por internet o una VPN) no muestra su MAC y no queda bloqueado. Para eso están las contraseñas por extensión: ver <a href="#seguridad">Seguridad</a>.</div>
 <h3>Opciones de cada extensión</h3>
 <p>En <b>Teléfonos → Extensiones</b> cada extensión tiene su tarjeta con su estado (registrada, en llamada, timbrando…) y estas opciones:</p>
 <ul>
@@ -131,12 +134,12 @@
 <h3>Linphone (Android, iPhone, PC)</h3>
 <ol>
   <li>Asistente → <b>Usar cuenta SIP</b> («Use SIP account»).</li>
-  <li>Nombre de usuario: <code>101</code>; dominio: la dirección de la placa; contraseña: cualquiera; transporte: <b>UDP</b>.</li>
+  <li>Nombre de usuario: <code>101</code>; dominio: la dirección de la placa; contraseña: la de la extensión si le asignaste una (si no, cualquiera); transporte: <b>UDP</b>.</li>
   <li>En Ajustes → Audio, deja activos PCMU y PCMA.</li>
 </ol>
 <h3>Zoiper (Android, iPhone, PC)</h3>
 <ol>
-  <li>Al crear la cuenta escribe <code>101@192.168.1.50</code> como usuario y cualquier contraseña.</li>
+  <li>Al crear la cuenta escribe <code>101@192.168.1.50</code> como usuario y la contraseña de la extensión (o cualquiera si no tiene).</li>
   <li>Si pregunta por el proveedor, elige <b>Omitir</b> («Skip»); en la búsqueda de configuración elige <b>SIP UDP</b>.</li>
 </ol>
 <h3>MicroSIP (Windows)</h3>
@@ -183,29 +186,33 @@
 <h3>Configurarla paso a paso</h3>
 <ol class="steps">
   <li>Pide a tu proveedor los datos de la cuenta SIP: servidor, puerto, usuario (o número principal), ID de autenticación y contraseña.</li>
-  <li>En el panel, inicia sesión y ve a <b>Líneas externas → Troncales y números</b>. Al final, en <b>Troncal SIP</b>, pulsa <b>Abrir configuración de troncal SIP</b> (también se abre directo en <code>http://&lt;placa&gt;/setup/trunk</code>).</li>
-  <li><b>Carrier:</b> en <i>Registrar / Server</i> el servidor del proveedor y su puerto (normalmente 5060). <i>Outbound Proxy</i> solo si el proveedor lo pide.</li>
-  <li><b>Identity:</b> <i>From user / main DID</i>, el usuario o número principal de la cuenta; <i>Caller ID</i>, el número que verá quien reciba tus llamadas (si lo dejas vacío usa el anterior).</li>
-  <li><b>Authentication:</b> <i>Authentication ID</i> (si es distinto del usuario) y <i>Authentication Password</i>. Dejar la contraseña vacía conserva la guardada.</li>
-  <li>Marca <b>Trunk enabled</b> y pulsa <b>Save</b>. De vuelta en el panel, la tarjeta Troncal SIP muestra los datos guardados.</li>
+  <li>En el panel, inicia sesión y ve a <b>Líneas externas → Troncales y números</b>. Al final está <b>Troncal SIP</b>, con su estado y el formulario.</li>
+  <li><b>Registrador / servidor</b> y <b>Puerto</b> (normalmente 5060): el servidor del proveedor. <b>Proxy de salida</b> solo si el proveedor lo pide.</li>
+  <li><b>Usuario remitente / número principal</b>: el usuario o número principal de la cuenta. <b>Identificador de llamadas</b>: el número que verá quien reciba tus llamadas (vacío usa el anterior).</li>
+  <li><b>ID de autenticación</b> (si es distinto del usuario) y <b>Contraseña</b>. Dejar la contraseña vacía conserva la guardada; <b>Borrar la contraseña guardada</b> la quita.</li>
+  <li>Marca <b>Troncal habilitada</b> y pulsa <b>Guardar troncal</b>. En unos segundos <b>Registro</b> debe pasar a <span class="k" style="background:#e3f4e6;color:#1f7a35">Registrado</span>.</li>
   <li>Prueba una llamada hacia fuera y otra desde fuera, y revisa el <a href="#registro">registro de llamadas</a>: deben llevar la etiqueta «troncal».</li>
 </ol>
-<div class="two">
-<figure><img src="img/setup-trunk.png" alt="Página de configuración de la troncal"><figcaption>Figura 5. La página de configuración de la troncal (en inglés).</figcaption></figure>
-<figure><img src="img/es-trunk.png" alt="Troncal SIP en el panel"><figcaption>Figura 6. La troncal guardada, vista en el panel.</figcaption></figure>
-</div>
+<figure><img src="img/es-trunk.png" alt="Troncal SIP en el panel"><figcaption>Figura 5. Troncal SIP: estado del registro arriba y configuración abajo.</figcaption></figure>
+<table>
+  <tr><th>Estado</th><th>Qué significa</th></tr>
+  <tr><td><b>Registrado</b></td><td>El proveedor aceptó la cuenta. <b>Se renueva cada</b> dice cada cuánto la placa vuelve a registrarse.</td></tr>
+  <tr><td><b>Registrando</b></td><td>Esperando la respuesta del proveedor.</td></tr>
+  <tr><td><b>Falló</b></td><td>El proveedor rechazó o no contestó. <b>Última respuesta</b> da el código SIP (401/403: usuario o contraseña; 404: usuario inexistente) y <b>Último error</b> el motivo. La placa reintenta sola.</td></tr>
+  <tr><td><b>Sin registrar</b></td><td>Troncal deshabilitada o sin configurar.</td></tr>
+</table>
 <ul>
   <li>Las llamadas a números que no son extensiones locales salen por la troncal según el plan de marcación (Llamadas → Ruteo).</li>
   <li><b>DID → extensión</b> (en la misma sección) decide a qué extensión timbra cada número entrante.</li>
-  <li>El panel no muestra si la troncal está registrada en el proveedor; compruébalo en el panel de tu proveedor o con una llamada de prueba.</li>
+  <li>Las llamadas que <b>entran por la troncal</b> aparecen en la pantalla del teléfono con <b>[T]</b> delante del número (por ejemplo <code>[T] +525512345678</code>), así se distinguen de las internas antes de contestar.</li>
 </ul>
-<div class="note">pocket-dial marca la troncal SIP directa como «obsoleta» (por eso la página de configuración lo avisa) y recomienda un ancla de medios en la nube (3CX, Apidaze). La troncal sigue funcionando sin cambios y Central Phone la usa a diario con una central en línea.</div>
+<div class="note">pocket-dial marca la troncal SIP directa como «obsoleta» y recomienda un ancla de medios en la nube (3CX, Apidaze). La troncal sigue funcionando sin cambios y Central Phone la usa a diario con una central en línea.</div>
 
 <h2 id="registro" data-part="Uso">8. Registro de llamadas y etiqueta «troncal»</h2>
 <p>La placa guarda las últimas 32 llamadas y las conserva aunque se reinicie. Se ven en <b>Consola en vivo → Llamadas recientes</b> (las 20 más recientes) y, en resumen, en la sección Resumen. Hay que iniciar sesión para verlas.</p>
 <figure>
   <img src="img/es-calllog.png" alt="Llamadas recientes con la etiqueta troncal">
-  <figcaption>Figura 7. Llamadas recientes. Las que pasaron por la troncal llevan la etiqueta naranja «troncal».</figcaption>
+  <figcaption>Figura 6. Llamadas recientes. Las que pasaron por la troncal llevan la etiqueta naranja «troncal».</figcaption>
 </figure>
 <table>
   <tr><th>Columna</th><th>Significado</th></tr>
@@ -214,7 +221,7 @@
   <tr><td>Longitud · Cuándo</td><td>Duración y hace cuánto fue</td></tr>
   <tr><td><span class="k" style="background:#fdebdc;color:#c25a12">troncal</span></td><td><b>Nuevo en Central Phone.</b> La llamada entró o salió por la troncal SIP. Las internas no la llevan.</td></tr>
 </table>
-<p><b>Cómo leerlo:</b> si la central en línea tiene extensiones con los mismos números que las locales, una llamada «102 → 101» puede venir de cualquiera de los dos lados. <b>Con</b> la etiqueta «troncal» vino de la central en línea; <b>sin</b> ella, de un teléfono de tu red.</p>
+<p><b>Cómo leerlo:</b> si la central en línea tiene extensiones con los mismos números que las locales, una llamada «102 → 101» puede venir de cualquiera de los dos lados. <b>Con</b> la etiqueta «troncal» vino de la central en línea; <b>sin</b> ella, de un teléfono de tu red. Mientras timbra, el teléfono muestra <b>[T]</b> delante del número si la llamada viene de la troncal.</p>
 <p class="note">Las llamadas registradas antes del firmware <code>9a013d5</code> no tienen la etiqueta. El registro sigue siendo legible por firmwares anteriores.</p>
 
 <h2 id="hora" data-part="Uso">9. Fecha, hora y zona horaria</h2>
@@ -225,7 +232,7 @@
 </ul>
 <figure class="half">
   <img src="img/es-datetime.png" alt="Fecha y hora">
-  <figcaption>Figura 8. Mantenimiento → Fecha y hora.</figcaption>
+  <figcaption>Figura 7. Mantenimiento → Fecha y hora.</figcaption>
 </figure>
 
 <h2 id="firmware" data-part="Administración">10. Actualizar el firmware</h2>
@@ -239,7 +246,7 @@
 </ol>
 <figure class="half">
   <img src="img/es-firmware.png" alt="Mantenimiento, Firmware">
-  <figcaption>Figura 9. Mantenimiento → Firmware.</figcaption>
+  <figcaption>Figura 8. Mantenimiento → Firmware.</figcaption>
 </figure>
 
 <h2 id="respaldo" data-part="Administración">11. Respaldo, restauración y restablecimiento</h2>
@@ -276,7 +283,17 @@ esptool.py -p /dev/ttyACM0 --chip esp32s3 erase_region 0xf000 0x2000</pre>
   <li>No hay cifrado de la memoria: quien tenga la placa en la mano puede leer sus secretos. Guárdala en un lugar seguro.</li>
   <li>Para entrar desde fuera de casa, usa una VPN hacia tu red, nunca un puerto abierto.</li>
 </ul>
-<div class="warn"><b>Contraseñas por extensión: hoy no se pueden poner.</b> El firmware sabe pedir contraseña (autenticación digest), pero ninguna versión actual permite asignar la contraseña SIP de una extensión desde el panel: el botón <b>Seguro</b> de Dispositivos aparece desactivado. Por eso <b>no cambies el registro a modo Seguro</b>: sin contraseñas dejaría fuera a todos los teléfonos (el panel lo impide salvo que se fuerce). La protección disponible es el modo <b>Aprender</b> con bloqueo por MAC, que funciona en la misma red local. Agregar las contraseñas por extensión es una de las mejoras pendientes de Central Phone.</div>
+<h3>Contraseñas por extensión</h3>
+<p>El bloqueo por MAC del modo Aprender solo protege dentro de la misma red local. Con una <b>contraseña SIP por extensión</b> el teléfono tiene que demostrarla (autenticación digest) en cada registro y cada llamada, venga de donde venga.</p>
+<ol class="steps">
+  <li>En <b>Teléfonos → Dispositivos</b>, pulsa <b>Contraseña</b> en la fila de la extensión.</li>
+  <li>Escribe una contraseña (8 a 64 caracteres, sin espacios) y pulsa <b>Guardar contraseña</b>, o pulsa <b>Generar</b>: la placa crea una de 24 caracteres y <b>la muestra una sola vez</b>. Cópiala; después no se puede volver a ver.</li>
+  <li>Escribe esa contraseña en la cuenta SIP del teléfono o la app (campo contraseña) y espera a que vuelva a registrarse (o reinícialo).</li>
+  <li>Pulsa <b>Seguro</b> en esa fila. Desde ese momento la extensión queda atada a ese teléfono y exige la contraseña.</li>
+  <li>Cuando <b>todos</b> los teléfonos estén en <i>asegurado</i>, puedes cambiar <b>Modo de registro</b> a <b>Seguro</b> para que la placa no adopte teléfonos nuevos.</li>
+</ol>
+<figure><img src="img/es-password.png" alt="Asignar contraseña a una extensión"><figcaption>Figura 9. Generar la contraseña de la extensión 103: se muestra una sola vez.</figcaption></figure>
+<div class="warn"><b>No cambies a modo Seguro antes de tiempo.</b> En modo Seguro solo se registran las extensiones que tienen contraseña: un teléfono sin ella queda fuera. Para cambiar la contraseña de un teléfono ya asegurado, asigna la nueva y escríbela en el teléfono. Para quitarla, primero <b>Olvida</b> el dispositivo.</div>
 <p><b>Llamadas que nadie hizo:</b> si suena una llamada y se corta sola, revisa el registro. Si lleva «troncal», vino de la central en línea: revisa allí las extensiones y la seguridad de esa cuenta.</p>
 <figure class="half">
   <img src="img/es-security.png" alt="Seguridad">
@@ -300,7 +317,7 @@ esptool.py -p /dev/ttyACM0 --chip esp32s3 erase_region 0xf000 0x2000</pre>
   <tr><td>Ningún teléfono se registra</td><td>¿Ya cambiaste <code>admin</code>/<code>admin</code>? Hasta entonces la parte telefónica no arranca.</td></tr>
   <tr><td>Un teléfono recibe 403</td><td>La extensión está bloqueada a otro equipo. Olvídala en Dispositivos y vuelve a registrar.</td></tr>
   <tr><td>Sin voz o se oye de un solo lado</td><td>Los dos teléfonos deben verse entre sí en la red (la voz va directa entre ellos): una VPN en el celular, la red de invitados o el aislamiento de clientes del WiFi lo impiden. Revisa también que tengan PCMU/PCMA activos.</td></tr>
-  <tr><td>Las llamadas externas no salen</td><td>Datos de la troncal, que esté habilitada, el plan de marcación, y el estado de la cuenta en el panel del proveedor.</td></tr>
+  <tr><td>Las llamadas externas no salen</td><td>El estado de <b>Registro</b> en Troncales y números (con <b>Falló</b>, mira Última respuesta), los datos de la troncal, que esté habilitada, el plan de marcación, y el estado de la cuenta en el panel del proveedor.</td></tr>
   <tr><td>Suena una llamada que nadie hizo</td><td>Revisa el registro: con «troncal» vino de la central en línea. No abras el 5060 a internet.</td></tr>
   <tr><td>Hora equivocada</td><td>Falta la zona horaria (Mantenimiento → Fecha y hora) o la placa no sale a internet.</td></tr>
   <tr><td>Alarmas</td><td>Ábrelas con el botón Alarmas: cada una dice su causa. Reconocer las silencia hasta que cambien.</td></tr>
@@ -367,8 +384,9 @@ Navegador --HTTP 80--> panel web            Troncal SIP <--> central en línea /
   <tr><td><code>GET /api/status</code></td><td>Estado: versión, tiempo activo, memoria, <code>epoch</code>, <code>timezone</code>; con sesión también teléfonos y llamadas</td></tr>
   <tr><td><code>GET /api/cdr</code></td><td>Registro de llamadas (con sesión); cada registro trae <code>"trunk": true|false</code></td></tr>
   <tr><td><code>GET/PUT /api/timezone</code></td><td>Leer o fijar la zona horaria</td></tr>
-  <tr><td><code>GET/POST /api/trunk</code></td><td>Leer o guardar la troncal SIP (la contraseña nunca se devuelve)</td></tr>
+  <tr><td><code>GET/POST /api/trunk</code></td><td>Leer o guardar la troncal SIP y ver su estado de registro (la contraseña nunca se devuelve)</td></tr>
   <tr><td><code>GET/POST /api/registrar</code></td><td>Modo de registro y dispositivos adoptados</td></tr>
+  <tr><td><code>POST /api/registrar/secret</code></td><td>Asignar, generar o quitar la contraseña SIP de una extensión</td></tr>
   <tr><td><code>POST /api/dnd</code>, <code>/api/forward</code>, <code>/api/voicemail</code></td><td>Opciones por extensión</td></tr>
   <tr><td><code>POST /api/config/export</code>, <code>/api/config/import</code></td><td>Respaldo y restauración</td></tr>
   <tr><td><code>GET /api/ota/status</code>, <code>POST /api/ota/upload</code></td><td>Actualización de firmware</td></tr>
@@ -413,9 +431,12 @@ python3 -m unittest tests.tools.test_gen_index_html</pre>
   <li><b>Panel nuevo:</b> menú agrupado, tema claro y oscuro con colores, todo en inglés y español, alarmas en una ventana, títulos de tarjeta en color, nombre «Central Phone».</li>
   <li><b>Reloj:</b> fecha, hora y zona horaria de la placa en la franja de estado; la zona se elige en Mantenimiento.</li>
   <li><b>Más rápido:</b> el panel va comprimido y el navegador lo guarda en caché; solo se consulta la sección visible.</li>
-  <li><b>Registro de llamadas:</b> etiqueta «troncal» en las llamadas que cruzan la troncal SIP.</li>
+  <li><b>Registro de llamadas:</b> etiqueta «troncal» en las llamadas que cruzan la troncal SIP, y <b>[T]</b> en la pantalla del teléfono cuando una llamada entra por la troncal.</li>
+  <li><b>Contraseñas por extensión</b> desde el panel (Dispositivos → Contraseña), con lo que los modos Seguro y «asegurado» ya se pueden usar.</li>
+  <li><b>Troncal en el panel:</b> configuración en español dentro de Troncales y números, con el estado del registro en el proveedor.</li>
+  <li><b>Opciones avanzadas ocultas</b> tras un interruptor, para que el panel muestre solo lo de uso diario.</li>
   <li><b>Correcciones:</b> la hora por internet (SNTP) ya funciona en las imágenes WiFi, LAN8720 y de pantalla; diálogo de inicio de sesión, encabezados HTTP y análisis estático.</li>
-  <li><b>Compilación:</b> GitHub Actions publica también el firmware WiFi.</li>
+  <li><b>Compilación:</b> GitHub Actions publica también el firmware WiFi; un flujo corto (<code>central-phone.yml</code>) compila solo las placas ESP32-S3, y las versiones etiquetadas se publican en Releases con el archivo WiFi adjunto.</li>
   <li><b>Quitado:</b> las pantallas de 911/E911 del panel (la protección del firmware sigue).</li>
 </ul>
 

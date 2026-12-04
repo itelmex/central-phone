@@ -11,26 +11,27 @@
     <label for="reg-mode">Registration mode</label>
     <select id="reg-mode">
       <option value="learn">Learn: adopt new phones on first contact</option>
-      <option value="secure" disabled>Secure: digest auth required</option>
+      <option value="secure">Secure: digest auth required</option>
     </select>
   </div>
   <button class="btn btn-primary" onclick="devSaveMode()">Apply mode</button>
 </div>
-<div class="hint" id="reg-secure-why">Secure needs a SIP password (not yet supported).</div>
+<div class="hint" id="reg-secure-why">To secure a phone: give its extension a password (Password), type that password in the phone, then press Secure. Secure mode admits only extensions that have a password, so secure every phone before switching the mode.</div>
 <div class="msg" id="reg-msg"></div>
 
 <h3 class="sect-t">Adopted devices</h3>
 <div class="hint" id="reg-roster-note">
-  Phones seen while in Learn mode. <strong>Secure</strong> locks one to its
+  Phones seen while in Learn mode. <strong>Password</strong> sets, generates or
+  removes the extension's SIP password. <strong>Secure</strong> locks one to its
   extension and starts enforcing digest auth for it; <strong>Forget</strong> drops
-  the record so the phone is re-adopted on its next registration. A
-  <strong>locked</strong> row is bound to its phone's MAC. A
-  <strong>shared</strong> row (a NAT router, or a phone moved while unlocked)
+  the record so the phone is re-adopted on its next registration. A row marked
+  <strong>locked</strong> is bound to its phone's MAC; a row marked
+  <strong>shared</strong> (a NAT router, or a phone moved while unlocked)
   never locks: Forget it so the right phone can lock.
 </div>
 <div class="scroll">
   <table class="data" id="reg-roster">
-    <thead><tr><th>Extension</th><th>MAC</th><th>State</th><th><span class="sr">Action</span></th></tr></thead>
+    <thead><tr><th>Extension</th><th>MAC</th><th>State</th><th>Password</th><th><span class="sr">Action</span></th></tr></thead>
     <tbody id="reg-roster-body"></tbody>
   </table>
 </div>
@@ -39,6 +40,8 @@
   <button class="btn" id="reg-forget-all" aria-disabled="true" onclick="devForgetLearned()" aria-label="[ ARM ] Forget all learned">[ ARM ] Forget all</button>
 </div>
 
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <h3 class="sect-t">SIP PnP</h3>
 <dl class="kv">
   <div class="kvrow"><div><dt>Current mode</dt><dd id="pnp-mode-cur" translate="no">—</dd></div></div>
@@ -119,3 +122,5 @@
   </table>
 </div>
 <div class="hint">&lt;mac&gt; is 12 hex digits with no colons.</div>
+</div>
+

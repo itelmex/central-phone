@@ -51,6 +51,8 @@
     <div class="gempty" id="con-cdr-empty" hidden><p>No calls recorded yet.</p></div>
     <p class="hint">Newest first, 20 at most. The device can stop recording calls without showing an error, so an old or short list does not prove that no calls were made.</p>
 
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
     <h3>SIP trace</h3>
     <div class="row">
       <button class="btn" id="con-trace-btn" data-needs="login" onclick="conTraceToggle()">Start trace</button>
@@ -61,3 +63,5 @@
     <div class="term" id="con-trace" role="log" aria-label="SIP trace lines">
       <p class="hint" id="con-trace-empty">Trace is off.</p>
     </div>
+</div>
+

@@ -275,6 +275,7 @@ Endpoints marked "None" are read-only and reachable without a session: `/`, `/in
 | [`/api/zero-touch`](#get-apizero-touch) | `GET` | Low | Gated | The zero-touch extension assignment window (#826). |
 | [`/api/zero-touch`](#post-apizero-touch) | `POST` | High | Gated (+ `X-CSRF`) | Opens or closes the zero-touch window (#826). |
 | [`/api/registrar/device`](#post-apiregistrardevice) | `POST` | High | Gated (+ `X-CSRF`) | Secures (MAC-locks + digest-enforces) or forgets one adopted device. |
+| [`/api/registrar/secret`](#post-apiregistrarsecret) | `POST` | High | Gated (+ `X-CSRF`) | Central Phone: sets, generates or clears one extension's SIP digest secret. |
 | [`/api/registrar/forget-learned`](#post-apiregistrarforget-learned) | `POST` | High | Gated (+ `X-CSRF`) | Forgets every `learned` device at once; `secured` ones stay (#515). |
 | [`/api/ota/status`](#get-apiotastatus) | `GET` | Low | None | Reports the running/boot/next OTA partition labels and pending-verify flag. |
 | [`/api/ota/upload`](#post-apiotaupload) | `POST` | High | Gated, owner (+ `X-CSRF`) | Streams a firmware image into the inactive OTA slot. ESP-only (`501` on desktop). Refused with `409` while any call is up or ringing (#986). |
@@ -287,7 +288,7 @@ Endpoints marked "None" are read-only and reachable without a session: `/`, `/in
 | `/api/syslog` | `GET` | Medium | Gated | Remote syslog collector: `{supported, enabled, host, port}`. Gated because the collector address is infrastructure detail. |
 | `/api/syslog` | `POST` | High | Gated (+ `X-CSRF`) | Sets the syslog collector: `host` (a dotted-quad IPv4 address, or empty to disable remote logging) and `port` (default 514, `1`-`65535`). |
 | `/setup/trunk` | `GET` | Low | None | **DEPRECATED** (the anchor is the supported ITSP path). Standalone SIP-trunk configuration page. Shell only; its values come from the gated `GET /api/trunk`. |
-| `/api/trunk` | `GET` | Medium | Gated | **DEPRECATED** (the anchor is the supported ITSP path). Current SIP trunk configuration. The password is never returned, only `hasPassword`. |
+| `/api/trunk` | `GET` | Medium | Gated | **DEPRECATED** (the anchor is the supported ITSP path). Current SIP trunk configuration. The password is never returned, only `hasPassword`. Central Phone adds a `registration` object (state of the trunk's REGISTER) once the SIP engine is attached. |
 | `/api/trunk` | `POST` | High | Gated (+ `X-CSRF`) | **DEPRECATED** (the anchor is the supported ITSP path). Saves the SIP trunk configuration: host, proxy, user, caller ID, port and password. An empty password keeps the stored one. |
 | `/api/voicemail` | `POST` | High | Gated (+ `X-CSRF`) | Enables or disables voicemail for one extension (`extension`, `on`). Reserved and park-orbit numbers are refused. |
 | `/api/coredump/info` | `GET` | Medium | Gated | Stored panic coredump metadata: `supported`, `present`, `size`, and the fault details when a dump is stored. |
@@ -1219,10 +1220,10 @@ Reports how a `REGISTER` is admitted, and which phones have been adopted.
   "attached": true,
   "mode": "learn",
   "devices": [
-    { "mac": "805ec079c37f", "extension": "1001", "state": "secured", "online": true,  "locked": true,  "shared": false },
-    { "mac": "805ec079c380", "extension": "1002", "state": "learned",  "online": false, "locked": true,  "shared": false },
-    { "mac": "805ec079c381", "extension": "1003", "state": "learned",  "online": true,  "locked": false, "shared": true  },
-    { "mac": "805ec079c382", "extension": "1004", "state": "learned",  "online": true,  "locked": false, "shared": false }
+    { "mac": "805ec079c37f", "extension": "1001", "state": "secured", "online": true,  "locked": true,  "shared": false, "hasSecret": true },
+    { "mac": "805ec079c380", "extension": "1002", "state": "learned",  "online": false, "locked": true,  "shared": false, "hasSecret": true },
+    { "mac": "805ec079c381", "extension": "1003", "state": "learned",  "online": true,  "locked": false, "shared": true,  "hasSecret": false },
+    { "mac": "805ec079c382", "extension": "1004", "state": "learned",  "online": true,  "locked": false, "shared": false, "hasSecret": false }
   ]
 }
 ```
@@ -1246,6 +1247,9 @@ Reports how a `REGISTER` is admitted, and which phones have been adopted.
   * Both `false` on a `learned` row: plain trust-on-first-use, seen but not locked yet.
   * A `secured` row reports the flags it had when it was secured: `secure` does not change
     them. It is MAC-locked and digest-enforced by its `state`, whatever `locked` says.
+* `hasSecret` (Central Phone): whether the row's extension has a SIP digest secret stored
+  (`SipSecretStore`). A device can be secured only when it is `true`; set one with
+  [`POST /api/registrar/secret`](#post-apiregistrarsecret). The secret itself is never returned.
 
 * Auth: gated read (same-origin, session and completed setup), **no** `X-CSRF`.
 * Response Status Codes:
@@ -1365,6 +1369,56 @@ ARP MAC is not the MAC in the URL; `notLearn`, `noWindow`, `unclaimedCap`, `noFr
 `open=1&lo=2001&hi=2099&minutes=30` opens (or reopens) the window. `lo`/`hi` are 3-6 digits
 with no leading zero, `lo <= hi`, fewer than 500 apart. `minutes` is 1-120. `open=0`
 closes it. The window is never persisted. Returns the `GET` body, or `400` for invalid input.
+
+### `POST /api/registrar/secret`
+
+Central Phone. Sets, generates or clears the SIP digest secret of one extension: the
+password a phone must answer the `401` challenge with once its device is Secured, or for
+every extension in `secure` mode. The board stores only HA1 = MD5(extension:pocketdial:secret)
+in NVS (`sipauth`), so a secret can never be read back.
+
+Form fields (`application/x-www-form-urlencoded`):
+
+* `extension`: 1 to 31 letters or digits.
+* `action`:
+  * `set`: store `secret`, 8 to 64 printable ASCII characters (0x21 to 0x7e, no spaces).
+  * `generate`: store a new random 24-character secret and return it **once** in `secret`.
+  * `clear`: remove the extension's secret. Refused while a device on that extension is
+    Secured, since that phone could no longer register: forget it first.
+
+```json
+{"status":"ok","extension":"1001","hasSecret":true,"secret":"q3V9...only for generate"}
+```
+
+* Auth: gated write (same-origin, session, completed setup and `X-CSRF`).
+* Response Status Codes:
+  * `200 OK`: stored or cleared. `hasSecret` is the state after the change.
+  * `400 Bad Request`: bad extension, unknown action, or a `secret` outside the rules.
+  * `409 Conflict`: `clear` of an extension whose device is Secured.
+  * `401`/`403`: the gates of §0.1.
+
+```bash
+curl -s -X POST "http://$DEV/api/registrar/secret" -b "pd_session=$SESSION" -H "X-CSRF: $CSRF" \
+  --data-urlencode extension=1001 --data-urlencode action=set --data-urlencode 'secret=Ab+cd-ef!12'
+```
+
+### `GET /api/trunk`: the `registration` object (Central Phone)
+
+Once the SIP engine is attached, `GET /api/trunk` ends with the state of the trunk's own
+REGISTER to the provider, which the dashboard shows under Trunks & numbers:
+
+```json
+"registration":{"state":"registered","lastStatusCode":200,"grantedExpiresSec":3600,
+                "consecutiveFailures":0,"authenticated":true,"lastError":""}
+```
+
+* `state`: `idle` (trunk off or not started), `registering`, `registered` or `failed`.
+* `lastStatusCode`: the provider's last final answer (`0` before the first one).
+* `grantedExpiresSec`: the expiry the provider granted; the board re-registers before it.
+* `consecutiveFailures`, `authenticated` (the last REGISTER needed digest auth) and
+  `lastError` (empty, or a short reason such as a timeout or a `403`).
+
+The object is absent while `attached` would be `false` (see `GET /api/registrar`).
 
 ### `POST /api/registrar/device`
 

@@ -422,6 +422,8 @@ private:
 	void sendApiRegistrar(int sock);
 	void sendApiRegistrarSet(int sock, const std::string& body);
 	void sendApiRegistrarDevice(int sock, const std::string& body);
+	// central-phone: set, generate or clear one extension's SIP digest secret.
+	void sendApiRegistrarSecret(int sock, const std::string& body);
 	// Issue #826: SIP PnP mode (off/discover/provision) and the phones heard.
 	void sendApiPnp(int sock);
 	void sendApiPnpSet(int sock, const std::string& body);

@@ -1699,6 +1699,17 @@ void HttpServer::handleClient(int clientSock, char* readBuf, char* routeOut)
 			sendApiRegistrarDevice(clientSock, req.body);
 		}
 	}
+	else if (req.method == "POST" && req.path == "/api/registrar/secret")
+	{
+		// central-phone: the operator-facing way to give an extension a SIP secret,
+		// which LEARN_MODE.md Step 4 said no build had. Securing the device stays a
+		// separate step (/api/registrar/device action=secure), so the secret can be
+		// typed into the phone before the registrar starts demanding it.
+		if (requireAdmin(clientSock, req, true))
+		{
+			sendApiRegistrarSecret(clientSock, req.body);
+		}
+	}
 	else if (req.method == "GET" && req.path == "/api/pnp")
 	{
 		if (requireAdmin(clientSock, req, false))
@@ -5705,6 +5716,7 @@ void HttpServer::sendApiRegistrar(int sock)
 		     << ",\"locked\":" << (d.locked ? "true" : "false")
 		     << ",\"shared\":" << (d.shared ? "true" : "false")
 		     << ",\"assigned\":" << (d.assigned ? "true" : "false")   // #826: zero-touch, unclaimed
+		     << ",\"hasSecret\":" << (SipSecretStore::hasSecret(d.extension) ? "true" : "false")   // central-phone
 		     << "}";
 	}
 	json << "]}";
@@ -5988,6 +6000,99 @@ void HttpServer::sendApiRegistrarDevice(int sock, const std::string& body)
 	}
 
 	sendApiRegistrar(sock);
+}
+
+void HttpServer::sendApiRegistrarSecret(int sock, const std::string& body)
+{
+	// central-phone. action=set&extension=E&secret=S stores HA1 for a typed secret
+	// (8-64 printable ASCII characters, no spaces); action=generate&extension=E
+	// draws one from the CSPRNG and answers it, the only time it can be read, since
+	// only HA1 is kept; action=clear&extension=E removes it, refused while a device
+	// on E is Secured, because that phone would then be shut out. The secret is
+	// never logged.
+	const std::string action = getFormParam(body, "action");
+	const std::string ext = getFormParam(body, "extension");
+	if (ext.empty() || ext.size() > SipSecretStore::kMaxExtLen)
+	{
+		sendResponse(sock, 400, "Bad Request", "application/json",
+		             "{\"error\":\"missing or too long extension\"}");
+		return;
+	}
+	for (char c : ext)
+	{
+		if (!std::isalnum(static_cast<unsigned char>(c)))
+		{
+			sendResponse(sock, 400, "Bad Request", "application/json",
+			             "{\"error\":\"an extension is letters and digits only\"}");
+			return;
+		}
+	}
+
+	if (action == "clear")
+	{
+		RequestsHandler* handler = _handler.load(std::memory_order_acquire);
+		if (handler)
+		{
+			for (const auto& d : handler->getAdoptedDevices())
+			{
+				if (d.extension == ext && d.state == RequestsHandler::DeviceState::Secured)
+				{
+					sendResponse(sock, 409, "Conflict", "application/json",
+					             "{\"error\":\"ext " + ext + " is secured: forget its device first\"}");
+					return;
+				}
+			}
+		}
+		SipSecretStore::clearSecret(ext);
+		sendResponse(sock, 200, "OK", "application/json",
+		             "{\"status\":\"ok\",\"extension\":\"" + ext + "\",\"hasSecret\":false}");
+		return;
+	}
+
+	std::string secret;
+	if (action == "generate")
+	{
+		auto made = SipSecretStore::generateSecret(ext);
+		if (!made)
+		{
+			sendResponse(sock, 500, "Internal Server Error", "application/json",
+			             "{\"error\":\"could not store the secret\"}");
+			return;
+		}
+		secret = *made;   // the generator's alphabet needs no JSON escaping
+	}
+	else if (action == "set")
+	{
+		const std::string typed = getFormParam(body, "secret");
+		bool printable = !typed.empty();
+		for (char c : typed)
+		{
+			if (c < 0x21 || c > 0x7e) { printable = false; break; }
+		}
+		if (typed.size() < 8 || typed.size() > 64 || !printable)
+		{
+			sendResponse(sock, 400, "Bad Request", "application/json",
+			             "{\"error\":\"a SIP secret is 8 to 64 printable characters, no spaces\"}");
+			return;
+		}
+		if (!SipSecretStore::setSecret(ext, typed))
+		{
+			sendResponse(sock, 500, "Internal Server Error", "application/json",
+			             "{\"error\":\"could not store the secret\"}");
+			return;
+		}
+	}
+	else
+	{
+		sendResponse(sock, 400, "Bad Request", "application/json",
+		             "{\"error\":\"action must be one of: set, generate, clear\"}");
+		return;
+	}
+
+	std::string json = "{\"status\":\"ok\",\"extension\":\"" + ext + "\",\"hasSecret\":true";
+	if (!secret.empty()) json += ",\"secret\":\"" + secret + "\"";
+	json += "}";
+	sendResponse(sock, 200, "OK", "application/json", json);
 }
 
 void HttpServer::sendApiApSecurity(int sock)
@@ -8178,8 +8283,32 @@ namespace
 
 void HttpServer::sendApiTrunkConfig(int sock)
 {
-	sendResponse(sock, 200, "OK", "application/json",
-	             trunkConfigJson(TrunkConfigStore::load()));
+	std::string json = trunkConfigJson(TrunkConfigStore::load());
+	// central-phone: where the trunk's registration stands, so the dashboard can say
+	// whether the carrier accepted it. Status holds no credential (see its header).
+	RequestsHandler* handler = _handler.load(std::memory_order_acquire);
+	if (handler && !json.empty() && json.back() == '}')
+	{
+		const SipRegistrationClient::Status st = handler->getTrunkRegistration();
+		const char* state = "idle";
+		switch (st.state)
+		{
+			case SipRegistrationClient::State::Idle:        state = "idle"; break;
+			case SipRegistrationClient::State::Registering: state = "registering"; break;
+			case SipRegistrationClient::State::Registered:  state = "registered"; break;
+			case SipRegistrationClient::State::Failed:      state = "failed"; break;
+		}
+		std::ostringstream reg;
+		reg << ",\"registration\":{\"state\":\"" << state << "\""
+		    << ",\"lastStatusCode\":" << st.lastStatusCode
+		    << ",\"grantedExpiresSec\":" << st.grantedExpiresSec
+		    << ",\"consecutiveFailures\":" << st.consecutiveFailures
+		    << ",\"authenticated\":" << (st.authenticated ? "true" : "false")
+		    << ",\"lastError\":\"" << jsonEscape(st.lastError) << "\"}}";
+		json.pop_back();
+		json += reg.str();
+	}
+	sendResponse(sock, 200, "OK", "application/json", json);
 }
 
 

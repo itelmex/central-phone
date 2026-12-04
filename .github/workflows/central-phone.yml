@@ -1,0 +1,113 @@
+# central-phone: the short CI for the boards this fork runs on.
+#
+# ci.yml is the upstream pipeline: every transport (classic ESP32, LAN8720, the
+# display board, Waveshare, the constrained 4 MB profile), heap-debug images, the
+# stack-depth gate per variant and a hardware-in-the-loop job on a self-hosted
+# runner. It is kept as it is, and its own wiring tests pin that matrix, so it
+# still runs in full on demand (Actions -> "ESP32 Pocket-Dial Firmware CI").
+#
+# This workflow builds only what a Central Phone board flashes -- ESP32-S3 over
+# WiFi and over W5500 Ethernet -- plus the host test suite, the test-count floor
+# and the dashboard page check. It runs on every push to ui-redesign and on demand.
+name: Central Phone CI
+
+on:
+  push:
+    branches: [ ui-redesign ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host build & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential libssl-dev
+
+      - name: Dashboard page matches web/ (gen_index_html --check)
+        run: python3 tools/gen_index_html.py --check
+
+      - name: Configure & build
+        run: |
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release -j"$(nproc)"
+
+      - name: Unit tests (GoogleTest via CTest)
+        env:
+          GTEST_OUTPUT: json:${{ github.workspace }}/build/gtest-reports/
+          PD_CONFORMANCE_ALLOW_NO_PJSIP: "1"
+        run: |
+          rm -rf build/gtest-reports
+          ctest --test-dir build/tests --output-on-failure
+
+      - name: Test-count floor (tests/EXPECTED_MIN_TESTS + tests/min_tests.d)
+        run: python3 tests/tools/check_test_count.py build/gtest-reports
+
+      - name: Tool tests
+        run: python3 -m unittest discover -s tests/tools -p 'test_*.py'
+
+  firmware:
+    name: Firmware (esp32s3 / ${{ matrix.sip-transport }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sip-transport: [ 'wifi', 'eth' ]
+    container:
+      image: espressif/idf:v6.0.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the version stamp is the whole `git describe`, so tags are needed
+          fetch-depth: 0
+
+      - name: Cache ESP-IDF build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ccache
+            build
+          key: ${{ runner.os }}-cp-idf-v6.0.1-esp32s3-${{ matrix.sip-transport }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cp-idf-v6.0.1-esp32s3-${{ matrix.sip-transport }}-
+
+      - name: Build
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py set-target esp32s3
+          idf.py -D SIP_TRANSPORT=${{ matrix.sip-transport }} build
+
+      - name: The image names the commit it was built from
+        run: |
+          python3 tools/ci/check_app_version.py \
+            --bin build/SipServer.bin \
+            --chosen build/pocketdial_fw_version.txt \
+            --repo "$GITHUB_WORKSPACE"
+
+      - name: App slot margin
+        run: |
+          . $IDF_PATH/export.sh > /dev/null
+          python3 tools/ci/app_slot_margin.py build
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: error
+          name: firmware-esp32s3-${{ matrix.sip-transport }}
+          path: |
+            build/SipServer.bin
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            partitions.csv
+          retention-days: 14

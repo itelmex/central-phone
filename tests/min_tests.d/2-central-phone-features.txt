@@ -1,0 +1,3 @@
+# central-phone features: trunk calls marked in the call log (CdrRing: +3), per-extension SIP
+# passwords from the dashboard (RegistrarSecret: +1), trunk registration state in GET /api/trunk (TrunkHttp: +1).
+5

@@ -1,6 +1,7 @@
 /* 30-devices: registrar (Learn mode, adopted rows, forget), SIP PnP, zero-touch claim window.
    Core (00-core.js) owns httpMethod, post, setMsg, ui, adminState and nav. This file only calls them.
-   Secure is not offered: it needs a SIP password, which this UI cannot set. */
+   central-phone: each row can be given a SIP password (POST /api/registrar/secret), typed or
+   generated; Secure is offered once the extension has one. */
 
 function devParse(t){
   if(typeof t==="string"){try{return JSON.parse(t);}catch(e){return {};}}
@@ -67,7 +68,7 @@ function renderRegistrar(d){
   devs.forEach(x=>{if(x.state!=="secured")learned++;});
   $("reg-forget-all").setAttribute("aria-disabled",learned?"false":"true");
   if(!devs.length){
-    devEmptyRow(body,4,(mode==="learn")
+    devEmptyRow(body,5,(mode==="learn")
       ? "No phones adopted yet. Register one now and it will appear here."
       : "No phones adopted. Switch to Learn mode to onboard them.");
     return;
@@ -78,17 +79,38 @@ function renderRegistrar(d){
     devCell(tr,x.mac);
     var tdS=mk("td");
     var sec=x.state==="secured";
-    tdS.textContent=(sec?"secured":"learned")+(sec?"":x.shared?" \u00b7 shared":x.locked?" \u00b7 locked":" \u00b7 unlocked")+(x.online?" \u00b7 online":"");
+    var words=[sec?"secured":"learned"];
+    if(!sec)words.push(x.shared?"shared":x.locked?"locked":"unlocked");
+    if(x.online)words.push("online");
+    words.forEach((w,i)=>{if(i)tdS.appendChild(document.createTextNode(" \u00b7 "));var s=mk("span");s.textContent=w;tdS.appendChild(s);});
     tr.appendChild(tdS);
+    var tdP=mk("td");
+    var pw=mk("span");pw.className="tag "+(x.hasSecret?"ok":"standby");pw.textContent=x.hasSecret?"has password":"no password";
+    tdP.appendChild(pw);
+    tr.appendChild(tdP);
     var tdA=mk("td");
+    var p=mk("button");
+    p.type="button";
+    p.className="btn";
+    p.textContent="Password";
+    p.setAttribute("data-needs","login");
+    p.setAttribute("aria-label","Password for "+x.extension);
+    p.onclick=()=>devSecretEditor(tr,x);
+    tdA.appendChild(p);
     if(!sec){
       var b=mk("button");
       b.type="button";
       b.className="btn";
       b.textContent="Secure";
-      b.title="Needs a SIP password, which this UI cannot set";
-      b.disabled=true;
-      b.setAttribute("aria-describedby","reg-secure-why");
+      b.setAttribute("data-needs","login");
+      if(x.hasSecret){
+        b.title="Demand the password from this phone from now on";
+        b.onclick=()=>{devRegistrarAction("secure",x.mac,b);};
+      }else{
+        b.title="Give the extension a password first";
+        b.disabled=true;
+        b.setAttribute("aria-describedby","reg-secure-why");
+      }
       tdA.appendChild(b);
     }
     var f=mk("button");
@@ -101,6 +123,53 @@ function renderRegistrar(d){
     tr.appendChild(tdA);
     body.appendChild(tr);
   });
+}
+
+/* central-phone: the password editor opens as a row under the device. Save stores a typed password,
+   Generate draws one on the board and shows it once, Remove clears it (refused while secured). */
+function devSecretEditor(tr,x){
+  if(!devGate("reg-msg"))return;
+  var next=tr.nextSibling;
+  if(next&&next.classList&&next.classList.contains("pw-row")){next.remove();return;}
+  var row=mk("tr");row.className="pw-row";
+  var td=mk("td");td.colSpan=5;
+  var wrap=mk("div");wrap.className="btns";
+  var field=mk("div");field.className="field";
+  var lab=mk("label");lab.textContent="New SIP password for "+x.extension;
+  var inp=mk("input");inp.type="text";inp.autocomplete="off";inp.spellcheck=false;inp.setAttribute("translate","no");
+  inp.placeholder="8 to 64 characters, no spaces";
+  inp.id="pw-"+x.mac;lab.htmlFor=inp.id;
+  field.appendChild(lab);field.appendChild(inp);
+  function send(body,done){
+    post("/api/registrar/secret","extension="+encodeURIComponent(x.extension)+"&"+body).then(t=>{
+      var d=devParse(t);
+      done(d);
+      devFetchRegistrar();
+    }).catch(fm("reg-msg"));
+  }
+  function btn(label,cls,fn){var b=mk("button");b.type="button";b.className="btn"+(cls?" "+cls:"");b.textContent=label;b.onclick=fn;return b;}
+  wrap.appendChild(field);
+  wrap.appendChild(btn("Save password","btn-primary",()=>{
+    var v=inp.value;
+    if(v.length<8||v.length>64||/\s/.test(v)){setMsg("reg-msg","A SIP password is 8 to 64 characters, no spaces.","");return;}
+    send("action=set&secret="+encodeURIComponent(v),()=>{inp.value="";setMsg("reg-msg","Password saved for "+x.extension+". Type it in the phone, then press Secure.","ok");});
+  }));
+  wrap.appendChild(btn("Generate","",()=>{
+    send("action=generate",d=>{
+      /* shown in the message area, not in this row: the roster is redrawn right after */
+      setMsg("reg-msg","Generated password for "+x.extension+" (shown only once): ","ok");
+      var code=mk("code");code.setAttribute("translate","no");code.textContent=d.secret||"";
+      var m=$("reg-msg");m.appendChild(code);
+      m.appendChild(document.createTextNode(" Type it in the phone, then press Secure."));
+    });
+  }));
+  if(x.hasSecret)wrap.appendChild(btn("Remove password","",()=>{
+    send("action=clear",()=>setMsg("reg-msg","Password removed from "+x.extension+".","ok"));
+  }));
+  td.appendChild(wrap);
+  row.appendChild(td);
+  tr.parentNode.insertBefore(row,tr.nextSibling);
+  inp.focus();
 }
 
 function devSaveMode(){

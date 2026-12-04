@@ -8,6 +8,8 @@
 <div id="sbc-slot"></div>
 <p class="hint">Carrier API slots, DID mapping and the SIP trunk. SBC mode is set in <a href="#routing">Routing</a>. Secrets are write-only: a blank secret field keeps the stored one.</p>
 
+<p class="hint adv-off">Advanced options are hidden here. Turn on <b>Show advanced options</b> under the menu to see them.</p>
+<div class="adv">
 <div class="sect"><h3 class="sect-t">Carrier API slots</h3></div>
 <p class="hint">A slot with no working backend yet is labelled &ldquo;not yet connected&rdquo;. It stores what you enter, but nothing dials out through it until that provider is implemented.</p>
 <dl class="kv"><div class="kvrow"><dt>Active slot</dt><dd id="tn-tapi-active">—</dd></div></dl>
@@ -34,12 +36,49 @@
 <div class="msg" id="tn-tapi-msg"></div>
 <p class="hint">Test dial places a real probe call through the active slot&rsquo;s live provider connection. It works only on an active, connected slot.</p>
 <div class="msg" id="tn-test-result"></div>
-
+</div>
 <!-- DID -> extension lives in sections/41-did.html (left out of the SBC build). -->
 <div id="did-slot"></div>
 
 <div class="sect"><h3 class="sect-t">SIP trunk</h3></div>
+<p class="hint">The SIP account this board registers with at your online PBX or carrier, for outside calls. A blank password keeps the stored one.</p>
 <dl class="kv" id="tn-trunk-kv"></dl>
-<p class="hint">This shows the saved trunk settings only. The device does not report trunk registration here.</p>
+<div class="form two">
+  <div class="field">
+    <label for="tn-tr-host">Registrar / server</label>
+    <input type="text" id="tn-tr-host" autocomplete="off" spellcheck="false" placeholder="sip.example.com" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-port">Port</label>
+    <input type="text" id="tn-tr-port" inputmode="numeric" autocomplete="off" placeholder="5060" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-proxy">Outbound proxy (optional)</label>
+    <input type="text" id="tn-tr-proxy" autocomplete="off" spellcheck="false" placeholder="leave blank if not used" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-proxyport">Proxy port</label>
+    <input type="text" id="tn-tr-proxyport" inputmode="numeric" autocomplete="off" placeholder="5060" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-from">From user / main number</label>
+    <input type="text" id="tn-tr-from" autocomplete="off" spellcheck="false" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-cid">Caller ID (optional)</label>
+    <input type="text" id="tn-tr-cid" autocomplete="off" spellcheck="false" placeholder="defaults to the From user" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-auth">Authentication ID (optional)</label>
+    <input type="text" id="tn-tr-auth" autocomplete="off" spellcheck="false" placeholder="defaults to the From user" data-needs="login">
+  </div>
+  <div class="field">
+    <label for="tn-tr-pass">Password</label>
+    <input type="password" id="tn-tr-pass" autocomplete="new-password" placeholder="leave blank to keep the stored one" data-needs="login">
+    <span class="hint" id="tn-tr-pass-state">—</span>
+  </div>
+  <label class="opt"><input type="checkbox" id="tn-tr-clearpass" data-needs="login"> Clear the stored password</label>
+  <label class="opt"><input type="checkbox" id="tn-tr-enabled" data-needs="login"> Trunk enabled</label>
+</div>
+<div class="row"><button class="btn btn-primary" id="tn-tr-save" data-needs="login" onclick="tnSaveTrunk()">Save trunk</button><button class="btn" onclick="tnFetchTrunk()">Refresh</button></div>
 <div class="msg" id="tn-trunk-msg"></div>
-<div class="linkrow"><a class="lnk" href="/setup/trunk">Open SIP trunk setup</a></div>

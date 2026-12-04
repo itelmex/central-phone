@@ -27,6 +27,7 @@
 #include "DmaFramePool.hpp"   // Issue #328: /api/status's l2Tx counters
 #include "MediaTxStats.hpp"   // #985: the TCP_NODELAY switch
 #include "SipSecretStore.hpp"
+#include "SipDigest.hpp"     // central-phone: HA1 of a secret set over HTTP
 #include "ArpLookup.hpp"      // #882: host ARP stub, to build locked and shared Learn rows
 #include "LoopbackAnchorClient.hpp"   // #652: the loopback emergency seam
 #include "ResetGuard.hpp"
@@ -1091,6 +1092,73 @@ TEST(Registrar, SecureOrForgetByAnExtensionTwoDevicesHoldIs409AndChangesNothing)
 	rows = handler.getAdoptedDevices();
 	ASSERT_EQ(rows.size(), 1u);
 	EXPECT_EQ(rows[0].state, RequestsHandler::DeviceState::Secured);
+}
+
+TEST(RegistrarSecret, AnOperatorSetsGeneratesAndClearsAnExtensionsSipSecret)
+{
+	// central-phone: POST /api/registrar/secret is the dashboard's way to give an
+	// extension a SIP secret (LEARN_MODE.md Step 4 had none). It stores HA1 only,
+	// answers a generated secret once, and GET /api/registrar says which rows have one.
+	struct Cleanup
+	{
+		~Cleanup() { SipSecretStore::clearSecret("1003"); SipSecretStore::clearSecret("1004"); AdminAuth::clearCredential(); }
+	} cleanup;
+	AdminAuth::clearCredential();
+	SipSecretStore::clearSecret("1003");
+	SipSecretStore::clearSecret("1004");
+	RequestsHandler handler("192.168.4.1", 5060,
+		[](const sockaddr_in&, std::shared_ptr<SipMessage>) {});
+	handler.adoptDeviceForTest("0200000000c3", "1003");
+	HttpServer server("127.0.0.1", 0, nullptr);
+	const int port = server.port();
+	server.attachHandler(&handler);
+	server.start();
+	std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	AdminSession a = loginAndCompleteSetup(port);
+	auto post = [&](const std::string& body) {
+		return httpPostRaw(port, "/api/registrar/secret", body, "pd_session=" + a.cookie, a.csrf);
+	};
+
+	std::string r = httpGetRaw(port, "/api/registrar", "pd_session=" + a.cookie);
+	EXPECT_NE(r.find("\"hasSecret\":false"), std::string::npos) << r;
+
+	// A typed secret, form-encoded: %xx decodes before HA1 is taken.
+	r = post("action=set&extension=1003&secret=Ab%2Bcd-ef%2112");
+	ASSERT_EQ(statusOf(r), 200) << r;
+	EXPECT_EQ(r.find("Ab+cd"), std::string::npos) << "the typed secret is never echoed";
+	EXPECT_EQ(SipSecretStore::getHa1("1003").value_or(""),
+		SipDigest::computeHa1("1003", SipSecretStore::kRealm, "Ab+cd-ef!12"));
+	r = httpGetRaw(port, "/api/registrar", "pd_session=" + a.cookie);
+	EXPECT_NE(r.find("\"hasSecret\":true"), std::string::npos) << r;
+
+	// Now the device can be secured, and its secret cannot be cleared from under it.
+	EXPECT_EQ(statusOf(httpPostRaw(port, "/api/registrar/device", "action=secure&target=0200000000c3",
+		"pd_session=" + a.cookie, a.csrf)), 200);
+	r = post("action=clear&extension=1003");
+	EXPECT_EQ(statusOf(r), 409) << r;
+	EXPECT_TRUE(SipSecretStore::hasSecret("1003"));
+
+	// A generated secret is answered once and its HA1 is what is stored.
+	r = post("action=generate&extension=1004");
+	ASSERT_EQ(statusOf(r), 200) << r;
+	const size_t at = r.find("\"secret\":\"");
+	ASSERT_NE(at, std::string::npos) << r;
+	const std::string made = r.substr(at + 10, r.find('"', at + 10) - (at + 10));
+	EXPECT_EQ(made.size(), static_cast<size_t>(SipSecretStore::kGeneratedSecretLen));
+	EXPECT_EQ(SipSecretStore::getHa1("1004").value_or(""),
+		SipDigest::computeHa1("1004", SipSecretStore::kRealm, made));
+	r = post("action=clear&extension=1004");
+	EXPECT_EQ(statusOf(r), 200) << r;
+	EXPECT_FALSE(SipSecretStore::hasSecret("1004"));
+
+	// Refusals.
+	EXPECT_EQ(statusOf(post("action=set&extension=1004&secret=short")), 400);
+	EXPECT_EQ(statusOf(post("action=set&extension=1004&secret=has+a+space")), 400);
+	EXPECT_EQ(statusOf(post("action=set&extension=10%2204&secret=longenough")), 400);
+	EXPECT_EQ(statusOf(post("action=rotate&extension=1004")), 400);
+	EXPECT_FALSE(SipSecretStore::hasSecret("1004"));
+	EXPECT_EQ(statusOf(httpPostRaw(port, "/api/registrar/secret", "action=generate&extension=1004",
+		"", "")), 401) << "no session, no secret";
 }
 
 TEST(Registrar, EachDeviceRowSaysWhetherItIsLockedOrShared)

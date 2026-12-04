@@ -466,6 +466,11 @@ public:
 	// SipTrunk::kMaxSecret); an empty password is accepted and means "none".
 	bool setTrunkCredentials(std::string_view password);
 
+	// central-phone: the trunk's registration as the dashboard shows it (state,
+	// last SIP status, granted expiry, failures, last error). Status carries no
+	// credential material by construction (SipRegistrationClient.hpp).
+	SipRegistrationClient::Status getTrunkRegistration();
+
 	// Load the persisted trunk settings and apply them to the engine. Called
 	// at boot (every esp_main variant) and again after every successful POST
 	// /api/trunk -- the single translation point between TrunkConfigStore's

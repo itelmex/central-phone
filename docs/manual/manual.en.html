@@ -71,15 +71,17 @@
   <tr><th>Group</th><th>Section</th><th>Contents</th></tr>
   <tr><td>—</td><td>Overview</td><td>Health annunciator, signal path (packets, calls, extensions), readouts, jack field of extensions and a recent-calls summary.</td></tr>
   <tr><td rowspan="2">Phones</td><td>Extensions</td><td>One card per extension: do-not-disturb, voicemail, forwards, ring time, disconnect.</td></tr>
-  <tr><td>Devices</td><td>Registrar mode (Learn/Secure), adopted phones with their MAC, SIP PnP, zero-touch window, provisioning URLs.</td></tr>
-  <tr><td rowspan="3">Calls</td><td>Routing</td><td>Dial plan (up to 16 rules), reserved extensions, SBC mode.</td></tr>
+  <tr><td>Devices</td><td>Registrar mode (Learn/Secure), adopted phones with their MAC, <b>each extension's SIP password</b>. Advanced: SIP PnP, zero-touch window, provisioning URLs.</td></tr>
+  <tr><td rowspan="3">Calls</td><td>Routing</td><td>Dial plan (up to 16 rules), reserved extensions. Advanced: SBC mode.</td></tr>
   <tr><td>Call handling</td><td>Ring and hunt groups, multicast paging, parked calls, reserved ranges.</td></tr>
-  <tr><td>Audio</td><td>Music on hold (upload and preview) and experimental media transmit.</td></tr>
-  <tr><td>Outside lines</td><td>Trunks &amp; numbers</td><td>Carrier API slots (anchors), DID → extension, and the SIP trunk with the link to its setup page.</td></tr>
+  <tr><td>Audio</td><td>Music on hold (upload and preview). Advanced: experimental media transmit.</td></tr>
+  <tr><td>Outside lines</td><td>Trunks &amp; numbers</td><td>DID → extension and the <b>SIP trunk</b>: its registration state and its settings. Advanced: carrier API slots (anchors).</td></tr>
   <tr><td rowspan="3">System</td><td>Security</td><td>Administrator login, DTMF PIN, owner login, Wi-Fi access point security.</td></tr>
-  <tr><td>Maintenance</td><td>Firmware, backup and restore, factory reset, Wi-Fi network, date and time, email notifications, syslog, crash dump, capture, metrics.</td></tr>
-  <tr><td>Live console</td><td>Calls in progress, parked calls, registered phones, <b>recent calls</b> and SIP trace.</td></tr>
+  <tr><td>Maintenance</td><td>Firmware, backup and restore, factory reset, Wi-Fi network, date and time, email notifications. Advanced: syslog, crash dump, capture, metrics.</td></tr>
+  <tr><td>Live console</td><td>Calls in progress, parked calls, registered phones and <b>recent calls</b>. Advanced: SIP trace.</td></tr>
 </table>
+<h3>Advanced options</h3>
+<p>Features everyday use does not need (carrier anchors, SBC mode, SIP PnP and zero-touch, media transmit, syslog, crash dump, capture, metrics and SIP trace) are <b>hidden</b>. To see them, tick <b>Show advanced options</b> under the menu; the browser remembers the choice. Where something is hidden, the section says so at its end. Hiding them does not turn them off: they keep working the same.</p>
 <figure class="half">
   <img src="img/en-overview-dark.png" alt="Dashboard in the dark theme">
   <figcaption>Figure 2. The same dashboard in the dark theme.</figcaption>
@@ -97,12 +99,13 @@
   <tr><td><b>shared</b></td><td>One device registered several extensions; those never lock.</td></tr>
   <tr><td><b>online</b></td><td>The phone is registered right now.</td></tr>
 </table>
+<p>The <b>Password</b> column says whether the extension has a SIP password (<i>has password</i> / <i>no password</i>); set one with the <b>Password</b> button (see <a href="#seguridad">Security</a>). <b>Secure</b> is enabled once the extension has a password.</p>
 <p><b>Forget</b> drops the adoption: the phone is adopted again on its next registration. Use it when a locked extension moves to another phone. <b>Forget all</b> does it for every phone.</p>
 <figure>
   <img src="img/en-devices.png" alt="Adopted devices">
-  <figcaption>Figure 3. Phones → Devices: adopted phones, their MAC and state.</figcaption>
+  <figcaption>Figure 3. Phones → Devices: adopted phones, their MAC, their state and whether they have a password.</figcaption>
 </figure>
-<div class="warn"><b>The MAC lock only works on the same local network</b> as the board. A phone arriving from another network (over the internet or a VPN) shows no MAC and is not locked. See <a href="#seguridad">Security</a>.</div>
+<div class="warn"><b>The MAC lock only works on the same local network</b> as the board. A phone arriving from another network (over the internet or a VPN) shows no MAC and is not locked. That is what per-extension passwords are for: see <a href="#seguridad">Security</a>.</div>
 <h3>Per-extension options</h3>
 <p>Under <b>Phones → Extensions</b> every extension has a card with its state (registered, on call, ringing…) and these options:</p>
 <ul>
@@ -131,12 +134,12 @@
 <h3>Linphone (Android, iPhone, PC)</h3>
 <ol>
   <li>Assistant → <b>Use SIP account</b>.</li>
-  <li>Username: <code>101</code>; domain: the board's address; password: anything; transport: <b>UDP</b>.</li>
+  <li>Username: <code>101</code>; domain: the board's address; password: the extension's password if you set one (otherwise anything); transport: <b>UDP</b>.</li>
   <li>Under Settings → Audio, keep PCMU and PCMA enabled.</li>
 </ol>
 <h3>Zoiper (Android, iPhone, PC)</h3>
 <ol>
-  <li>When creating the account, type <code>101@192.168.1.50</code> as the username and any password.</li>
+  <li>When creating the account, type <code>101@192.168.1.50</code> as the username and the extension's password (or anything if it has none).</li>
   <li>If it asks for a provider, choose <b>Skip</b>; in the configuration search choose <b>SIP UDP</b>.</li>
 </ol>
 <h3>MicroSIP (Windows)</h3>
@@ -183,29 +186,33 @@
 <h3>Setting it up step by step</h3>
 <ol class="steps">
   <li>Get the SIP account details from your provider: server, port, user (or main number), authentication ID and password.</li>
-  <li>In the dashboard, log in and go to <b>Outside lines → Trunks &amp; numbers</b>. At the bottom, under <b>SIP trunk</b>, press <b>Open SIP trunk setup</b> (it also opens directly at <code>http://&lt;board&gt;/setup/trunk</code>).</li>
-  <li><b>Carrier:</b> the provider's server in <i>Registrar / Server</i> and its port (usually 5060). <i>Outbound Proxy</i> only if the provider asks for one.</li>
-  <li><b>Identity:</b> <i>From user / main DID</i>, the account's user or main number; <i>Caller ID</i>, the number people you call will see (empty uses the one above).</li>
-  <li><b>Authentication:</b> <i>Authentication ID</i> (if different from the user) and <i>Authentication Password</i>. An empty password keeps the stored one.</li>
-  <li>Tick <b>Trunk enabled</b> and press <b>Save</b>. Back in the dashboard, the SIP trunk card shows the saved settings.</li>
+  <li>In the dashboard, log in and go to <b>Outside lines → Trunks &amp; numbers</b>. At the bottom is <b>SIP trunk</b>, with its state and the form.</li>
+  <li><b>Registrar / server</b> and <b>Port</b> (usually 5060): the provider's server. <b>Outbound proxy</b> only if the provider asks for one.</li>
+  <li><b>From user / main number</b>: the account's user or main number. <b>Caller ID</b>: the number people you call will see (empty uses the one above).</li>
+  <li><b>Authentication ID</b> (if different from the user) and <b>Password</b>. An empty password keeps the stored one; <b>Clear the stored password</b> removes it.</li>
+  <li>Tick <b>Trunk enabled</b> and press <b>Save trunk</b>. Within a few seconds <b>Registration</b> should turn <span class="k" style="background:#e3f4e6;color:#1f7a35">Registered</span>.</li>
   <li>Try a call out and one from outside, and check the <a href="#registro">call log</a>: both should carry the “trunk” tag.</li>
 </ol>
-<div class="two">
-<figure><img src="img/setup-trunk.png" alt="Trunk setup page"><figcaption>Figure 5. The trunk setup page.</figcaption></figure>
-<figure><img src="img/en-trunk.png" alt="SIP trunk in the dashboard"><figcaption>Figure 6. The saved trunk, as the dashboard shows it.</figcaption></figure>
-</div>
+<figure><img src="img/en-trunk.png" alt="SIP trunk in the dashboard"><figcaption>Figure 5. SIP trunk: registration state on top, settings below.</figcaption></figure>
+<table>
+  <tr><th>State</th><th>What it means</th></tr>
+  <tr><td><b>Registered</b></td><td>The provider accepted the account. <b>Expires every</b> says how often the board registers again.</td></tr>
+  <tr><td><b>Registering</b></td><td>Waiting for the provider's answer.</td></tr>
+  <tr><td><b>Failed</b></td><td>The provider refused or did not answer. <b>Last answer</b> gives the SIP code (401/403: user or password; 404: unknown user) and <b>Last error</b> the reason. The board retries on its own.</td></tr>
+  <tr><td><b>Not registering</b></td><td>Trunk disabled or not set up.</td></tr>
+</table>
 <ul>
   <li>Calls to numbers that are not local extensions go out over the trunk according to the dial plan (Calls → Routing).</li>
   <li><b>DID → extension</b> (same section) decides which extension each inbound number rings.</li>
-  <li>The dashboard does not show whether the trunk is registered with the provider; check the provider's portal or make a test call.</li>
+  <li>Calls that <b>come in over the trunk</b> show on the phone's screen with <b>[T]</b> before the number (for example <code>[T] +525512345678</code>), so you can tell them from internal calls before answering.</li>
 </ul>
-<div class="note">pocket-dial marks the direct SIP trunk “deprecated” (hence the notice on its setup page) and recommends a cloud media anchor (3CX, Apidaze). The trunk keeps working unchanged, and Central Phone uses it every day with an online PBX.</div>
+<div class="note">pocket-dial marks the direct SIP trunk “deprecated” and recommends a cloud media anchor (3CX, Apidaze). The trunk keeps working unchanged, and Central Phone uses it every day with an online PBX.</div>
 
 <h2 id="registro" data-part="Using it">8. Call log and the “trunk” tag</h2>
 <p>The board keeps the last 32 calls and holds on to them across restarts. They are under <b>Live console → Recent calls</b> (the 20 newest) and, in summary, in the Overview. Viewing them needs a login.</p>
 <figure>
   <img src="img/en-calllog.png" alt="Recent calls with the trunk tag">
-  <figcaption>Figure 7. Recent calls. Calls that crossed the trunk carry the orange “trunk” tag.</figcaption>
+  <figcaption>Figure 6. Recent calls. Calls that crossed the trunk carry the orange “trunk” tag.</figcaption>
 </figure>
 <table>
   <tr><th>Column</th><th>Meaning</th></tr>
@@ -214,7 +221,7 @@
   <tr><td>Length · When</td><td>Duration and how long ago</td></tr>
   <tr><td><span class="k" style="background:#fdebdc;color:#c25a12">trunk</span></td><td><b>New in Central Phone.</b> The call came in or went out over the SIP trunk. Internal calls do not carry it.</td></tr>
 </table>
-<p><b>How to read it:</b> if the online PBX has extensions with the same numbers as the local ones, a “102 → 101” call can come from either side. <b>With</b> the “trunk” tag it came from the online PBX; <b>without</b> it, from a phone on your network.</p>
+<p><b>How to read it:</b> if the online PBX has extensions with the same numbers as the local ones, a “102 → 101” call can come from either side. <b>With</b> the “trunk” tag it came from the online PBX; <b>without</b> it, from a phone on your network. While it rings, the phone shows <b>[T]</b> before the number when the call comes from the trunk.</p>
 <p class="note">Calls logged before firmware <code>9a013d5</code> carry no tag. Older firmware still reads the log.</p>
 
 <h2 id="hora" data-part="Using it">9. Date, time and time zone</h2>
@@ -225,7 +232,7 @@
 </ul>
 <figure class="half">
   <img src="img/en-datetime.png" alt="Date and time">
-  <figcaption>Figure 8. Maintenance → Date and time.</figcaption>
+  <figcaption>Figure 7. Maintenance → Date and time.</figcaption>
 </figure>
 
 <h2 id="firmware" data-part="Administration">10. Updating the firmware</h2>
@@ -239,7 +246,7 @@
 </ol>
 <figure class="half">
   <img src="img/en-firmware.png" alt="Maintenance, Firmware">
-  <figcaption>Figure 9. Maintenance → Firmware.</figcaption>
+  <figcaption>Figure 8. Maintenance → Firmware.</figcaption>
 </figure>
 
 <h2 id="respaldo" data-part="Administration">11. Backup, restore and factory reset</h2>
@@ -276,7 +283,17 @@ esptool.py -p /dev/ttyACM0 --chip esp32s3 erase_region 0xf000 0x2000</pre>
   <li>The flash is not encrypted: whoever holds the board can read its secrets. Keep it somewhere safe.</li>
   <li>To get in from outside, use a VPN into your network, never an open port.</li>
 </ul>
-<div class="warn"><b>Per-extension passwords: not possible today.</b> The firmware can challenge for a password (digest authentication), but no current build lets you set an extension's SIP password from the dashboard: the <b>Secure</b> button under Devices is disabled. So <b>do not switch the registrar to Secure mode</b>: with no passwords it would shut every phone out (the dashboard refuses unless forced). The protection available is <b>Learn</b> mode with the MAC lock, which works on the same local network. Adding per-extension passwords is one of Central Phone's pending improvements.</div>
+<h3>Per-extension passwords</h3>
+<p>Learn mode's MAC lock only protects within the same local network. With a <b>SIP password per extension</b> the phone has to prove it (digest authentication) on every registration and every call, wherever it comes from.</p>
+<ol class="steps">
+  <li>Under <b>Phones → Devices</b>, press <b>Password</b> on the extension's row.</li>
+  <li>Type a password (8 to 64 characters, no spaces) and press <b>Save password</b>, or press <b>Generate</b>: the board makes a 24-character one and <b>shows it only once</b>. Copy it; it cannot be shown again.</li>
+  <li>Type that password into the phone's or app's SIP account (password field) and wait for it to register again (or restart it).</li>
+  <li>Press <b>Secure</b> on that row. From then on the extension is bound to that phone and requires the password.</li>
+  <li>Once <b>every</b> phone reads <i>secured</i>, you can switch <b>Registration mode</b> to <b>Secure</b> so the board adopts no new phones.</li>
+</ol>
+<figure><img src="img/en-password.png" alt="Setting an extension's password"><figcaption>Figure 9. Generating extension 103's password: it is shown only once.</figcaption></figure>
+<div class="warn"><b>Do not switch to Secure mode too early.</b> In Secure mode only extensions that have a password can register: a phone without one is shut out. To change a secured phone's password, set the new one and type it into the phone. To remove it, <b>Forget</b> the device first.</div>
 <p><b>Calls nobody made:</b> if a call rings and drops by itself, check the log. If it carries “trunk”, it came from the online PBX: check the extensions and the security of that account there.</p>
 <figure class="half">
   <img src="img/en-security.png" alt="Security">
@@ -300,7 +317,7 @@ esptool.py -p /dev/ttyACM0 --chip esp32s3 erase_region 0xf000 0x2000</pre>
   <tr><td>No phone registers</td><td>Have you changed <code>admin</code>/<code>admin</code>? Until then the phone side does not start.</td></tr>
   <tr><td>A phone gets 403</td><td>The extension is locked to another device. Forget it under Devices and register again.</td></tr>
   <tr><td>No voice, or one-way voice</td><td>Both phones must reach each other on the network (the voice goes directly between them): a VPN on the mobile, a guest network or Wi-Fi client isolation prevents it. Also check they have PCMU/PCMA enabled.</td></tr>
-  <tr><td>Outside calls do not go out</td><td>Trunk details, that it is enabled, the dial plan, and the account's state in the provider's portal.</td></tr>
+  <tr><td>Outside calls do not go out</td><td>The <b>Registration</b> state under Trunks &amp; numbers (with <b>Failed</b>, look at Last answer), the trunk details, that it is enabled, the dial plan, and the account's state in the provider's portal.</td></tr>
   <tr><td>A call nobody made rings</td><td>Check the log: with “trunk” it came from the online PBX. Do not open 5060 to the internet.</td></tr>
   <tr><td>Wrong time</td><td>No time zone set (Maintenance → Date and time) or the board has no internet access.</td></tr>
   <tr><td>Alarms</td><td>Open them with the Alarms button: each one gives its cause. Acknowledge silences them until they change.</td></tr>
@@ -367,8 +384,9 @@ Browser --HTTP 80--> dashboard             SIP trunk <--> online PBX / carrier</
   <tr><td><code>GET /api/status</code></td><td>Status: version, uptime, memory, <code>epoch</code>, <code>timezone</code>; with a session also phones and calls</td></tr>
   <tr><td><code>GET /api/cdr</code></td><td>Call log (needs a session); every record has <code>"trunk": true|false</code></td></tr>
   <tr><td><code>GET/PUT /api/timezone</code></td><td>Read or set the time zone</td></tr>
-  <tr><td><code>GET/POST /api/trunk</code></td><td>Read or save the SIP trunk (the password is never returned)</td></tr>
+  <tr><td><code>GET/POST /api/trunk</code></td><td>Read or save the SIP trunk and see its registration state (the password is never returned)</td></tr>
   <tr><td><code>GET/POST /api/registrar</code></td><td>Registrar mode and adopted devices</td></tr>
+  <tr><td><code>POST /api/registrar/secret</code></td><td>Set, generate or clear an extension's SIP password</td></tr>
   <tr><td><code>POST /api/dnd</code>, <code>/api/forward</code>, <code>/api/voicemail</code></td><td>Per-extension options</td></tr>
   <tr><td><code>POST /api/config/export</code>, <code>/api/config/import</code></td><td>Backup and restore</td></tr>
   <tr><td><code>GET /api/ota/status</code>, <code>POST /api/ota/upload</code></td><td>Firmware update</td></tr>
@@ -413,9 +431,12 @@ python3 -m unittest tests.tools.test_gen_index_html</pre>
   <li><b>New dashboard:</b> grouped menu, colourful light and dark themes, everything in English and Spanish, alarms in a dialog, coloured card titles, the “Central Phone” name.</li>
   <li><b>Clock:</b> the board's date, time and time zone in the status strip; the zone is set under Maintenance.</li>
   <li><b>Faster:</b> the dashboard is compressed and cached by the browser; only the visible section is polled.</li>
-  <li><b>Call log:</b> “trunk” tag on calls that cross the SIP trunk.</li>
+  <li><b>Call log:</b> “trunk” tag on calls that cross the SIP trunk, and <b>[T]</b> on the phone's screen when a call comes in over the trunk.</li>
+  <li><b>Per-extension passwords</b> from the dashboard (Devices → Password), so Secure mode and “secured” devices can now be used.</li>
+  <li><b>Trunk in the dashboard:</b> its settings inside Trunks &amp; numbers, with its registration state at the provider.</li>
+  <li><b>Advanced options hidden</b> behind a switch, so the dashboard shows only everyday settings.</li>
   <li><b>Fixes:</b> internet time (SNTP) now works on the Wi-Fi, LAN8720 and display images; login dialog, HTTP headers and static analysis.</li>
-  <li><b>Build:</b> GitHub Actions publishes the Wi-Fi firmware too.</li>
+  <li><b>Build:</b> GitHub Actions publishes the Wi-Fi firmware too; a short workflow (<code>central-phone.yml</code>) builds only the ESP32-S3 boards, and tagged versions are published under Releases with the Wi-Fi file attached.</li>
   <li><b>Removed:</b> the 911/E911 screens from the dashboard (the firmware safeguard stays).</li>
 </ul>
 

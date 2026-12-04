@@ -14596,6 +14596,12 @@ SipTrunk::Config RequestsHandler::getTrunkConfig()
 	return _sipTrunk.config();
 }
 
+SipRegistrationClient::Status RequestsHandler::getTrunkRegistration()
+{
+	std::lock_guard<pd::TimedMutex> lock(_mutex);
+	return _sipTrunk.registration().status();
+}
+
 bool RequestsHandler::setTrunkCredentials(std::string_view password)
 {
 	std::lock_guard<pd::TimedMutex> lock(_mutex);
@@ -15189,7 +15195,10 @@ std::shared_ptr<SipMessage> RequestsHandler::trunkForkRequest(const Session& s, 
 	std::ostringstream ss;
 	ss << method << " " << memberRequestUri(handset) << " SIP/2.0\r\n"
 	   << "Via: SIP/2.0/UDP " << srcIpPort << ";branch=" << s.getUacBranch() << "\r\n"
-	   << "From: \"" << (s.getSrc() ? s.getSrc()->getNumber() : std::string("PSTN")) << "\" <sip:" << dn
+	   // central-phone: "[T] " marks a carrier's call on the handset's screen, so a call
+	   // from the online PBX is told from a local extension before it is answered.
+	   // Display name only: the URI user stays the handset's own DN, matched verbatim.
+	   << "From: \"[T] " << (s.getSrc() ? s.getSrc()->getNumber() : std::string("PSTN")) << "\" <sip:" << dn
 	   << "@" << srcIpPort << ">;tag=" << s.getLocalTag() << "\r\n"
 	   << "To: <sip:" << dn << "@" << _localIp << ">\r\n"
 	   << "Call-ID: " << stripHeaderName(s.getCallID()) << "\r\n"

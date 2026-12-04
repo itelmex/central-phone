@@ -18,6 +18,8 @@
 #include "HttpServer.hpp"
 #include "AdminAuth.hpp"
 #include "TrunkConfigStore.hpp"
+#include "RequestsHandler.hpp"   // central-phone: registration state needs an engine
+#include "SipMessage.hpp"
 #include "ResetGuard.hpp"     // #450: a reset leaves the guard up on host
 
 #if defined(_WIN32) || defined(_WIN64)
@@ -228,6 +230,27 @@ TEST_F(TrunkHttpTest, GetNeverEchoesThePasswordEvenAuthenticated)
 	EXPECT_NE(body.find("proxy.carrier.example"), std::string::npos);
 	EXPECT_NE(body.find("auth-id-9876"), std::string::npos)
 		<< "the auth ID is not a secret and the operator must be able to read it back";
+}
+
+TEST_F(TrunkHttpTest, GetReportsTheRegistrationStateOnceTheEngineIsAttached)
+{
+	// central-phone: the dashboard shows whether the carrier accepted the trunk.
+	// No engine, no "registration" object; an attached engine with a disabled
+	// trunk reports idle, and the password stays out of the body either way.
+	ASSERT_TRUE(TrunkConfigStore::save(storedConfig()));
+	auto s = bypassLogin();
+	std::string body = bodyOf(httpGet(_port, "/api/trunk", s.cookie));
+	EXPECT_EQ(body.find("\"registration\""), std::string::npos) << body;
+
+	RequestsHandler handler("127.0.0.1", 5060, [](const sockaddr_in&, std::shared_ptr<SipMessage>) {});
+	_server->attachHandler(&handler);
+	body = bodyOf(httpGet(_port, "/api/trunk", s.cookie));
+	_server->attachHandler(nullptr);
+	EXPECT_NE(body.find("\"registration\":{\"state\":\"idle\""), std::string::npos) << body;
+	EXPECT_NE(body.find("\"lastStatusCode\":0"), std::string::npos) << body;
+	EXPECT_EQ(body.find("s3cret-pw"), std::string::npos) << body;
+	ASSERT_FALSE(body.empty());
+	EXPECT_EQ(body.back(), '}');
 }
 
 TEST_F(TrunkHttpTest, PostResponseAlsoWithholdsThePassword)

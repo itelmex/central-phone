@@ -433,3 +433,10 @@ h3::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;backgroun
 .bay-title .well{color:var(--k)}
 *:nth-of-type(2n)>.bay-title{--k:var(--c-purple);--ks:var(--c-purple-s)}
 .trunk-tag{background:var(--c-orange-s);color:var(--c-orange);font-family:var(--f-ui)}
+
+/* central-phone: advanced options (carrier API slots, SBC mode, PnP, zero-touch, provisioning URLs,
+   media transmit, syslog, crash dump, capture, metrics, SIP trace) stay hidden until the menu switch is on. */
+body:not(.show-adv) .adv{display:none}
+body.show-adv .adv-off{display:none}
+.adv-tog{display:flex;align-items:center;gap:8px;margin:14px 10px 4px;padding:8px 10px;border-top:1px solid var(--border);font-size:13px;color:var(--muted);cursor:pointer}
+.adv-tog input{accent-color:var(--accent)}

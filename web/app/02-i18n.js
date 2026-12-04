@@ -21,6 +21,8 @@ var I18N={lang:"en"};
   if(own(s))return D[s];
   var m=/^(\s*)([\s\S]*?)(\s*)$/.exec(s);
   if(m[2]&&own(m[2]))return m[1]+D[m[2]]+m[3];
+ var c=m[2].replace(/\s+/g," ");
+ if(c!==m[2]){var r=tr(m[1]+c+m[3]);if(r!==null)return r;}
   if(!/[A-Za-z]{2}/.test(s))return null;
   var out=s,hit=false;
   FRAG.forEach(k=>{if(out.indexOf(k)>=0){out=out.split(k).join(D[k]);hit=true;}});

@@ -19,6 +19,13 @@ Central Phone is itelmex's derivative of pocket-dial v1.8.0. Its user manual is 
 - `488c039`, `88798c2` Coloured card and group titles; browser tab says Central Phone.
 - `9a013d5` Call log: `trunk` flag on calls that crossed the SIP trunk (CDR field, `/api/cdr`, UI tag).
 - Manual in Spanish and English with screenshots, printed by `docs/manual/build.py`; Spanish label of the forward "Set" button fixed.
+- Per-extension SIP passwords from the dashboard (Devices → Password: set, generate, remove; `POST /api/registrar/secret`, `hasSecret` in `GET /api/registrar`); the Secure button and Secure mode are usable.
+- SIP trunk configured inside Trunks & numbers, with its registration state (`registration` in `GET /api/trunk`).
+- Calls that come in over the trunk show `[T]` before the caller's number on the phone.
+- Advanced options (anchors, SBC, PnP/zero-touch, media transmit, logging, capture, metrics, SIP trace) hidden behind "Show advanced options"; nothing removed from the firmware.
+- Spanish translation of text that wraps across lines in the page sources.
+- `central-phone.yml`: short CI for the ESP32-S3 Wi-Fi and Ethernet boards plus host tests; tagged releases are named Central Phone and say which file to upload.
+- Removed the tracked `build_host_log.txt`.
 
 ## v1.8.0 — 2026-11-18
 
